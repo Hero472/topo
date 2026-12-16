@@ -150,7 +150,8 @@ impl GameState {
         self.scale_manager.reset();
         self.phase = GamePhase::Playing;
         self.turn_phase = TurnPhase::Draw;
-        self.current_turn = PlayerIdx(rand::random_range(0..=1));
+        // Even seed: player 0 starts. Odd seed: player 1 starts.
+        self.current_turn = PlayerIdx((self.seed.0 & 1) as usize);
     }
 
     // ── Turn & phase helpers ──────────────────────────────────
@@ -392,7 +393,7 @@ impl GameState {
                     .ok_or(MoveError::InvalidIndex { kind: "stack".into(), card_id: None })?;
 
                 if !self.scale_manager.can_place_on_scale(scale_idx, &card) {
-                    self.players[idx].hand.push(card);
+                    self.players[idx].side[stack_idx.as_usize()].push(card);
                     return Err(MoveError::DoesNotFit { card_id: Some(card.key()) });
                 }
 
@@ -548,6 +549,15 @@ mod tests {
         assert_eq!(gs.phase, GamePhase::Playing);
         assert_eq!(gs.turn_phase, TurnPhase::Draw);
         assert_eq!(current_turn_player(&gs), PlayerIdx(0));
+    }
+
+    #[test]
+    fn seed_parity_decides_starter() {
+        for (seed, starter) in [(42, PlayerIdx(0)), (7, PlayerIdx(1))] {
+            let mut gs = GameState::new(GameId("r".into()), Seed(seed), 13, 5, Seconds(30));
+            gs.start_game();
+            assert_eq!(gs.current_turn, starter, "seed {seed}");
+        }
     }
 
     #[test]
@@ -934,6 +944,21 @@ mod tests {
             })
         );
         assert!(gs.players[0].side[0].is_empty());
+    }
+
+    #[test]
+    fn play_side_that_does_not_fit_returns_card_to_side() {
+        let mut gs = make_game();
+        let _ = gs.apply_move(PlayerIdx(0), Action::Draw);
+        gs.players[0].side[1].push(card(5));
+        let hand_before = gs.players[0].hand.clone();
+
+        // No scale is open, so a 5 cannot be placed.
+        let result = gs.apply_move(PlayerIdx(0), Action::PlaySide { stack_idx: StackIdx(1), scale_idx: ScaleIdx(0) });
+
+        assert!(matches!(result, Err(MoveError::DoesNotFit { .. })));
+        assert_eq!(gs.players[0].side[1], vec![card(5)]);
+        assert_eq!(gs.players[0].hand, hand_before);
     }
 
     // ── MoveToSide action ────────────────────────────────────
