@@ -20,6 +20,8 @@ pub enum ErrorCode {
     NoSeatRequest,
     /// Too many chat lines or reactions; wait a moment.
     TooFast,
+    /// The room has chat turned off.
+    ChatDisabled,
     /// The message could not be read.
     BadMessage,
     /// The room is gone; the socket is about to close.

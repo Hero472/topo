@@ -2,14 +2,14 @@
 import type { ChatLine } from "./ChatLine";
 import type { GameView } from "./GameView";
 import type { PlayerIdx } from "./PlayerIdx";
+import type { RoomSettings } from "./RoomSettings";
 import type { SeatRequestView } from "./SeatRequestView";
 import type { SeatView } from "./SeatView";
-import type { SettingsView } from "./SettingsView";
 
 /**
  * Everything about a room, as one viewer may see it.
  */
-export type RoomView = { settings: SettingsView, seats: [SeatView | null, SeatView | null], spectators: number, 
+export type RoomView = { settings: RoomSettings, seats: [SeatView | null, SeatView | null], spectators: number, 
 /**
  * Spectators asking for the free seat. Only shown to seated players.
  */

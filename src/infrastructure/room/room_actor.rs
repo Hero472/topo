@@ -1,21 +1,20 @@
 use tokio::sync::mpsc;
 use tokio::time::{Instant, sleep_until};
 
-use crate::core::game::state::Seconds;
 use crate::core::game_id::GameId;
 use crate::infrastructure::room::room_command::RoomCommand;
 use crate::infrastructure::room::room_phase::Phase;
+use crate::infrastructure::room::settings::RoomSettings;
 use crate::infrastructure::room::state::Room;
 
 pub async fn room_actor(
     game_id: GameId,
-    turn_seconds: Seconds,
-    allow_spectators: bool,
+    settings: RoomSettings,
     mut cmd_rx: mpsc::UnboundedReceiver<RoomCommand>,
     cmd_tx: mpsc::UnboundedSender<RoomCommand>,
     shutdown_tx: mpsc::UnboundedSender<GameId>,
 ) {
-    let mut room = Room::new(game_id.clone(), turn_seconds, allow_spectators, cmd_tx);
+    let mut room = Room::new(game_id.clone(), settings, cmd_tx);
     let mut phase = Phase::Lobby;
 
     loop {

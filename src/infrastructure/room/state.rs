@@ -5,7 +5,7 @@ use log::{debug, info, warn};
 use tokio::{sync::mpsc, time::Instant};
 
 use crate::core::{
-    game::state::{Seconds, state_types::Seed},
+    game::state::state_types::Seed,
     game_id::GameId,
     player::{PlayerId, PlayerIdx},
 };
@@ -14,7 +14,7 @@ use crate::infrastructure::{
     error::ErrorCode,
     message::{PROTOCOL_VERSION, ReplyError, ReqId, ServerMsg, close_code},
     server_event::ServerEvent,
-    views::{PhaseView, RoomView, SeatRequestView, SeatView, SettingsView, You},
+    views::{PhaseView, RoomView, SeatRequestView, SeatView, You},
 };
 
 use super::{
@@ -22,6 +22,7 @@ use super::{
     room_phase::{Phase, lobby, over, playing},
     seat::{Conn, ConnId, JoinStatus, Seat, Watcher},
     seat_requests,
+    settings::RoomSettings,
     chat::{self, Chat},
 };
 
@@ -45,8 +46,7 @@ pub enum LeaveReason {
 /// are handled here once; the phase modules only hold the game rules.
 pub struct Room {
     pub game_id: GameId,
-    pub turn_seconds: Seconds,
-    pub allow_spectators: bool,
+    pub settings: RoomSettings,
     /// Seat `i` holds the player with `PlayerIdx(i)`.
     pub seats: [Option<Seat>; 2],
     /// Connections without a seat.
@@ -66,14 +66,12 @@ pub struct Room {
 impl Room {
     pub fn new(
         game_id: GameId,
-        turn_seconds: Seconds,
-        allow_spectators: bool,
+        settings: RoomSettings,
         cmd_tx: mpsc::UnboundedSender<RoomCommand>,
     ) -> Self {
         Self {
             game_id,
-            turn_seconds,
-            allow_spectators,
+            settings,
             seats: [None, None],
             spectators: HashMap::new(),
             seat_requests: Vec::new(),
@@ -122,7 +120,7 @@ impl Room {
 
     /// Whether an unseated visitor can watch right now.
     fn can_spectate(&self) -> bool {
-        self.allow_spectators && self.seated_count() == 2 && self.spectators.len() < MAX_SPECTATORS
+        self.settings.allow_spectators && self.seated_count() == 2 && self.spectators.len() < MAX_SPECTATORS
     }
 
     // ── Sending ──
@@ -185,12 +183,12 @@ impl Room {
             },
         };
         RoomView {
-            settings: SettingsView { turn_seconds: self.turn_seconds, allow_spectators: self.allow_spectators },
+            settings: self.settings.clone(),
             seats,
             spectators: self.spectators.len(),
             // Only the seated player decides, so only they see who is asking.
             seat_requests: if viewer.is_some() { self.seat_request_views() } else { vec![] },
-            chat: self.chat.history_for(viewer.is_none()),
+            chat: if self.settings.chat { self.chat.history_for(viewer.is_none()) } else { vec![] },
             phase,
         }
     }
@@ -447,7 +445,7 @@ impl Room {
             JoinStatus::Returning
         } else if matches!(phase, Phase::Lobby) && self.seated_count() < 2 {
             JoinStatus::New
-        } else if self.can_spectate() || (self.allow_spectators && self.spectators.contains_key(&player_id)) {
+        } else if self.can_spectate() || (self.settings.allow_spectators && self.spectators.contains_key(&player_id)) {
             JoinStatus::Spectator
         } else {
             JoinStatus::Full

@@ -160,6 +160,7 @@ expression: wire
           ],
           "settings": {
             "allow_spectators": true,
+            "chat": true,
             "turn_seconds": 60
           },
           "spectators": 1
@@ -205,6 +206,7 @@ expression: wire
           ],
           "settings": {
             "allow_spectators": true,
+            "chat": true,
             "turn_seconds": 60
           },
           "spectators": 1

@@ -2,9 +2,9 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use tokio::sync::{mpsc, oneshot};
 use tokio::sync::mpsc::error::SendError;
-use crate::core::game::state::Seconds;
 use crate::core::game_id::GameId;
 use crate::core::player::PlayerId;
+use crate::infrastructure::room::settings::RoomSettings;
 use crate::infrastructure::room::seat::{ConnId, JoinStatus, OUTBOX};
 use crate::infrastructure::room::room_command::{Request, RoomCommand};
 use crate::infrastructure::{
@@ -22,8 +22,7 @@ pub struct RoomHandle {
 impl RoomHandle {
     pub fn new_arc(
         game_id: GameId,
-        turn_seconds: Seconds,
-        allow_spectators: bool,
+        settings: RoomSettings,
         creator: PlayerId,
         shutdown_tx: mpsc::UnboundedSender<GameId>,
     ) -> Arc<Self> {
@@ -31,7 +30,7 @@ impl RoomHandle {
         let actor_tx = cmd_tx.clone();
         let handle = Arc::new(Self { creator: Some(creator), cmd_tx: cmd_tx.clone(), next_conn_id: AtomicU64::new(0) });
 
-        tokio::spawn(room_actor(game_id, turn_seconds, allow_spectators, cmd_rx, actor_tx, shutdown_tx));
+        tokio::spawn(room_actor(game_id, settings, cmd_rx, actor_tx, shutdown_tx));
         handle
     }
 

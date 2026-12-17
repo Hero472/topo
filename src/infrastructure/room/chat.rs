@@ -113,6 +113,9 @@ fn author(room: &Room, player_id: PlayerId) -> Result<(Option<PlayerIdx>, String
 }
 
 fn allow(room: &mut Room, player_id: PlayerId) -> Result<(), ReplyError> {
+    if !room.settings.chat {
+        return Err(ReplyError::new(ErrorCode::ChatDisabled, "Chat is turned off in this room"));
+    }
     if room.chat.limiter.allow(player_id, Instant::now().into_std()) {
         Ok(())
     } else {

@@ -2,7 +2,7 @@ use actix_web::{web, HttpRequest, HttpResponse};
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    app_state::AppState, core::{game::state::Seconds, game_id::GameId}, infrastructure::room::room_handler::RoomHandle, utils::invite_code::InviteCode,
+    app_state::AppState, core::game_id::GameId, infrastructure::room::{room_handler::RoomHandle, settings::RoomSettings}, utils::invite_code::InviteCode,
 };
 
 /// Open rooms one session may have created. A room counts until it closes
@@ -13,10 +13,9 @@ const MAX_ROOMS: usize = 5_000;
 
 #[derive(Deserialize)]
 pub struct CreateGameRequest {
-    pub duration_seconds: u64,
-    /// Let visitors watch once both seats are taken. Off unless the creator turns it on.
+    /// Left out, or any field left out, means the default.
     #[serde(default)]
-    pub allow_spectators: bool,
+    pub settings: RoomSettings,
 }
 
 
@@ -34,12 +33,9 @@ pub async fn create_game(
     let Some(creator) = state.session_player(&req) else {
         return HttpResponse::Unauthorized().json(serde_json::json!({ "error": "Missing or unknown session token" }));
     };
-    let duration = request.duration_seconds;
-
-    if !(30..=300).contains(&duration) {
-        return HttpResponse::BadRequest().json(serde_json::json!({
-            "error": "Duration must be between 30 seconds and 5 minutes"
-        }));
+    let CreateGameRequest { settings } = request.into_inner();
+    if let Err(error) = settings.validate() {
+        return HttpResponse::BadRequest().json(serde_json::json!({ "error": error }));
     }
 
     let game_id = GameId::new();
@@ -57,8 +53,7 @@ pub async fn create_game(
         }
         let room = RoomHandle::new_arc(
             game_id.clone(),
-            Seconds(duration),
-            request.allow_spectators,
+            settings,
             creator,
             state.room_shutdown_tx.clone(),
         );
@@ -111,7 +106,7 @@ mod tests {
     /// POSTs a new game with an optional session token and returns the status code.
     macro_rules! create {
         ($app:expr, $token:expr) => {{
-            let mut req = test::TestRequest::post().uri("/api/games").set_json(serde_json::json!({ "duration_seconds": 60 }));
+            let mut req = test::TestRequest::post().uri("/api/games").set_json(serde_json::json!({ "settings": { "turn_seconds": 60 } }));
             if let Some(token) = $token {
                 req = req.insert_header(("Authorization", format!("Bearer {token}")));
             }

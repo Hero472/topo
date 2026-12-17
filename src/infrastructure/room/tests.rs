@@ -16,6 +16,7 @@ use crate::infrastructure::message::{ReqId, Reply, ServerMsg, close_code};
 use crate::infrastructure::room::room_actor::room_actor;
 use crate::infrastructure::room::room_command::{LobbyAction, Request, RoomCommand};
 use crate::infrastructure::room::seat::{ConnId, JoinStatus, OUTBOX};
+use crate::infrastructure::room::settings::RoomSettings;
 use crate::infrastructure::server_event::ServerEvent;
 use crate::infrastructure::clock::now_ms;
 use crate::infrastructure::views::{CardView, PhaseView, RoomView, You, Zone};
@@ -83,12 +84,15 @@ impl Client {
 
 impl TestRoom {
     fn new(allow_spectators: bool) -> Self {
+        Self::with(RoomSettings { turn_seconds: Seconds(TURN), allow_spectators, ..RoomSettings::default() })
+    }
+
+    fn with(settings: RoomSettings) -> Self {
         let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
         let (shutdown_tx, shutdown_rx) = mpsc::unbounded_channel();
         tokio::spawn(room_actor(
             GameId("test_room".into()),
-            Seconds(TURN),
-            allow_spectators,
+            settings,
             cmd_rx,
             cmd_tx.clone(),
             shutdown_tx,
@@ -973,6 +977,22 @@ async fn a_request_ends_when_the_spectator_leaves() {
 }
 
 // ── Chat ──
+
+#[tokio::test(start_paused = true)]
+async fn chat_can_be_turned_off() {
+    let room = TestRoom::with(RoomSettings { chat: false, ..RoomSettings::default() });
+    let mut alice = room.join(1, "Alice").await;
+    let mut bob = room.join(2, "Bob").await;
+    bob.events();
+    say(&room, &alice, "hi");
+    room.request(alice.id, None, Request::Lobby(LobbyAction::React { reaction: crate::infrastructure::room::chat::Reaction::Hello }));
+    settle().await;
+
+    assert_eq!(alice.rejection(), Some(ErrorCode::ChatDisabled));
+    assert_eq!(alice.replies.len(), 2);
+    assert!(alice.replies.iter().all(|r| !r.ok));
+    assert!(bob.events().is_empty());
+}
 
 fn say(room: &TestRoom, client: &Client, text: &str) {
     room.request(client.id, None, Request::Lobby(LobbyAction::Chat { text: text.into() }));

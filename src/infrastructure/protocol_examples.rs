@@ -19,10 +19,10 @@ use crate::core::{
 use crate::infrastructure::{
     error::ErrorCode,
     message::{ClientMsg, Envelope, ReplyError, ServerMsg},
-    room::{chat::Reaction, room_command::{LobbyAction, Request}},
+    room::{chat::Reaction, room_command::{LobbyAction, Request}, settings::RoomSettings},
     server_event::ServerEvent,
     views::{
-        CardView, ChatLine, PersonalPileView, PhaseView, RoomView, SeatView, SettingsView, TurnView, You, Zone,
+        CardView, ChatLine, PersonalPileView, PhaseView, RoomView, SeatView, TurnView, You, Zone,
         dealer_view, game_view,
     },
 };
@@ -53,7 +53,7 @@ fn seat(name: &str) -> Option<SeatView> {
 
 fn room(phase: PhaseView) -> Box<RoomView> {
     Box::new(RoomView {
-        settings: SettingsView { turn_seconds: Seconds(60), allow_spectators: true },
+        settings: RoomSettings { allow_spectators: true, ..RoomSettings::default() },
         seats: [seat("Alice"), seat("Bob")],
         spectators: 1,
         seat_requests: vec![],

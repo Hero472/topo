@@ -4,11 +4,11 @@
 use serde::Serialize;
 
 use crate::core::{
-    game::{board::PlayerBoard, card::Card, deck::DeckColor, scale::Scale, state::{GameState, Seconds}},
+    game::{board::PlayerBoard, card::Card, deck::DeckColor, scale::Scale, state::GameState},
     game_index::{ScaleIdx, StackIdx},
     player::{PlayerId, PlayerIdx},
 };
-use crate::infrastructure::clock::UnixMs;
+use crate::infrastructure::{clock::UnixMs, room::settings::RoomSettings};
 
 const PERSONAL_PREVIEW_SIZE: usize = 7;
 const DEALER_PREVIEW_SIZE: usize = 7;
@@ -25,7 +25,7 @@ pub struct You {
 #[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 pub struct RoomView {
-    pub settings: SettingsView,
+    pub settings: RoomSettings,
     pub seats: [Option<SeatView>; 2],
     pub spectators: usize,
     /// Spectators asking for the free seat. Only shown to seated players.
@@ -51,13 +51,6 @@ pub struct ChatLine {
 pub struct SeatRequestView {
     pub player_id: PlayerId,
     pub name: String,
-}
-
-#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
-#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
-pub struct SettingsView {
-    pub turn_seconds: Seconds,
-    pub allow_spectators: bool,
 }
 
 #[cfg_attr(test, derive(ts_rs::TS), ts(export))]
@@ -191,7 +184,7 @@ mod tests {
     use serde_json::json;
 
     use super::*;
-    use crate::core::game::{card::Suit, dealer::CardDealer, state::state_types::Seed};
+    use crate::core::game::{card::Suit, dealer::CardDealer, state::{Seconds, state_types::Seed}};
 
     const TURN: TurnView = TurnView { seat: PlayerIdx(0), number: 1, ends_at: 1_000 };
 

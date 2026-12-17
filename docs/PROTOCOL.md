@@ -14,6 +14,9 @@ POST /api/games   (Bearer token)   → { invite_code, ... }
 WS   /ws/{invite_code}?token=…&v=1&username=…
 ```
 
+- `POST /api/games` takes `{ "settings": { "turn_seconds": 60, "allow_spectators": false, "chat": true } }`.
+  Any field left out (or the whole `settings`) keeps the default shown. `turn_seconds` is 30–300;
+  a bad value gets a 400 that says which field is wrong.
 - `token` is secret; `player_id` is public. Keep the token to come back to the same seat.
 - `v` must be `1`. A client built for another version is closed with 4004.
 - The server speaks first: the first message on every socket is a `welcome`.
@@ -108,13 +111,13 @@ read is answered at once, possibly before an earlier request's reply.
 | `resync` | anyone | sends the `welcome` again; use it if your state looks wrong |
 | `request_seat` | spectator | when a seat is free between games |
 | `answer_seat_request {player_id, accept}` | seated | |
-| `chat {text}` | anyone | at most 200 characters |
+| `chat {text}` | anyone | at most 200 characters; `chat_disabled` if the room has chat off |
 | `react {reaction}` | anyone | `hello`, `good_game`, `well_played`, `thanks`, `oops`, `wow`, `thinking`, `laugh` |
 | `draw`, `open_scale`, `play_hand`, `play_personal`, `play_side`, `move_to_side`, `move_personal_to_side` | the player whose turn it is | game moves |
 
 Error codes in a failed reply: `not_your_turn`, `invalid_move`, `card_not_found`,
 `not_a_player`, `game_over`, `wrong_phase`, `no_free_seat`, `already_seated`,
-`no_seat_request`, `too_fast`, `bad_message`, `room_closed`.
+`no_seat_request`, `too_fast`, `chat_disabled`, `bad_message`, `room_closed`.
 
 ## Rules worth knowing
 

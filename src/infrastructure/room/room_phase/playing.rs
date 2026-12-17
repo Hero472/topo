@@ -16,9 +16,6 @@ use crate::infrastructure::views::{GameView, TurnView, game_view};
 
 use super::{OverState, Phase};
 
-const BOARD_SIZE: usize = 13;
-const HAND_SIZE: usize = 5;
-
 pub struct PlayingState {
     pub game: GameState,
     /// When the current turn times out. Only a new turn moves it; moves, disconnects
@@ -45,7 +42,7 @@ impl PlayingState {
 
     /// Starts the next turn, which `game` has already moved to, and announces it.
     fn next_turn(&mut self, room: &Room, timed_out: bool) {
-        self.start_turn(room.turn_seconds);
+        self.start_turn(room.settings.turn_seconds);
         let TurnView { seat, number, ends_at } = self.turn();
         room.broadcast(&ServerEvent::Turn { seat, number, ends_at, timed_out });
     }
@@ -56,7 +53,8 @@ impl PlayingState {
 pub fn start(room: &mut Room) -> PlayingState {
     let seed = room.seed.take().unwrap_or_else(|| Seed(rand::rng().random::<u64>()));
 
-    let mut game = GameState::new(room.game_id.clone(), seed, BOARD_SIZE, HAND_SIZE, room.turn_seconds);
+    let rules = room.settings.rules;
+    let mut game = GameState::new(room.game_id.clone(), seed, rules.board_size, rules.hand_size, room.settings.turn_seconds);
     game.start_game(); // Starter idx can be either 0 or 1
 
     for (i, seat) in room.seats.iter().enumerate() {
@@ -66,7 +64,7 @@ pub fn start(room: &mut Room) -> PlayingState {
     }
 
     let mut playing = PlayingState { game, turn_deadline: Instant::now(), turn_number: 0 };
-    playing.start_turn(room.turn_seconds);
+    playing.start_turn(room.settings.turn_seconds);
     room.send_views(|seat| ServerEvent::GameStarted { game: playing.view(seat) });
 
     playing
