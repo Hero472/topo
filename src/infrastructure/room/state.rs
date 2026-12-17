@@ -32,6 +32,7 @@ use crate::utils::invite_code;
 /// Most connections without a seat a room accepts.
 const MAX_SPECTATORS: usize = 20;
 /// How long a room may sit in the lobby: a room nobody joins, or two players who never get ready.
+/// Counted again from each time someone takes a seat, so a newcomer always gets the full time.
 const LOBBY_TTL: Duration = Duration::from_secs(30 * 60);
 /// How long the game-over screen stays open.
 const OVER_TTL: Duration = Duration::from_secs(10 * 60);
@@ -387,6 +388,13 @@ impl Room {
         *phase = next;
     }
 
+    /// Someone took a seat: in the lobby, the room's time starts over.
+    pub(super) fn restart_lobby_timer(&mut self, phase: &Phase) {
+        if matches!(phase, Phase::Lobby) {
+            self.expires_at = Some(Instant::now() + LOBBY_TTL);
+        }
+    }
+
     fn start_grace(&mut self, player_id: PlayerId, seconds: u64) -> Instant {
         let deadline = Instant::now() + Duration::from_secs(seconds);
         self.grace_deadlines.insert(player_id, deadline);
@@ -518,6 +526,7 @@ impl Room {
         } else if matches!(phase, Phase::Lobby) && self.seated_count() < 2 && self.may_sit(Some(player_id), key) {
             let old = self.remove_visitor(player_id).map(|watcher| watcher.conn);
             lobby::join(self, player_id, username, conn);
+            self.restart_lobby_timer(phase);
             self.welcome(phase, player_id);
             if key == Some(self.invite_key.as_str()) {
                 self.new_invite_key(); // Used up

@@ -95,5 +95,6 @@ fn take_seat(room: &mut Room, phase: &Phase, player_id: PlayerId) {
     let watcher = room.remove_visitor(player_id).expect("a visitor");
     info!("Visitor {:?} takes the free seat", player_id);
     lobby::join(room, player_id, watcher.name, watcher.conn);
+    room.restart_lobby_timer(phase);
     room.welcome(phase, player_id);
 }

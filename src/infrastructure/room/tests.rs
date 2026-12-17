@@ -784,6 +784,17 @@ async fn a_room_nobody_joins_expires_after_30_minutes() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn someone_who_sits_down_late_gets_the_full_lobby_time() {
+    let mut room = TestRoom::new(false);
+    sleep(Duration::from_secs(29 * 60)).await;
+    let _alice = room.join(1, "Alice").await;
+    sleep(Duration::from_secs(29 * 60)).await;
+    assert!(!room.is_shut_down().await);
+    sleep(Duration::from_secs(60)).await;
+    assert!(room.is_shut_down().await);
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_lobby_whose_players_never_get_ready_expires() {
     let (mut room, mut alice, _bob) = lobby(false).await;
     sleep(Duration::from_secs(30 * 60)).await;
