@@ -52,7 +52,7 @@ pub async fn ws_handler(
         }
     };
 
-    let player_id = state.sessions.lock().unwrap().resolve(&query.token)
+    let player_id = state.sessions.lock().unwrap().resolve(&query.token, std::time::Instant::now())
         .ok_or_else(|| actix_web::error::ErrorUnauthorized("Unknown session token"))?;
     let username = query.username.as_deref().unwrap_or("Anonymous").to_string();
 

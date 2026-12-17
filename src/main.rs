@@ -43,11 +43,21 @@ async fn main() -> std::io::Result<()> {
     let allowed_origins = AllowedOrigins::from_env();
     log::info!("Allowed origins: {:?}", allowed_origins);
 
+    let sessions = Arc::new(Mutex::new(SessionStore::new()));
+    let sessions_clone = Arc::clone(&sessions);
+    tokio::spawn(async move {
+        let mut every = tokio::time::interval(std::time::Duration::from_secs(10 * 60));
+        loop {
+            every.tick().await;
+            sessions_clone.lock().unwrap().prune(std::time::Instant::now());
+        }
+    });
+
     let app_state = web::Data::new(AppState {
         rooms: rooms_map,
         room_shutdown_tx: shutdown_tx,
         invite_codes: invite_codes_map,
-        sessions: Arc::new(Mutex::new(SessionStore::new())),
+        sessions,
         allowed_origins: allowed_origins.clone(),
     });
 

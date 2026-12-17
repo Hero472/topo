@@ -1,3 +1,5 @@
+use std::time::Instant;
+
 use actix_web::{web, HttpResponse};
 use serde::Serialize;
 
@@ -13,7 +15,7 @@ pub struct CreateSessionResponse {
 
 /// `POST /api/session`: starts a guest session.
 pub async fn create_session(state: web::Data<AppState>) -> HttpResponse {
-    let (token, player_id) = state.sessions.lock().unwrap().create();
+    let (token, player_id) = state.sessions.lock().unwrap().create(Instant::now());
     HttpResponse::Ok().json(CreateSessionResponse { token, player_id })
 }
 
@@ -47,7 +49,7 @@ mod tests {
         let body: serde_json::Value = test::call_and_read_body_json(&app, req).await;
 
         let token = body["token"].as_str().unwrap();
-        let player_id = state.sessions.lock().unwrap().resolve(token).unwrap();
+        let player_id = state.sessions.lock().unwrap().resolve(token, Instant::now()).unwrap();
         assert_eq!(body["player_id"], serde_json::to_value(player_id).unwrap());
     }
 }

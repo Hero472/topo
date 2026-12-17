@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::time::Duration;
 
-use log::{debug, warn};
+use log::{debug, info, warn};
 use tokio::{sync::mpsc, time::Instant};
 
 use crate::core::{
@@ -24,6 +24,10 @@ use super::{
 
 /// Most connections without a seat a room accepts.
 const MAX_SPECTATORS: usize = 20;
+/// How long a room may sit in the lobby: a room nobody joins, or two players who never get ready.
+const LOBBY_TTL: Duration = Duration::from_secs(30 * 60);
+/// How long the game-over screen stays open.
+const OVER_TTL: Duration = Duration::from_secs(10 * 60);
 
 /// Why a seated player is being removed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -49,6 +53,8 @@ pub struct Room {
     pub cmd_tx: mpsc::UnboundedSender<RoomCommand>,
     /// When each disconnected player loses their seat.
     grace_deadlines: HashMap<PlayerId, Instant>,
+    /// When the room closes if it is still in this phase. None while a game runs.
+    expires_at: Option<Instant>,
 }
 
 impl Room {
@@ -67,6 +73,7 @@ impl Room {
             seed: None,
             cmd_tx,
             grace_deadlines: HashMap::new(),
+            expires_at: Some(Instant::now() + LOBBY_TTL),
         }
     }
 
@@ -149,11 +156,18 @@ impl Room {
             Phase::Playing(playing) => Some(playing.turn_deadline),
             Phase::Lobby | Phase::Over(_) => None,
         };
-        self.grace_deadlines.values().copied().chain(phase_deadline).min()
+        self.grace_deadlines.values().copied().chain(phase_deadline).chain(self.expires_at).min()
     }
 
     /// Handles every deadline that has passed by `now`.
     pub fn on_deadline(&mut self, phase: &mut Phase, now: Instant) {
+        if self.expires_at.is_some_and(|expiry| expiry <= now) {
+            info!("Room {} expired", self.game_id);
+            self.expires_at = None;
+            self.shutdown();
+            return;
+        }
+
         let expired: Vec<PlayerId> = self
             .grace_deadlines
             .iter()
@@ -162,7 +176,7 @@ impl Room {
             .collect();
         for player_id in expired {
             if let Some(next) = self.grace_expired(phase, player_id) {
-                *phase = next;
+                self.enter(phase, next);
             }
         }
 
@@ -172,8 +186,18 @@ impl Room {
             _ => None,
         };
         if let Some(next) = next {
-            *phase = next;
+            self.enter(phase, next);
         }
+    }
+
+    /// Moves to the next phase and sets when the room expires in it.
+    fn enter(&mut self, phase: &mut Phase, next: Phase) {
+        self.expires_at = match next {
+            Phase::Lobby => Some(Instant::now() + LOBBY_TTL),
+            Phase::Over(_) => Some(Instant::now() + OVER_TTL),
+            Phase::Countdown(_) | Phase::Playing(_) => None,
+        };
+        *phase = next;
     }
 
     fn start_grace(&mut self, player_id: PlayerId, seconds: u64) {
@@ -258,7 +282,7 @@ impl Room {
         };
 
         if let Some(next) = next {
-            *phase = next;
+            self.enter(phase, next);
         }
     }
 

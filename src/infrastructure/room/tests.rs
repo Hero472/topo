@@ -575,6 +575,45 @@ async fn room_shuts_down_when_both_players_are_gone() {
     assert!(room.is_shut_down().await);
 }
 
+// ── Expiry ──
+
+#[tokio::test(start_paused = true)]
+async fn a_room_nobody_joins_expires_after_30_minutes() {
+    let mut room = TestRoom::new(false);
+    sleep(Duration::from_secs(29 * 60)).await;
+    assert!(!room.is_shut_down().await);
+    sleep(Duration::from_secs(60)).await;
+    assert!(room.is_shut_down().await);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_lobby_whose_players_never_get_ready_expires() {
+    let (mut room, _alice, _bob) = lobby(false).await;
+    sleep(Duration::from_secs(30 * 60)).await;
+    assert!(room.is_shut_down().await);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_game_in_progress_does_not_expire() {
+    let (mut room, alice, bob) = playing(false).await;
+    // Keep both players' turns moving well past the lobby TTL.
+    for _ in 0..40 {
+        sleep(Duration::from_secs(TURN)).await;
+    }
+    assert!(!room.is_shut_down().await);
+    drop((alice, bob));
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_game_over_screen_expires_after_10_minutes() {
+    let (mut room, _alice, bob) = playing(false).await;
+    room.send(RoomCommand::PlayerLeft { player_id: bob.id });
+    sleep(Duration::from_secs(9 * 60)).await;
+    assert!(!room.is_shut_down().await);
+    sleep(Duration::from_secs(60)).await;
+    assert!(room.is_shut_down().await);
+}
+
 // ── Spectators ──
 
 #[tokio::test(start_paused = true)]
