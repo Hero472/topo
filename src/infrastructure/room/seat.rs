@@ -1,5 +1,5 @@
 use tokio::sync::mpsc;
-use crate::{core::player::PlayerId, infrastructure::message::GameMessage};
+use crate::{core::player::PlayerId, infrastructure::message::ServerMsg};
 
 /// Identifies one WebSocket connection. A new socket for the same player gets a new id,
 /// so events from an old socket (like its disconnect) can be recognised and ignored.
@@ -24,7 +24,7 @@ pub const OUTBOX: usize = 64;
 #[derive(Debug)]
 pub struct Conn {
     pub id: ConnId,
-    pub tx: mpsc::Sender<GameMessage>,
+    pub tx: mpsc::Sender<ServerMsg>,
 }
 
 /// A player sitting in one of the room's two seats. The seat's position is the player's `PlayerIdx`.

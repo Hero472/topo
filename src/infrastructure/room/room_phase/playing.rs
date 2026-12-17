@@ -7,7 +7,8 @@ use crate::core::game::actions::move_result::MoveResult;
 use crate::core::game::actions::{Action, MoveError, MoveSuccess};
 use crate::core::game::state::{GameState, Seconds, state_types::Seed};
 use crate::core::player::{PlayerId, PlayerIdx};
-use crate::infrastructure::error::{ErrorCode, ErrorDetails};
+use crate::infrastructure::error::ErrorCode;
+use crate::infrastructure::message::ReplyError;
 use crate::infrastructure::room::state::{LeaveReason, Room};
 use crate::infrastructure::room::utils::{process_action, send_full_state};
 use crate::infrastructure::server_event::ServerEvent;
@@ -66,34 +67,17 @@ pub fn start(room: &mut Room) -> PlayingState {
     playing
 }
 
-pub fn action(room: &mut Room, playing: &mut PlayingState, player_id: PlayerId, action: Action) -> Option<Phase> {
+pub fn action(
+    room: &mut Room,
+    playing: &mut PlayingState,
+    player_id: PlayerId,
+    action: Action,
+) -> Result<Option<Phase>, ReplyError> {
     let Some(player_idx) = room.seat_idx(player_id) else {
-        warn!("Player {:?} without a seat sent an action", player_id);
-        room.send_to(
-            player_id,
-            ServerEvent::Error {
-                code: ErrorCode::NotAPlayer,
-                message: Some("Spectators can't play".into()),
-                details: None,
-            },
-        );
-        return None;
+        return Err(ReplyError::new(ErrorCode::NotAPlayer, "Spectators can't play"));
     };
-
     if player_idx != playing.game.current_turn() {
-        room.send_to(
-            player_id,
-            ServerEvent::Error {
-                code: ErrorCode::NotYourTurn,
-                message: Some("It's not your turn".into()),
-                details: Some(ErrorDetails {
-                    player_id: Some(player_id),
-                    action: Some(format!("{:?}", action)),
-                    card_id: None,
-                }),
-            },
-        );
-        return None;
+        return Err(ReplyError::new(ErrorCode::NotYourTurn, "It's not your turn"));
     }
 
     let MoveResult {
@@ -110,17 +94,11 @@ pub fn action(room: &mut Room, playing: &mut PlayingState, player_id: PlayerId, 
                 MoveError::NotYourTurn => ErrorCode::NotYourTurn,
             };
 
-            let action_card_id = match &move_err {
-                MoveError::DoesNotFit { card_id } => card_id.clone(),
-                MoveError::InvalidIndex { card_id, .. } => card_id.clone(),
-                _ => None,
-            };
-
-            let error_message = match &move_err {
-                MoveError::DoesNotFit { .. } => Some("This card doesn't fit there".into()),
-                MoveError::NotAllowed => Some("You can't do that right now".into()),
-                MoveError::InvalidIndex { kind, .. } => Some(format!("Invalid {}", kind)),
-                MoveError::NotYourTurn => Some("It's not your turn!".into()),
+            let message = match &move_err {
+                MoveError::DoesNotFit { .. } => "This card doesn't fit there".into(),
+                MoveError::NotAllowed => "You can't do that right now".into(),
+                MoveError::InvalidIndex { kind, .. } => format!("Invalid {}", kind),
+                MoveError::NotYourTurn => "It's not your turn".into(),
             };
 
             warn!(
@@ -128,19 +106,7 @@ pub fn action(room: &mut Room, playing: &mut PlayingState, player_id: PlayerId, 
                 player_id, player_idx, action, move_err
             );
 
-            room.send_to(
-                player_id,
-                ServerEvent::Error {
-                    code,
-                    message: error_message,
-                    details: Some(ErrorDetails {
-                        player_id: Some(player_id),
-                        action: Some(format!("{:?}", action)),
-                        card_id: action_card_id,
-                    }),
-                },
-            );
-            return None;
+            return Err(ReplyError::new(code, message));
         }
     };
 
@@ -168,7 +134,7 @@ pub fn action(room: &mut Room, playing: &mut PlayingState, player_id: PlayerId, 
     if let MoveSuccess::GameWon { winner_idx } = success {
         let winner_id = room.player_at(winner_idx).expect("Winner not found in seats");
         info!("Game won by player {:?} ({:?}) in room {}", winner_id, winner_idx, room.game_id);
-        return Some(Phase::Over(OverState::new(room, winner_id, winner_idx, "All cards cleared".into())));
+        return Ok(Some(Phase::Over(OverState::new(room, winner_id, winner_idx, "All cards cleared".into()))));
     }
 
     if success.turn_ended() {
@@ -189,7 +155,7 @@ pub fn action(room: &mut Room, playing: &mut PlayingState, player_id: PlayerId, 
         send_full_state(room, playing);
     }
 
-    None
+    Ok(None)
 }
 
 /// The current turn's deadline passed: the turn goes to the other player.

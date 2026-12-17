@@ -1,11 +1,134 @@
-use serde::Serialize;
-use crate::{core::player::PlayerId, infrastructure::server_event::ServerEvent};
+use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Clone, Serialize)]
-pub struct GameMessage {
-    /// If Some(id), only the player with that id should process this event.
+use crate::infrastructure::{error::ErrorCode, server_event::ServerEvent};
+
+/// Clients must connect with `?v=` set to this. Bumped on every breaking protocol change,
+/// so a stale frontend is told to reload instead of misreading messages.
+pub const PROTOCOL_VERSION: u32 = 1;
+
+/// Identifies a client request. Chosen by the client and echoed in its reply.
+pub type ReqId = u64;
+
+/// What the server sends on a socket: something happened, or the answer to a request.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum ServerMsg {
+    Event { event: ServerEvent },
+    Reply(Reply),
+}
+
+impl ServerMsg {
+    pub fn event(event: ServerEvent) -> Self {
+        Self::Event { event }
+    }
+
+    pub fn reply(req_id: Option<ReqId>, result: Result<(), ReplyError>) -> Self {
+        Self::Reply(Reply { req_id, ok: result.is_ok(), error: result.err() })
+    }
+}
+
+/// The one answer to each client message. It comes after every event the request caused.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Reply {
+    /// The request's `req_id`, or null if it had none.
+    pub req_id: Option<ReqId>,
+    pub ok: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub to: Option<PlayerId>,
+    pub error: Option<ReplyError>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ReplyError {
+    pub code: ErrorCode,
+    pub message: String,
+}
+
+impl ReplyError {
+    pub fn new(code: ErrorCode, message: impl Into<String>) -> Self {
+        Self { code, message: message.into() }
+    }
+}
+
+/// A `ServerMsg` as written on the wire, numbered per socket from 1 so a client can spot gaps.
+#[derive(Serialize)]
+pub struct Envelope<'a> {
+    pub seq: u64,
     #[serde(flatten)]
-    pub event: ServerEvent,
+    pub msg: &'a ServerMsg,
+}
+
+/// A client message: `{ "req_id": 4, "type": "draw", ... }`. `req_id` is optional.
+#[derive(Debug, Deserialize)]
+pub struct ClientMsg<T> {
+    #[serde(default)]
+    pub req_id: Option<ReqId>,
+    #[serde(flatten)]
+    pub body: T,
+}
+
+/// Reads only the `req_id` of a message that failed to parse, to echo it in the error.
+#[derive(Deserialize)]
+pub struct ReqIdOnly {
+    #[serde(default)]
+    pub req_id: Option<ReqId>,
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+    use crate::core::game::actions::Action;
+    use crate::infrastructure::room::room_command::{LobbyAction, Request};
+
+    fn wire(seq: u64, msg: &ServerMsg) -> serde_json::Value {
+        serde_json::to_value(Envelope { seq, msg }).unwrap()
+    }
+
+    #[test]
+    fn an_event_is_wrapped_with_its_seq() {
+        let msg = ServerMsg::event(ServerEvent::PlayerReady { player_id: crate::core::player::PlayerId(uuid::Uuid::nil()) });
+        assert_eq!(
+            wire(7, &msg),
+            json!({ "seq": 7, "kind": "event", "event": { "type": "player_ready", "player_id": "00000000-0000-0000-0000-000000000000" } })
+        );
+    }
+
+    fn parse(json: &str) -> Result<ClientMsg<Request>, serde_json::Error> {
+        serde_json::from_str(json)
+    }
+
+    #[test]
+    fn a_client_message_has_an_optional_req_id() {
+        let msg = parse(r#"{ "req_id": 4, "type": "draw" }"#).unwrap();
+        assert_eq!((msg.req_id, msg.body), (Some(4), Request::Game(Action::Draw)));
+
+        let msg = parse(r#"{ "type": "player_ready" }"#).unwrap();
+        assert_eq!((msg.req_id, msg.body), (None, Request::Lobby(LobbyAction::PlayerReady)));
+    }
+
+    #[test]
+    fn the_req_id_of_a_bad_message_can_still_be_read() {
+        let text = r#"{ "req_id": 6, "type": "fly" }"#;
+        assert!(parse(text).is_err());
+        assert_eq!(serde_json::from_str::<ReqIdOnly>(text).unwrap().req_id, Some(6));
+    }
+
+    #[test]
+    fn a_successful_reply_has_no_error() {
+        assert_eq!(
+            wire(8, &ServerMsg::reply(Some(4), Ok(()))),
+            json!({ "seq": 8, "kind": "reply", "req_id": 4, "ok": true })
+        );
+    }
+
+    #[test]
+    fn a_failed_reply_carries_code_and_message() {
+        let msg = ServerMsg::reply(None, Err(ReplyError::new(ErrorCode::NotYourTurn, "It's not your turn")));
+        assert_eq!(
+            wire(9, &msg),
+            json!({ "seq": 9, "kind": "reply", "req_id": null, "ok": false,
+                    "error": { "code": "not_your_turn", "message": "It's not your turn" } })
+        );
+    }
 }

@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 use tokio::sync::mpsc;
 
-use crate::{core::{game::{actions::Action, state::state_types::Seed}, player::PlayerId}, infrastructure::{message::GameMessage, room::seat::{ConnId, JoinStatus}}};
+use crate::{core::{game::{actions::Action, state::state_types::Seed}, player::PlayerId}, infrastructure::{message::{ReqId, ServerMsg}, room::seat::{ConnId, JoinStatus}}};
 use tokio::sync::oneshot;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -10,6 +10,14 @@ pub enum LobbyAction {
     PlayerReady,
     PlayAgain,
     Leave
+}
+
+/// Anything a client may ask of its room. Each one gets exactly one reply.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(untagged)]
+pub enum Request {
+    Lobby(LobbyAction),
+    Game(Action),
 }
 
 
@@ -21,7 +29,7 @@ pub enum RoomCommand {
     SubscribePlayer {
         player_id: PlayerId,
         conn_id: ConnId,
-        sender: mpsc::Sender<GameMessage>,
+        sender: mpsc::Sender<ServerMsg>,
     },
 
     /// Pure cleanup: removes the subscription placeholder if a join fails.
@@ -44,24 +52,14 @@ pub enum RoomCommand {
     PlayerReconnected { player_id: PlayerId },
 
 
-    // ── Intentional Player Actions ──
+    // ── Client requests ──
 
-    /// Player intentionally clicked "Ready" in the lobby.
-    PlayerReady { player_id: PlayerId },
-
-    /// Player intentionally clicked "Play Again" after game over.
-    PlayAgain { player_id: PlayerId },
-
-    /// Player intentionally clicked "Leave Game". 
-    /// Bypasses the grace period and removes them immediately.
-    PlayerLeft { player_id: PlayerId },
-
-    // ── Gameplay & State ──
-
-    /// Player submitted a game action (draw, play card, etc.).
-    PlayerAction {
+    /// A message from a player's socket: ready, play again, leave, or a game move.
+    /// Leaving bypasses the grace period and removes the player immediately.
+    Request {
         player_id: PlayerId,
-        action: Action,
+        req_id: Option<ReqId>,
+        request: Request,
     },
 
     /// Ask whether a player is new, returning, or the room is full.

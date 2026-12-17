@@ -6,7 +6,8 @@ use tokio::time::Instant;
 use crate::{
     core::player::{PlayerId, PlayerIdx},
     infrastructure::{
-        message::GameMessage,
+        error::ErrorCode,
+        message::{ReplyError, ServerMsg},
         room::{seat::Seat, state::Room},
         server_event::ServerEvent,
     },
@@ -47,14 +48,11 @@ pub fn join(room: &mut Room, player_id: PlayerId, username: String) {
     // Tell the newcomer who is already seated.
     for (i, seat) in room.seats.iter().enumerate() {
         if let Some(seat) = seat {
-            let _ = conn.tx.try_send(GameMessage {
-                to: None,
-                event: ServerEvent::PlayerJoined {
-                    player_id: seat.player_id,
-                    player_idx: PlayerIdx(i),
-                    username: seat.username.clone(),
-                },
-            });
+            let _ = conn.tx.try_send(ServerMsg::event(ServerEvent::PlayerJoined {
+                player_id: seat.player_id,
+                player_idx: PlayerIdx(i),
+                username: seat.username.clone(),
+            }));
         }
     }
 
@@ -69,30 +67,30 @@ pub fn join(room: &mut Room, player_id: PlayerId, username: String) {
     }
 }
 
-pub fn ready(room: &mut Room, phase: &Phase, player_id: PlayerId) -> Option<Phase> {
-    if !matches!(phase, Phase::Lobby) {
-        return None;
-    }
+pub fn ready(room: &mut Room, phase: &Phase, player_id: PlayerId) -> Result<Option<Phase>, ReplyError> {
     let Some(seat) = room.seat_mut(player_id) else {
-        warn!("PlayerReady for unknown player {:?}", player_id);
-        return None;
+        return Err(ReplyError::new(ErrorCode::NotAPlayer, "Only seated players can get ready"));
     };
-    if seat.ready {
-        return None;
+    match phase {
+        Phase::Lobby if !seat.ready => {}
+        Phase::Lobby | Phase::Countdown(_) => return Ok(None), // Already ready
+        Phase::Playing(_) | Phase::Over(_) => {
+            return Err(ReplyError::new(ErrorCode::WrongPhase, "The game has already started"));
+        }
     }
     seat.ready = true;
     room.broadcast(&ServerEvent::PlayerReady { player_id });
 
     if !all_ready(room) {
-        return None;
+        return Ok(None);
     }
 
     // Announce "3" straight away; the rest follow one second apart.
     room.broadcast(&ServerEvent::GameStarting { seconds_remaining: START_COUNTDOWN_SECONDS });
-    Some(Phase::Countdown(Countdown {
+    Ok(Some(Phase::Countdown(Countdown {
         remaining: START_COUNTDOWN_SECONDS - 1,
         next_tick: Instant::now() + Duration::from_secs(1),
-    }))
+    })))
 }
 
 /// A countdown second has passed: announce it, or start the game after the last one.

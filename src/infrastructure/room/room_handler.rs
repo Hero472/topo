@@ -6,13 +6,10 @@ use crate::core::game::state::Seconds;
 use crate::core::game_id::GameId;
 use crate::core::player::PlayerId;
 use crate::infrastructure::room::seat::{ConnId, JoinStatus, OUTBOX};
-use crate::infrastructure::room::room_command::{LobbyAction, RoomCommand};
-use crate::{
-    core::game::actions::Action,
-    infrastructure::{
-        message::GameMessage,
-        room::room_actor::room_actor
-    },
+use crate::infrastructure::room::room_command::{Request, RoomCommand};
+use crate::infrastructure::{
+    message::{ReqId, ServerMsg},
+    room::room_actor::room_actor,
 };
 
 pub struct RoomHandle {
@@ -43,7 +40,7 @@ impl RoomHandle {
         Self { creator: None, cmd_tx, next_conn_id: AtomicU64::new(0) }
     }
 
-    pub fn subscribe_player(&self, player_id: PlayerId) -> (ConnId, mpsc::Receiver<GameMessage>) {
+    pub fn subscribe_player(&self, player_id: PlayerId) -> (ConnId, mpsc::Receiver<ServerMsg>) {
         let (tx, rx) = mpsc::channel(OUTBOX);
         let conn_id = ConnId(self.next_conn_id.fetch_add(1, Ordering::Relaxed));
         let _ = self.cmd_tx.send(RoomCommand::SubscribePlayer { player_id, conn_id, sender: tx });
@@ -72,35 +69,18 @@ impl RoomHandle {
         self.cmd_tx.send(RoomCommand::NetworkDisconnect { player_id, conn_id })
     }
 
-    pub fn remove_player(&self, player_id: PlayerId) -> Result<(), SendError<RoomCommand>> {
-        self.cmd_tx.send(RoomCommand::PlayerLeft { player_id })
-    }
-
-    pub fn apply_lobby_action(
-        &self,
-        player_id: PlayerId,
-        action: LobbyAction,
-    ) -> Result<(), tokio::sync::mpsc::error::SendError<RoomCommand>> {
-        let cmd = match action {
-            LobbyAction::PlayerReady => RoomCommand::PlayerReady { player_id },
-            LobbyAction::PlayAgain => RoomCommand::PlayAgain { player_id },
-            LobbyAction::Leave => RoomCommand::PlayerLeft { player_id }
-        };
-        self.cmd_tx.send(cmd)
-    }
-
-    pub fn apply_action(
-        &self,
-        player_id: PlayerId,
-        action: Action,
-    ) -> Result<(), SendError<RoomCommand>> {
-        self.cmd_tx.send(RoomCommand::PlayerAction { player_id, action })
+    /// Passes a client message to the room, which answers it on the player's socket.
+    pub fn request(&self, player_id: PlayerId, req_id: Option<ReqId>, request: Request) -> Result<(), SendError<RoomCommand>> {
+        self.cmd_tx.send(RoomCommand::Request { player_id, req_id, request })
     }
 }
 
 #[cfg(test)]
 mod unit_tests {
-    use crate::{core::player::PlayerIdx, infrastructure::server_event::ServerEvent};
+    use crate::{
+        core::{game::actions::Action, player::PlayerIdx},
+        infrastructure::{room::room_command::LobbyAction, server_event::ServerEvent},
+    };
 
     use super::*;
     use tokio::sync::mpsc;
@@ -127,34 +107,22 @@ mod unit_tests {
     }
 
     #[tokio::test]
-    async fn remove_player_sends_player_left_command() {
+    async fn request_sends_the_request_with_its_id() {
         let (cmd_tx, mut cmd_rx) = mpsc::unbounded_channel();
         let handle = RoomHandle::new_with_tx(cmd_tx);
 
-        handle.remove_player(id(42)).unwrap();
+        handle.request(id(3), Some(7), Request::Game(Action::Draw)).unwrap();
+        handle.request(id(3), None, Request::Lobby(LobbyAction::Leave)).unwrap();
 
         match cmd_rx.recv().await.unwrap() {
-            RoomCommand::PlayerLeft { player_id } => {
-                assert_eq!(player_id, id(42));
+            RoomCommand::Request { player_id, req_id, request } => {
+                assert_eq!((player_id, req_id, request), (id(3), Some(7), Request::Game(Action::Draw)));
             }
-            other => panic!("Expected PlayerLeft, got {:?}", other),
+            other => panic!("Expected Request, got {:?}", other),
         }
-    }
-
-    #[tokio::test]
-    async fn apply_action_sends_player_action_command() {
-        let (cmd_tx, mut cmd_rx) = mpsc::unbounded_channel();
-        let handle = RoomHandle::new_with_tx(cmd_tx);
-
-        let action = Action::Draw;
-        handle.apply_action(id(3), action.clone()).unwrap();
-
         match cmd_rx.recv().await.unwrap() {
-            RoomCommand::PlayerAction { player_id, action: received_action } => {
-                assert_eq!(player_id, id(3));
-                assert_eq!(received_action, action);
-            }
-            other => panic!("Expected PlayerAction, got {:?}", other),
+            RoomCommand::Request { req_id: None, request: Request::Lobby(LobbyAction::Leave), .. } => {}
+            other => panic!("Expected a leave Request, got {:?}", other),
         }
     }
 
@@ -169,14 +137,11 @@ mod unit_tests {
             RoomCommand::SubscribePlayer { player_id, sender, .. } => {
                 assert_eq!(player_id, id(99));
                 // Send a dummy event to verify the sender works
-                let msg = GameMessage {
-                    to: None,
-                    event: ServerEvent::PlayerJoined {
-                        player_id: id(99),
-                        player_idx: PlayerIdx(0),
-                        username: "Joe".to_string(),
-                    },
-                };
+                let msg = ServerMsg::event(ServerEvent::PlayerJoined {
+                    player_id: id(99),
+                    player_idx: PlayerIdx(0),
+                    username: "Joe".to_string(),
+                });
                 assert!(sender.try_send(msg).is_ok());
             }
             other => panic!("Expected SubscribePlayer, got {:?}", other),

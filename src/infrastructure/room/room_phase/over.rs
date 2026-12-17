@@ -2,7 +2,7 @@ use std::collections::HashSet;
 
 use crate::{
     core::player::{PlayerId, PlayerIdx},
-    infrastructure::{room::state::Room, server_event::ServerEvent},
+    infrastructure::{error::ErrorCode, message::ReplyError, room::state::Room, server_event::ServerEvent},
 };
 
 use super::{Phase, playing};
@@ -24,9 +24,9 @@ impl OverState {
 }
 
 /// Starts a rematch once both seated players have asked for one.
-pub fn play_again(room: &mut Room, over: &mut OverState, player_id: PlayerId) -> Option<Phase> {
+pub fn play_again(room: &mut Room, over: &mut OverState, player_id: PlayerId) -> Result<Option<Phase>, ReplyError> {
     if room.seat(player_id).is_none() {
-        return None;
+        return Err(ReplyError::new(ErrorCode::NotAPlayer, "Only seated players can ask for a rematch"));
     }
     if over.play_again.insert(player_id) {
         room.broadcast(&ServerEvent::PlayAgainRequested { player_id });
@@ -37,9 +37,9 @@ pub fn play_again(room: &mut Room, over: &mut OverState, player_id: PlayerId) ->
         .iter()
         .all(|seat| seat.as_ref().is_some_and(|s| over.play_again.contains(&s.player_id)));
     if !all_agreed {
-        return None;
+        return Ok(None);
     }
-    Some(Phase::Playing(playing::start(room)))
+    Ok(Some(Phase::Playing(playing::start(room))))
 }
 
 /// A player's seat was freed after the game ended.

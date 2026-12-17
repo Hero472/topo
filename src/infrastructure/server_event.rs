@@ -4,7 +4,7 @@ use crate::{
     core::{
         game::{card::Card, deck::DeckColor, scale::Scale, state::Seconds}, game_id::GameId, game_index::{ScaleIdx, StackIdx}, player::{PlayerId, PlayerIdx}
     }, infrastructure::{
-        error::{ErrorCode, ErrorDetails}, views::{PersonalPileView, PlayerBoardView}
+        views::{PersonalPileView, PlayerBoardView}
     }
 };
 
@@ -128,13 +128,6 @@ pub enum ServerEvent {
     PlayAgain { player_id: PlayerId },
 
     PlayAgainRequested { player_id: PlayerId },
-
-    Error {
-        code: ErrorCode,
-        message: Option<String>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        details: Option<ErrorDetails>,
-    },
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]

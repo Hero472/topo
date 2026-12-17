@@ -12,9 +12,9 @@ use crate::core::game_id::GameId;
 use crate::core::game_index::{HandIdx, StackIdx};
 use crate::core::player::{PlayerId, PlayerIdx};
 use crate::infrastructure::error::ErrorCode;
-use crate::infrastructure::message::GameMessage;
+use crate::infrastructure::message::{ReqId, Reply, ServerMsg};
 use crate::infrastructure::room::room_actor::room_actor;
-use crate::infrastructure::room::room_command::RoomCommand;
+use crate::infrastructure::room::room_command::{LobbyAction, Request, RoomCommand};
 use crate::infrastructure::room::seat::{ConnId, JoinStatus, OUTBOX};
 use crate::infrastructure::server_event::{RoomSnapshot, ServerEvent};
 
@@ -42,17 +42,37 @@ struct TestRoom {
 struct Client {
     id: PlayerId,
     conn: u64,
-    rx: mpsc::Receiver<GameMessage>,
+    rx: mpsc::Receiver<ServerMsg>,
+    /// Replies seen by `events`, kept for `rejection`.
+    replies: Vec<Reply>,
 }
 
 impl Client {
-    /// Everything received since the last call.
+    /// Every message received since the last call, in order.
+    fn messages(&mut self) -> Vec<ServerMsg> {
+        let mut msgs = vec![];
+        while let Ok(msg) = self.rx.try_recv() {
+            msgs.push(msg);
+        }
+        msgs
+    }
+
+    /// The events received since the last call. Replies are set aside for `rejection`.
     fn events(&mut self) -> Vec<ServerEvent> {
         let mut events = vec![];
-        while let Ok(msg) = self.rx.try_recv() {
-            events.push(msg.event);
+        for msg in self.messages() {
+            match msg {
+                ServerMsg::Event { event } => events.push(event),
+                ServerMsg::Reply(reply) => self.replies.push(reply),
+            }
         }
         events
+    }
+
+    /// The code of the first refused request so far.
+    fn rejection(&mut self) -> Option<ErrorCode> {
+        self.events();
+        self.replies.iter().find_map(|r| r.error.as_ref().map(|e| e.code.clone()))
     }
 }
 
@@ -81,7 +101,7 @@ impl TestRoom {
     fn connect(&self, player_id: PlayerId, conn: u64) -> Client {
         let (sender, rx) = mpsc::channel(OUTBOX);
         self.send(RoomCommand::SubscribePlayer { player_id, conn_id: ConnId(conn), sender });
-        Client { id: player_id, conn, rx }
+        Client { id: player_id, conn, rx, replies: vec![] }
     }
 
     /// Connects and takes a seat.
@@ -98,8 +118,20 @@ impl TestRoom {
         rx.await.unwrap()
     }
 
+    fn request(&self, player_id: PlayerId, req_id: Option<ReqId>, request: Request) {
+        self.send(RoomCommand::Request { player_id, req_id, request });
+    }
+
     fn act(&self, client: &Client, action: Action) {
-        self.send(RoomCommand::PlayerAction { player_id: client.id, action });
+        self.request(client.id, None, Request::Game(action));
+    }
+
+    fn leave(&self, player_id: PlayerId) {
+        self.request(player_id, None, Request::Lobby(LobbyAction::Leave));
+    }
+
+    fn ready_one(&self, player_id: PlayerId) {
+        self.request(player_id, None, Request::Lobby(LobbyAction::PlayerReady));
     }
 
     fn disconnect(&self, client: &Client) {
@@ -115,8 +147,8 @@ impl TestRoom {
     }
 
     async fn ready(&self, a: &Client, b: &Client) {
-        self.send(RoomCommand::PlayerReady { player_id: a.id });
-        self.send(RoomCommand::PlayerReady { player_id: b.id });
+        self.ready_one(a.id);
+        self.ready_one(b.id);
         settle().await;
     }
 
@@ -152,13 +184,6 @@ fn has(events: &[ServerEvent], pred: impl Fn(&ServerEvent) -> bool) -> bool {
 fn timed_out(events: &[ServerEvent]) -> Option<PlayerId> {
     events.iter().find_map(|e| match e {
         ServerEvent::TurnEnded { timed_out_player_id, .. } => *timed_out_player_id,
-        _ => None,
-    })
-}
-
-fn error_code(events: &[ServerEvent]) -> Option<ErrorCode> {
-    events.iter().find_map(|e| match e {
-        ServerEvent::Error { code, .. } => Some(code.clone()),
         _ => None,
     })
 }
@@ -248,7 +273,7 @@ async fn leaving_the_lobby_frees_the_seat() {
     let (room, mut alice, bob) = lobby(false).await;
     alice.events();
 
-    room.send(RoomCommand::PlayerLeft { player_id: bob.id });
+    room.leave(bob.id);
     settle().await;
 
     assert!(has(&alice.events(), |e| matches!(e, ServerEvent::PlayerLeft { player_id, .. } if *player_id == bob.id)));
@@ -260,7 +285,7 @@ async fn leave_for_unknown_player_is_ignored() {
     let (room, mut alice, _bob) = lobby(false).await;
     alice.events();
 
-    room.send(RoomCommand::PlayerLeft { player_id: id(3) });
+    room.leave(id(3));
     settle().await;
 
     assert!(alice.events().is_empty());
@@ -269,10 +294,10 @@ async fn leave_for_unknown_player_is_ignored() {
 #[tokio::test(start_paused = true)]
 async fn empty_lobby_shuts_the_room_down() {
     let (mut room, alice, bob) = lobby(false).await;
-    room.send(RoomCommand::PlayerLeft { player_id: alice.id });
+    room.leave(alice.id);
     assert!(!room.is_shut_down().await);
 
-    room.send(RoomCommand::PlayerLeft { player_id: bob.id });
+    room.leave(bob.id);
     assert!(room.is_shut_down().await);
 }
 
@@ -284,11 +309,11 @@ async fn game_starts_after_both_are_ready_and_the_countdown() {
     alice.events();
     bob.events();
 
-    room.send(RoomCommand::PlayerReady { player_id: alice.id });
+    room.ready_one(alice.id);
     sleep(Duration::from_secs(5)).await;
     assert!(!has(&alice.events(), |e| matches!(e, ServerEvent::GameStarting { .. })), "one ready player is not enough");
 
-    room.send(RoomCommand::PlayerReady { player_id: bob.id });
+    room.ready_one(bob.id);
     sleep(Duration::from_millis(3500)).await;
 
     for events in [alice.events(), bob.events()] {
@@ -308,7 +333,7 @@ async fn leave_during_countdown_cancels_the_start() {
     room.ready(&alice, &bob).await;
     alice.events();
 
-    room.send(RoomCommand::PlayerLeft { player_id: bob.id });
+    room.leave(bob.id);
     sleep(Duration::from_secs(5)).await;
 
     let events = alice.events();
@@ -350,7 +375,7 @@ async fn action_out_of_turn_is_rejected() {
     room.act(&bob, Action::Draw);
     settle().await;
 
-    assert_eq!(error_code(&bob.events()), Some(ErrorCode::NotYourTurn));
+    assert_eq!(bob.rejection(), Some(ErrorCode::NotYourTurn));
 }
 
 #[tokio::test(start_paused = true)]
@@ -363,7 +388,7 @@ async fn second_draw_in_a_turn_is_rejected() {
 
     let events = alice.events();
     assert_eq!(events.iter().filter(|e| matches!(e, ServerEvent::HandRefill { .. })).count(), 1);
-    assert_eq!(error_code(&events), Some(ErrorCode::InvalidMove));
+    assert_eq!(alice.rejection(), Some(ErrorCode::InvalidMove));
 }
 
 #[tokio::test(start_paused = true)]
@@ -374,7 +399,7 @@ async fn move_with_a_bad_index_is_rejected() {
     room.act(&alice, Action::MoveToSide { hand_idx: HandIdx(0), stack_idx: StackIdx(10) });
     settle().await;
 
-    assert_eq!(error_code(&alice.events()), Some(ErrorCode::CardNotFound));
+    assert_eq!(alice.rejection(), Some(ErrorCode::CardNotFound));
 }
 
 #[tokio::test(start_paused = true)]
@@ -525,7 +550,7 @@ async fn grace_period_running_out_forfeits_the_game() {
 async fn leaving_mid_game_gives_the_opponent_the_win() {
     let (room, alice, mut bob) = playing(false).await;
 
-    room.send(RoomCommand::PlayerLeft { player_id: alice.id });
+    room.leave(alice.id);
     settle().await;
 
     let events = bob.events();
@@ -538,20 +563,20 @@ async fn leaving_mid_game_gives_the_opponent_the_win() {
 #[tokio::test(start_paused = true)]
 async fn action_after_game_over_is_rejected() {
     let (room, mut alice, bob) = playing(false).await;
-    room.send(RoomCommand::PlayerLeft { player_id: bob.id });
+    room.leave(bob.id);
     settle().await;
     alice.events();
 
     room.act(&alice, Action::Draw);
     settle().await;
 
-    assert_eq!(error_code(&alice.events()), Some(ErrorCode::GameOver));
+    assert_eq!(alice.rejection(), Some(ErrorCode::GameOver));
 }
 
 #[tokio::test(start_paused = true)]
 async fn game_over_and_reconnect_are_announced_once() {
     let (room, mut alice, bob) = playing(false).await;
-    room.send(RoomCommand::PlayerLeft { player_id: bob.id });
+    room.leave(bob.id);
     settle().await;
     let events = alice.events();
     assert_eq!(events.iter().filter(|e| matches!(e, ServerEvent::GameOver { .. })).count(), 1);
@@ -568,10 +593,10 @@ async fn game_over_and_reconnect_are_announced_once() {
 async fn room_shuts_down_when_both_players_are_gone() {
     let (mut room, alice, bob) = playing(false).await;
 
-    room.send(RoomCommand::PlayerLeft { player_id: alice.id });
+    room.leave(alice.id);
     assert!(!room.is_shut_down().await, "Bob is still on the game-over screen");
 
-    room.send(RoomCommand::PlayerLeft { player_id: bob.id });
+    room.leave(bob.id);
     assert!(room.is_shut_down().await);
 }
 
@@ -587,6 +612,83 @@ async fn a_socket_that_stops_reading_is_disconnected() {
 
     let alice_disconnected = |e: &ServerEvent| matches!(e, ServerEvent::PlayerDisconnected { player_id, .. } if *player_id == alice.id);
     assert!(has(&bob.events(), alice_disconnected));
+}
+
+// ── Replies ──
+
+fn replies(msgs: &[ServerMsg]) -> Vec<&Reply> {
+    msgs.iter().filter_map(|m| match m {
+        ServerMsg::Reply(reply) => Some(reply),
+        ServerMsg::Event { .. } => None,
+    }).collect()
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_request_gets_one_reply_after_its_events() {
+    let (room, mut alice, _bob) = playing(false).await;
+
+    room.request(alice.id, Some(1), Request::Game(Action::Draw));
+    settle().await;
+
+    let msgs = alice.messages();
+    assert!(matches!(msgs.first(), Some(ServerMsg::Event { event: ServerEvent::HandRefill { .. } })));
+    assert_eq!(replies(&msgs), vec![&Reply { req_id: Some(1), ok: true, error: None }]);
+    assert!(matches!(msgs.last(), Some(ServerMsg::Reply(_))), "the reply comes last");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_refused_request_gets_one_failed_reply_and_no_events() {
+    let (room, _alice, mut bob) = playing(false).await;
+
+    room.request(bob.id, Some(5), Request::Game(Action::Draw));
+    settle().await;
+
+    let msgs = bob.messages();
+    assert_eq!(msgs.len(), 1);
+    let reply = replies(&msgs)[0];
+    assert_eq!((reply.req_id, reply.ok), (Some(5), false));
+    assert_eq!(reply.error.as_ref().map(|e| e.code.clone()), Some(ErrorCode::NotYourTurn));
+}
+
+#[tokio::test(start_paused = true)]
+async fn requests_in_the_wrong_phase_are_refused() {
+    let (room, mut alice, _bob) = lobby(false).await;
+
+    room.act(&alice, Action::Draw);
+    room.request(alice.id, None, Request::Lobby(LobbyAction::PlayAgain));
+    settle().await;
+    alice.events();
+
+    let codes: Vec<_> = alice.replies.iter().filter_map(|r| r.error.as_ref().map(|e| e.code.clone())).collect();
+    assert_eq!(codes, vec![ErrorCode::WrongPhase, ErrorCode::WrongPhase]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn ready_twice_is_answered_ok_both_times() {
+    let (room, mut alice, _bob) = lobby(false).await;
+    alice.events();
+
+    room.request(alice.id, Some(1), Request::Lobby(LobbyAction::PlayerReady));
+    room.request(alice.id, Some(2), Request::Lobby(LobbyAction::PlayerReady));
+    settle().await;
+
+    let msgs = alice.messages();
+    let answered: Vec<_> = replies(&msgs).iter().map(|r| (r.req_id, r.ok)).collect();
+    assert_eq!(answered, vec![(Some(1), true), (Some(2), true)]);
+    let readies = msgs.iter().filter(|m| matches!(m, ServerMsg::Event { event: ServerEvent::PlayerReady { .. } })).count();
+    assert_eq!(readies, 1, "only the first one is announced");
+}
+
+#[tokio::test(start_paused = true)]
+async fn leaving_is_answered_before_the_socket_is_dropped() {
+    let (room, _alice, mut bob) = lobby(false).await;
+    bob.events();
+
+    room.request(bob.id, Some(9), Request::Lobby(LobbyAction::Leave));
+    settle().await;
+
+    assert_eq!(replies(&bob.messages()), vec![&Reply { req_id: Some(9), ok: true, error: None }]);
+    assert!(bob.rx.is_closed(), "the room let go of Bob's socket");
 }
 
 // ── Expiry ──
@@ -622,7 +724,7 @@ async fn a_game_in_progress_does_not_expire() {
 #[tokio::test(start_paused = true)]
 async fn the_game_over_screen_expires_after_10_minutes() {
     let (mut room, _alice, bob) = playing(false).await;
-    room.send(RoomCommand::PlayerLeft { player_id: bob.id });
+    room.leave(bob.id);
     sleep(Duration::from_secs(9 * 60)).await;
     assert!(!room.is_shut_down().await);
     sleep(Duration::from_secs(60)).await;
@@ -651,7 +753,7 @@ async fn spectator_sees_public_events_but_cannot_play() {
 
     room.act(&charlie, Action::Draw);
     settle().await;
-    assert_eq!(error_code(&charlie.events()), Some(ErrorCode::NotAPlayer));
+    assert_eq!(charlie.rejection(), Some(ErrorCode::NotAPlayer));
 
     sleep(Duration::from_secs(TURN + 1)).await;
     let events = charlie.events();
@@ -667,7 +769,7 @@ async fn spectator_leaving_does_not_affect_the_game() {
     settle().await;
 
     room.disconnect(&charlie);
-    room.send(RoomCommand::PlayerLeft { player_id: charlie.id });
+    room.leave(charlie.id);
     settle().await;
 
     assert!(alice.events().is_empty(), "players don't hear about spectators");

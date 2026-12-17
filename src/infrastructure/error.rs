@@ -1,7 +1,6 @@
 use serde::Serialize;
 
-use crate::core::player::PlayerId;
-
+/// Why a request was refused. Sent in a reply's `error.code`.
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum ErrorCode {
@@ -9,16 +8,11 @@ pub enum ErrorCode {
     InvalidMove,
     CardNotFound,
     NotAPlayer,
-    GameOver
-}
-
-/// Context that helps the frontend (or devtools) understand the error.
-#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
-pub struct ErrorDetails {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub player_id: Option<PlayerId>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub action: Option<String>,       // JSON string of the attempted action
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub card_id: Option<String>,      // e.g. "5_diamonds"
+    GameOver,
+    /// The request does not fit the room's current phase, like "ready" during a game.
+    WrongPhase,
+    /// The message could not be read.
+    BadMessage,
+    /// The room is gone; the socket is about to close.
+    RoomClosed,
 }

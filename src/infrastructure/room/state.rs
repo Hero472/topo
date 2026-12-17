@@ -12,12 +12,12 @@ use crate::core::{
 use crate::infrastructure::{
     error::ErrorCode,
     full_state::{build_full_state, build_game_over_full_state, build_lobby_full_state},
-    message::GameMessage,
+    message::{ReplyError, ReqId, ServerMsg},
     server_event::ServerEvent,
 };
 
 use super::{
-    room_command::RoomCommand,
+    room_command::{LobbyAction, Request, RoomCommand},
     room_phase::{Phase, lobby, over, playing},
     seat::{Conn, ConnId, JoinStatus, Seat},
 };
@@ -123,25 +123,35 @@ impl Room {
             .filter_map(|s| s.conn.as_ref().map(|conn| (s.player_id, conn)));
         let watching = self.spectators.iter().map(|(&id, conn)| (id, conn));
         for (player_id, conn) in seated.chain(watching) {
-            self.deliver(player_id, conn, GameMessage { to: None, event: event.clone() });
+            self.deliver(player_id, conn, ServerMsg::event(event.clone()));
         }
     }
 
     pub fn send_to(&self, player_id: PlayerId, event: ServerEvent) {
         debug!("Sending to player {:?}: {:?}", player_id, event);
+        self.send_msg(player_id, ServerMsg::event(event));
+    }
+
+    /// Answers a request on the player's socket.
+    fn reply(&self, player_id: PlayerId, req_id: Option<ReqId>, result: Result<(), ReplyError>) {
+        debug!("Replying to {:?} ({:?}): {:?}", player_id, req_id, result);
+        self.send_msg(player_id, ServerMsg::reply(req_id, result));
+    }
+
+    fn send_msg(&self, player_id: PlayerId, msg: ServerMsg) {
         let conn = self
             .seat(player_id)
             .and_then(|s| s.conn.as_ref())
             .or_else(|| self.spectators.get(&player_id));
         match conn {
-            Some(conn) => self.deliver(player_id, conn, GameMessage { to: Some(player_id), event }),
+            Some(conn) => self.deliver(player_id, conn, msg),
             None => warn!("Cannot send to {:?}: not connected", player_id),
         }
     }
 
     /// Queues a message on a socket. A socket whose outbox is full is too slow to keep up:
     /// it is disconnected like a dropped network, so its player gets the usual grace period.
-    fn deliver(&self, player_id: PlayerId, conn: &Conn, msg: GameMessage) {
+    fn deliver(&self, player_id: PlayerId, conn: &Conn, msg: ServerMsg) {
         match conn.tx.try_send(msg) {
             Ok(()) => {}
             Err(mpsc::error::TrySendError::Full(_)) => {
@@ -260,36 +270,48 @@ impl Room {
                 self.reconnect(phase, player_id);
                 None
             }
-            RoomCommand::PlayerLeft { player_id } => {
-                self.cancel_grace(player_id);
-                self.leave(phase, player_id, LeaveReason::Left)
-            }
             RoomCommand::SetSeed(seed) => {
                 self.seed = Some(seed);
                 None
             }
-            RoomCommand::PlayerReady { player_id } => lobby::ready(self, phase, player_id),
-            RoomCommand::PlayerAction { player_id, action } => match phase {
-                Phase::Playing(playing) => playing::action(self, playing, player_id, action),
-                Phase::Over(_) => {
-                    self.send_to(player_id, ServerEvent::Error {
-                        code: ErrorCode::GameOver,
-                        message: Some("Game is already over".into()),
-                        details: None,
-                    });
-                    None
-                }
-                _ => None,
-            },
-            RoomCommand::PlayAgain { player_id } => match phase {
-                Phase::Over(over) => over::play_again(self, over, player_id),
-                _ => None,
-            },
+            RoomCommand::Request { player_id, req_id, request } => self.request(phase, player_id, req_id, request),
             RoomCommand::Shutdown => None, // Handled by the actor loop
         };
 
         if let Some(next) = next {
             self.enter(phase, next);
+        }
+    }
+
+    /// Carries out a client request and sends its one reply, after the events it caused.
+    fn request(&mut self, phase: &mut Phase, player_id: PlayerId, req_id: Option<ReqId>, request: Request) -> Option<Phase> {
+        let result = match request {
+            Request::Lobby(LobbyAction::Leave) => {
+                // Answered first: once gone, the player has no socket here to answer on.
+                self.reply(player_id, req_id, Ok(()));
+                self.cancel_grace(player_id);
+                return self.leave(phase, player_id, LeaveReason::Left);
+            }
+            Request::Lobby(LobbyAction::PlayerReady) => lobby::ready(self, phase, player_id),
+            Request::Lobby(LobbyAction::PlayAgain) => match phase {
+                Phase::Over(over) => over::play_again(self, over, player_id),
+                _ => Err(ReplyError::new(ErrorCode::WrongPhase, "The game is not over")),
+            },
+            Request::Game(action) => match phase {
+                Phase::Playing(playing) => playing::action(self, playing, player_id, action),
+                Phase::Over(_) => Err(ReplyError::new(ErrorCode::GameOver, "The game is already over")),
+                Phase::Lobby | Phase::Countdown(_) => Err(ReplyError::new(ErrorCode::WrongPhase, "The game has not started")),
+            },
+        };
+        match result {
+            Ok(next) => {
+                self.reply(player_id, req_id, Ok(()));
+                next
+            }
+            Err(error) => {
+                self.reply(player_id, req_id, Err(error));
+                None
+            }
         }
     }
 
