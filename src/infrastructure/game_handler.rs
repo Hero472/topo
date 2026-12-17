@@ -2,7 +2,7 @@ use actix_web::{web, HttpRequest, HttpResponse};
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    app_state::AppState, core::game_id::GameId, infrastructure::room::{listing::{Listed, PublicRoom}, room_handler::RoomHandle, settings::RoomSettings}, utils::invite_code::InviteCode,
+    app_state::AppState, core::{game_id::GameId, player::PlayerId}, infrastructure::room::{listing::{Listed, PublicRoom}, room_handler::RoomHandle, settings::{RoomSettings, Visibility}}, utils::invite_code::InviteCode,
 };
 
 /// Open rooms one session may have created. A room counts until it closes
@@ -39,19 +39,58 @@ pub async fn create_game(
     if let Err(error) = settings.validate() {
         return HttpResponse::BadRequest().json(serde_json::json!({ "error": error }));
     }
+    match open_room(&state, creator, settings) {
+        Ok(created) => HttpResponse::Ok().json(created),
+        Err(refused) => refused,
+    }
+}
 
+#[derive(Serialize)]
+pub struct QuickMatchResponse {
+    pub invite_code: String,
+    /// True when no room matched, so a new one was opened and the caller waits in it.
+    pub created: bool,
+}
+
+/// Finds an opponent: the longest-waiting public room with exactly these settings, or,
+/// if none, a new public room that others' quick match will find.
+pub async fn quick_match(
+    req: HttpRequest,
+    state: web::Data<AppState>,
+    request: web::Json<CreateGameRequest>,
+) -> HttpResponse {
+    let Some(player) = state.session_player(&req) else {
+        return HttpResponse::Unauthorized().json(serde_json::json!({ "error": "Missing or unknown session token" }));
+    };
+    let settings = RoomSettings { visibility: Visibility::Public, ..request.into_inner().settings };
+    if let Err(error) = settings.validate() {
+        return HttpResponse::BadRequest().json(serde_json::json!({ "error": error }));
+    }
+
+    let waiting = open_rooms(&state).into_iter().filter(|room| room.settings == settings).min_by_key(|room| room.created_at);
+    if let Some(room) = waiting {
+        return HttpResponse::Ok().json(QuickMatchResponse { invite_code: room.invite_code, created: false });
+    }
+    match open_room(&state, player, settings) {
+        Ok(created) => HttpResponse::Ok().json(QuickMatchResponse { invite_code: created.invite_code, created: true }),
+        Err(refused) => refused,
+    }
+}
+
+/// Starts a room for `creator`, within the server's room limits.
+fn open_room(state: &AppState, creator: PlayerId, settings: RoomSettings) -> Result<CreateGameResponse, HttpResponse> {
     let game_id = GameId::new();
 
     {
         // Checked and inserted under one lock, so two requests can't both take the last place.
         let mut rooms = state.rooms.lock().unwrap();
         if rooms.len() >= MAX_ROOMS {
-            return HttpResponse::ServiceUnavailable().json(serde_json::json!({ "error": "Server busy, try again later" }));
+            return Err(HttpResponse::ServiceUnavailable().json(serde_json::json!({ "error": "Server busy, try again later" })));
         }
         if rooms.values().filter(|room| room.creator == Some(creator)).count() >= MAX_ROOMS_PER_CREATOR {
-            return HttpResponse::TooManyRequests().json(serde_json::json!({
+            return Err(HttpResponse::TooManyRequests().json(serde_json::json!({
                 "error": "You already have too many open games"
-            }));
+            })));
         }
         let room = RoomHandle::new_arc(
             game_id.clone(),
@@ -67,10 +106,7 @@ pub async fn create_game(
         codes.create_code(game_id.clone())
     }.to_string();
 
-    HttpResponse::Ok().json(CreateGameResponse {
-        game_id,
-        invite_code,
-    })
+    Ok(CreateGameResponse { game_id, invite_code })
 }
 
 /// Public rooms with a player waiting for an opponent, newest first.
@@ -130,6 +166,7 @@ mod tests {
     use actix_web::{test, App};
 
     use super::*;
+    use crate::core::game::state::Seconds;
     use crate::infrastructure::rate_limit::KeyedLimiter;
 
     /// POSTs a new game with an optional session token and returns the status code.
@@ -165,11 +202,15 @@ mod tests {
 
     /// Puts a room in the registry with an invite code and, if given, a listing.
     fn add_room(state: &AppState, n: u64, host: Option<&str>) -> String {
+        add_room_with(state, n, host, RoomSettings::default())
+    }
+
+    fn add_room_with(state: &AppState, n: u64, host: Option<&str>, settings: RoomSettings) -> String {
         let game_id = GameId(format!("game{n}"));
         let (cmd_tx, _) = tokio::sync::mpsc::unbounded_channel();
         let mut room = RoomHandle::new_with_tx(cmd_tx);
         room.created_at = n;
-        *room.listed.lock().unwrap() = host.map(|name| Listed { host_name: name.into(), settings: RoomSettings::default() });
+        *room.listed.lock().unwrap() = host.map(|name| Listed { host_name: name.into(), settings: settings.clone() });
         state.rooms.lock().unwrap().insert(game_id.clone(), std::sync::Arc::new(room));
         state.invite_codes.lock().unwrap().create_code(game_id).to_string()
     }
@@ -187,5 +228,34 @@ mod tests {
             .map(|r| (r["invite_code"].as_str().unwrap(), r["host_name"].as_str().unwrap()))
             .collect();
         assert_eq!(rows, [(new.as_str(), "Bob"), (old.as_str(), "Alice")]);
+    }
+
+    #[actix_web::test]
+    async fn quick_match_joins_the_longest_waiting_room_with_the_same_settings() {
+        let state = web::Data::new(AppState::for_tests(KeyedLimiter::new(1.0, 10.0)));
+        let (carol, _) = state.sessions.lock().unwrap().create(Instant::now());
+        let public = |turn| RoomSettings { turn_seconds: Seconds(turn), visibility: Visibility::Public, ..RoomSettings::default() };
+        add_room_with(&state, 1, Some("Alice"), public(90));
+        let oldest = add_room_with(&state, 2, Some("Bob"), public(60));
+        add_room_with(&state, 3, Some("Dan"), public(60));
+        let app = test::init_service(App::new().app_data(state.clone()).route("/api/quick-match", web::post().to(quick_match))).await;
+
+        let quick_match = |settings: serde_json::Value, token: Option<String>| {
+            let mut req = test::TestRequest::post().uri("/api/quick-match").set_json(serde_json::json!({ "settings": settings }));
+            if let Some(token) = token {
+                req = req.insert_header(("Authorization", format!("Bearer {token}")));
+            }
+            req.to_request()
+        };
+
+        let found: serde_json::Value = test::call_and_read_body_json(&app, quick_match(serde_json::json!({}), Some(carol.clone()))).await;
+        assert_eq!(found, serde_json::json!({ "invite_code": oldest, "created": false }));
+
+        let opened: serde_json::Value = test::call_and_read_body_json(&app, quick_match(serde_json::json!({ "turn_seconds": 120 }), Some(carol))).await;
+        assert_eq!(opened["created"], true);
+        assert_eq!(state.rooms.lock().unwrap().len(), 4, "a new room is waiting for the next player");
+
+        let anonymous = test::call_service(&app, quick_match(serde_json::json!({}), None)).await;
+        assert_eq!(anonymous.status().as_u16(), 401);
     }
 }

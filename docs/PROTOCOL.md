@@ -12,6 +12,7 @@ and [client requests](../src/infrastructure/snapshots/topo__infrastructure__prot
 POST /api/session                  → { token, player_id }
 POST /api/games   (Bearer token)   → { invite_code, ... }
 GET  /api/rooms                    → [ { invite_code, host_name, settings, created_at } ]
+POST /api/quick-match (Bearer token) → { invite_code, created }
 WS   /ws/{invite_code}?token=…&v=1&username=…
 ```
 
@@ -20,6 +21,10 @@ WS   /ws/{invite_code}?token=…&v=1&username=…
   a bad value gets a 400 that says which field is wrong.
 - `GET /api/rooms` lists up to 50 rooms, newest first: public rooms in the lobby with one
   player waiting. Join one like any room. A room can fill before you connect (4005): refresh the list.
+- `POST /api/quick-match` takes the same `{ settings }` as creating a room (always public).
+  It returns the longest-waiting public room with exactly those settings, or opens a new one
+  (`created: true`) and you wait in it for the next player. Then connect with the invite code.
+  On 4005 (someone else got there first), call it again.
 - `token` is secret; `player_id` is public. Keep the token to come back to the same seat.
 - `v` must be `1`. A client built for another version is closed with 4004.
 - The server speaks first: the first message on every socket is a `welcome`.

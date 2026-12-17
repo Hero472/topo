@@ -6,7 +6,7 @@ use actix_cors::Cors;
 use tokio::sync::mpsc;
 use topo::app_state::AppState;
 use topo::core::game_id::GameId;
-use topo::infrastructure::game_handler::{create_game, get_game_status, list_rooms};
+use topo::infrastructure::game_handler::{create_game, get_game_status, list_rooms, quick_match};
 use topo::infrastructure::ws_handler::ws_handler;
 use topo::infrastructure::invite_code_store::InviteCodeStore;
 use topo::infrastructure::session_handler::create_session;
@@ -83,6 +83,7 @@ async fn main() -> std::io::Result<()> {
             .route("/api/games", web::post().to(create_game))
             .route("/api/games/{invite_code}", web::get().to(get_game_status))
             .route("/api/rooms", web::get().to(list_rooms))
+            .route("/api/quick-match", web::post().to(quick_match))
             .route("/ws/{game_id}", web::get().to(ws_handler))
             .route("/health", web::get().to(|| async { "OK" }))
             .route("/{tail:.*}", web::get().to(|| async {
