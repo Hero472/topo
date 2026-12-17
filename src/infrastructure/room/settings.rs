@@ -1,6 +1,9 @@
 use serde::{Deserialize, Serialize};
 
-use crate::core::game::state::Seconds;
+use crate::core::{game::state::Seconds, player::PlayerId};
+use crate::infrastructure::{error::ErrorCode, message::ReplyError, server_event::ServerEvent};
+
+use super::{room_phase::Phase, state::Room};
 
 /// Shortest and longest turn a room may have.
 const TURN_SECONDS: std::ops::RangeInclusive<u64> = 30..=300;
@@ -48,6 +51,32 @@ impl RoomSettings {
         }
         Ok(())
     }
+}
+
+/// The host replaces the settings between games. Both players must get ready (or ask
+/// for the rematch) again, so nobody starts a game on terms they haven't seen.
+pub fn update(room: &mut Room, phase: &mut Phase, player_id: PlayerId, new: RoomSettings) -> Result<Option<Phase>, ReplyError> {
+    if room.host().is_none_or(|host| room.player_at(host) != Some(player_id)) {
+        return Err(ReplyError::new(ErrorCode::NotHost, "Only the host can change the settings"));
+    }
+    new.validate().map_err(|message| ReplyError::new(ErrorCode::InvalidSettings, message))?;
+    match phase {
+        Phase::Lobby => {}
+        Phase::Over(over) => over.play_again.clear(),
+        Phase::Countdown(_) | Phase::Playing(_) => {
+            return Err(ReplyError::new(ErrorCode::WrongPhase, "Settings can only change between games"));
+        }
+    }
+
+    for seat in room.seats.iter_mut().flatten() {
+        seat.ready = false;
+    }
+    if !new.allow_spectators {
+        room.dismiss_spectators("Spectators were turned off");
+    }
+    room.settings = RoomSettings { rules: room.settings.rules, ..new };
+    room.broadcast(&ServerEvent::SettingsChanged { settings: room.settings.clone() });
+    Ok(None)
 }
 
 #[cfg(test)]

@@ -22,6 +22,10 @@ pub enum ErrorCode {
     TooFast,
     /// The room has chat turned off.
     ChatDisabled,
+    /// Only the host can do this.
+    NotHost,
+    /// The settings break a limit; the message says which.
+    InvalidSettings,
     /// The message could not be read.
     BadMessage,
     /// The room is gone; the socket is about to close.

@@ -26,6 +26,8 @@ pub struct You {
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 pub struct RoomView {
     pub settings: RoomSettings,
+    /// The seat that may change the settings; `None` while nobody is seated.
+    pub host: Option<PlayerIdx>,
     pub seats: [Option<SeatView>; 2],
     pub spectators: usize,
     /// Spectators asking for the free seat. Only shown to seated players.

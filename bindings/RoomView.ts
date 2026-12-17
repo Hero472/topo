@@ -9,7 +9,11 @@ import type { SeatView } from "./SeatView";
 /**
  * Everything about a room, as one viewer may see it.
  */
-export type RoomView = { settings: RoomSettings, seats: [SeatView | null, SeatView | null], spectators: number, 
+export type RoomView = { settings: RoomSettings, 
+/**
+ * The seat that may change the settings; `None` while nobody is seated.
+ */
+host: PlayerIdx | null, seats: [SeatView | null, SeatView | null], spectators: number, 
 /**
  * Spectators asking for the free seat. Only shown to seated players.
  */

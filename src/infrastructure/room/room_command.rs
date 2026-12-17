@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 use tokio::sync::mpsc;
 
-use crate::{core::{game::{actions::Action, state::state_types::Seed}, player::PlayerId}, infrastructure::{message::{ReqId, ServerMsg}, room::{chat::Reaction, seat::{ConnId, JoinStatus}}}};
+use crate::{core::{game::{actions::Action, state::state_types::Seed}, player::PlayerId}, infrastructure::{message::{ReqId, ServerMsg}, room::{chat::Reaction, seat::{ConnId, JoinStatus}, settings::RoomSettings}}};
 use tokio::sync::oneshot;
 
 #[cfg_attr(test, derive(ts_rs::TS), ts(export))]
@@ -21,6 +21,8 @@ pub enum LobbyAction {
     React { reaction: Reaction },
     /// The seated player lets a spectator take the free seat, or not.
     AnswerSeatRequest { player_id: PlayerId, accept: bool },
+    /// The host changes the settings, between games only. Both players must get ready again.
+    UpdateSettings { settings: RoomSettings },
 }
 
 /// Anything a client may ask of its room. Each one gets exactly one reply.

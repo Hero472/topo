@@ -22,7 +22,7 @@ use super::{
     room_phase::{Phase, lobby, over, playing},
     seat::{Conn, ConnId, JoinStatus, Seat, Watcher},
     seat_requests,
-    settings::RoomSettings,
+    settings::{self, RoomSettings},
     chat::{self, Chat},
 };
 
@@ -47,6 +47,8 @@ pub enum LeaveReason {
 pub struct Room {
     pub game_id: GameId,
     pub settings: RoomSettings,
+    /// Who created the room. They host it while seated; see `host`.
+    pub creator: Option<PlayerId>,
     /// Seat `i` holds the player with `PlayerIdx(i)`.
     pub seats: [Option<Seat>; 2],
     /// Connections without a seat.
@@ -67,11 +69,13 @@ impl Room {
     pub fn new(
         game_id: GameId,
         settings: RoomSettings,
+        creator: Option<PlayerId>,
         cmd_tx: mpsc::UnboundedSender<RoomCommand>,
     ) -> Self {
         Self {
             game_id,
             settings,
+            creator,
             seats: [None, None],
             spectators: HashMap::new(),
             seat_requests: Vec::new(),
@@ -106,6 +110,23 @@ impl Room {
 
     pub fn seated_count(&self) -> usize {
         self.seats.iter().flatten().count()
+    }
+
+    /// The seat that may change the settings: the creator's, or if the creator has no
+    /// seat, whoever is seated, so a room is never left without a host.
+    pub fn host(&self) -> Option<PlayerIdx> {
+        self.creator
+            .and_then(|creator| self.seat_idx(creator))
+            .or_else(|| self.seats.iter().position(Option::is_some).map(PlayerIdx))
+    }
+
+    /// Closes every spectator's socket and forgets them.
+    pub fn dismiss_spectators(&mut self, reason: &'static str) {
+        for watcher in self.spectators.values() {
+            let _ = watcher.conn.tx.try_send(ServerMsg::Close { code: close_code::ROOM_CLOSED, reason });
+        }
+        self.spectators.clear();
+        self.seat_requests.clear();
     }
 
     /// Removes a spectator and any seat request of theirs.
@@ -184,6 +205,7 @@ impl Room {
         };
         RoomView {
             settings: self.settings.clone(),
+            host: self.host(),
             seats,
             spectators: self.spectators.len(),
             // Only the seated player decides, so only they see who is asking.
@@ -381,6 +403,7 @@ impl Room {
             Request::Lobby(LobbyAction::PlayerReady) => lobby::ready(self, phase, player_id),
             Request::Lobby(LobbyAction::Chat { text }) => chat::say(self, player_id, &text),
             Request::Lobby(LobbyAction::React { reaction }) => chat::react(self, player_id, reaction),
+            Request::Lobby(LobbyAction::UpdateSettings { settings: new }) => settings::update(self, phase, player_id, new),
             Request::Lobby(LobbyAction::RequestSeat) => seat_requests::request(self, phase, player_id),
             Request::Lobby(LobbyAction::AnswerSeatRequest { player_id: requester, accept }) => {
                 seat_requests::answer(self, phase, player_id, requester, accept)

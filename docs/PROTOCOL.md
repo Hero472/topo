@@ -55,7 +55,7 @@ clock, which may be wrong.
 ### The welcome
 
 `welcome { protocol, server_now, you: { player_id, seat }, room }` is the whole room as you
-may see it: settings, seats, spectator count, recent chat, and the phase (`lobby`,
+may see it: settings, `host` (the seat that may change them), seats, spectator count, recent chat, and the phase (`lobby`,
 `countdown`, `playing` with the game, or `over`). A seated player also sees pending
 `seat_requests`.
 
@@ -79,6 +79,7 @@ sees card backs, `{ "deck": "red" }`. A face-up card is `{ "suit", "value", "dec
 | `turn {seat, number, ends_at, timed_out}` | A new turn began. `number` counts from 1 |
 | `game_over {winner, reason}` | The game ended |
 | `rematch_requested {seat}` | A player wants to play again |
+| `settings_changed {settings}` | The host changed the settings; every ready flag and rematch request is cleared |
 | `seat_requested {player_id, name}` | To the seated player: a spectator asks for the free seat |
 | `seat_request_declined` | To that spectator: the answer was no |
 | `chat {seat, name, text, at}` | A chat line (`seat` is null for a spectator) |
@@ -111,18 +112,22 @@ read is answered at once, possibly before an earlier request's reply.
 | `resync` | anyone | sends the `welcome` again; use it if your state looks wrong |
 | `request_seat` | spectator | when a seat is free between games |
 | `answer_seat_request {player_id, accept}` | seated | |
+| `update_settings {settings}` | the host, in the lobby or after the game | send every field: one left out goes back to its default |
 | `chat {text}` | anyone | at most 200 characters; `chat_disabled` if the room has chat off |
 | `react {reaction}` | anyone | `hello`, `good_game`, `well_played`, `thanks`, `oops`, `wow`, `thinking`, `laugh` |
 | `draw`, `open_scale`, `play_hand`, `play_personal`, `play_side`, `move_to_side`, `move_personal_to_side` | the player whose turn it is | game moves |
 
 Error codes in a failed reply: `not_your_turn`, `invalid_move`, `card_not_found`,
 `not_a_player`, `game_over`, `wrong_phase`, `no_free_seat`, `already_seated`,
-`no_seat_request`, `too_fast`, `chat_disabled`, `bad_message`, `room_closed`.
+`no_seat_request`, `too_fast`, `chat_disabled`, `not_host`, `invalid_settings`,
+`bad_message`, `room_closed`.
 
 ## Rules worth knowing
 
 - **Chat:** a player's line reaches everyone; a spectator's line reaches only spectators.
   5 lines or reactions at once, then one a second. The room remembers its last 50 lines.
+- **Host:** the room's creator while seated; otherwise whoever is seated. Turning
+  spectators off closes every spectator's socket with 4002.
 - **Seats:** a spectator takes a free seat only if the seated player accepts. With nobody
   seated, the seat is theirs at once.
 - **Disconnects:** a player who drops keeps the seat for the grace period (10 minutes in

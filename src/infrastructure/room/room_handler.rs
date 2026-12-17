@@ -30,7 +30,7 @@ impl RoomHandle {
         let actor_tx = cmd_tx.clone();
         let handle = Arc::new(Self { creator: Some(creator), cmd_tx: cmd_tx.clone(), next_conn_id: AtomicU64::new(0) });
 
-        tokio::spawn(room_actor(game_id, settings, cmd_rx, actor_tx, shutdown_tx));
+        tokio::spawn(room_actor(game_id, settings, Some(creator), cmd_rx, actor_tx, shutdown_tx));
         handle
     }
 

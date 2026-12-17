@@ -54,6 +54,7 @@ fn seat(name: &str) -> Option<SeatView> {
 fn room(phase: PhaseView) -> Box<RoomView> {
     Box::new(RoomView {
         settings: RoomSettings { allow_spectators: true, ..RoomSettings::default() },
+        host: Some(ALICE),
         seats: [seat("Alice"), seat("Bob")],
         spectators: 1,
         seat_requests: vec![],
@@ -120,6 +121,7 @@ fn server_messages() -> Vec<(&'static str, ServerMsg)> {
         event("turn", ServerEvent::Turn { seat: BOB, number: 2, ends_at: NOW + 60_000, timed_out: false }),
         event("game_over", ServerEvent::GameOver { winner: ALICE, reason: "All cards cleared".into() }),
         event("rematch_requested", ServerEvent::RematchRequested { seat: BOB }),
+        event("settings_changed", ServerEvent::SettingsChanged { settings: RoomSettings { chat: false, ..RoomSettings::default() } }),
         event("seat_requested", ServerEvent::SeatRequested { player_id: player_id(3), name: "Carol".into() }),
         event("seat_request_declined", ServerEvent::SeatRequestDeclined),
         event("chat", ServerEvent::Chat(ChatLine { seat: None, name: "Carol".into(), text: "nice move".into(), at: NOW })),
@@ -141,6 +143,7 @@ fn client_requests() -> Vec<Request> {
         AnswerSeatRequest { player_id: player_id(3), accept: true },
         Chat { text: "good game".into() },
         React { reaction: Reaction::GoodGame },
+        UpdateSettings { settings: RoomSettings { turn_seconds: Seconds(90), ..RoomSettings::default() } },
     ];
     let game = [
         Action::Draw,

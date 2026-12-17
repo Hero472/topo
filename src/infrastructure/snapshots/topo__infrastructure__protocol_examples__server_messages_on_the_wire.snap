@@ -144,6 +144,7 @@ expression: wire
               "seat": 0
             }
           },
+          "host": 0,
           "phase": "playing",
           "seat_requests": [],
           "seats": [
@@ -190,6 +191,7 @@ expression: wire
               "text": "good luck!"
             }
           ],
+          "host": 0,
           "phase": "lobby",
           "seat_requests": [],
           "seats": [
@@ -616,6 +618,21 @@ expression: wire
     }
   },
   {
+    "example": "settings_changed",
+    "json": {
+      "event": {
+        "settings": {
+          "allow_spectators": false,
+          "chat": false,
+          "turn_seconds": 60
+        },
+        "type": "settings_changed"
+      },
+      "kind": "event",
+      "seq": 20
+    }
+  },
+  {
     "example": "seat_requested",
     "json": {
       "event": {
@@ -624,7 +641,7 @@ expression: wire
         "type": "seat_requested"
       },
       "kind": "event",
-      "seq": 20
+      "seq": 21
     }
   },
   {
@@ -634,7 +651,7 @@ expression: wire
         "type": "seat_request_declined"
       },
       "kind": "event",
-      "seq": 21
+      "seq": 22
     }
   },
   {
@@ -648,7 +665,7 @@ expression: wire
         "type": "chat"
       },
       "kind": "event",
-      "seq": 22
+      "seq": 23
     }
   },
   {
@@ -661,7 +678,7 @@ expression: wire
         "type": "reaction"
       },
       "kind": "event",
-      "seq": 23
+      "seq": 24
     }
   },
   {
@@ -670,7 +687,7 @@ expression: wire
       "kind": "reply",
       "ok": true,
       "req_id": 4,
-      "seq": 24
+      "seq": 25
     }
   },
   {
@@ -683,7 +700,7 @@ expression: wire
       "kind": "reply",
       "ok": false,
       "req_id": 5,
-      "seq": 25
+      "seq": 26
     }
   },
   {
@@ -692,7 +709,7 @@ expression: wire
       "kind": "reply",
       "ok": true,
       "req_id": null,
-      "seq": 26
+      "seq": 27
     }
   }
 ]

@@ -4,7 +4,7 @@ use crate::{
     core::{game_index::ScaleIdx, player::{PlayerId, PlayerIdx}},
     infrastructure::{
         clock::UnixMs,
-        room::chat::Reaction,
+        room::{chat::Reaction, settings::RoomSettings},
         views::{CardView, ChatLine, DealerView, GameView, PersonalPileView, RoomView, You, Zone},
     },
 };
@@ -39,6 +39,8 @@ pub enum ServerEvent {
     GameStarted { game: GameView },
     GameOver { winner: PlayerIdx, reason: String },
     RematchRequested { seat: PlayerIdx },
+    /// The host changed the settings. Every ready flag and rematch request is cleared.
+    SettingsChanged { settings: RoomSettings },
     /// To the seated player: a spectator asks for the free seat.
     SeatRequested { player_id: PlayerId, name: String },
     /// To the spectator who asked: the seated player said no.
