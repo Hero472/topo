@@ -1,13 +1,10 @@
 use tokio::sync::mpsc;
-use tokio_util::sync::CancellationToken;
-use std::collections::HashMap;
 
-use crate::core::game::state::{GameState, Seconds};
+use crate::core::game::state::Seconds;
 use crate::core::game_id::GameId;
-use crate::core::player::PlayerId;
-use crate::infrastructure::room::player_info::PlayerInfo;
 use crate::infrastructure::room::room_command::RoomCommand;
-use crate::infrastructure::room::room_phase::{LobbyPhase, RoomPhase};
+use crate::infrastructure::room::room_phase::Phase;
+use crate::infrastructure::room::state::Room;
 
 pub async fn room_actor(
     game_id: GameId,
@@ -16,21 +13,14 @@ pub async fn room_actor(
     cmd_tx: mpsc::UnboundedSender<RoomCommand>,
     shutdown_tx: mpsc::UnboundedSender<GameId>,
 ) {
-    let mut players: HashMap<PlayerId, PlayerInfo> = HashMap::new();
-    let mut state: Option<GameState> = None;
-    let mut timer: Option<CancellationToken> = None;
-    let mut phase: Box<dyn RoomPhase + Send> = Box::new(LobbyPhase::new(game_id.clone(), turn_seconds));
+    let mut room = Room::new(game_id.clone(), turn_seconds, cmd_tx);
+    let mut phase = Phase::Lobby;
 
     while let Some(cmd) = cmd_rx.recv().await {
         if matches!(cmd, RoomCommand::Shutdown) {
             break;
         }
-        if let Some(new_phase) = phase
-            .handle_command(cmd, &mut players, &mut state, &mut timer, &cmd_tx)
-            .await
-        {
-            phase = new_phase;
-        }
+        room.handle(&mut phase, cmd);
     }
 
     let _ = shutdown_tx.send(game_id);
@@ -46,7 +36,7 @@ use crate::core::game_index::{HandIdx, StackIdx};
 use crate::infrastructure::error::ErrorCode;
     use crate::core::player::{PlayerId, PlayerIdx};
     use crate::infrastructure::message::GameMessage;
-    use crate::infrastructure::room::player_info::{ConnId, JoinStatus};
+    use crate::infrastructure::room::seat::{ConnId, JoinStatus};
     use crate::infrastructure::server_event::ServerEvent;
     use tokio::sync::mpsc;
     use tokio::time::{sleep, Duration};
@@ -309,6 +299,12 @@ use crate::infrastructure::error::ErrorCode;
             .send(RoomCommand::PlayerJoined {
                 player_id: player1,
                 username: "Alice".into(),
+            })
+            .unwrap();
+        cmd_tx
+            .send(RoomCommand::PlayerJoined {
+                player_id: player2,
+                username: "Bob".into(),
             })
             .unwrap();
         sleep(Duration::from_millis(10)).await;
@@ -1129,5 +1125,72 @@ use crate::infrastructure::error::ErrorCode;
 
         let msgs = drain(&mut rx1).await;
         assert!(msgs.iter().any(|m| matches!(m.event, ServerEvent::GameStarting { .. })));
+    }
+
+
+    // ── Room restructure: countdown and game over ──
+
+    async fn ready_both(cmd_tx: &mpsc::UnboundedSender<RoomCommand>, player1: PlayerId, player2: PlayerId) {
+        join_both(cmd_tx, player1, player2).await;
+        cmd_tx.send(RoomCommand::PlayerReady { player_id: player1 }).unwrap();
+        cmd_tx.send(RoomCommand::PlayerReady { player_id: player2 }).unwrap();
+        sleep(Duration::from_millis(10)).await;
+    }
+
+    #[tokio::test]
+    async fn leave_during_countdown_cancels_the_start() {
+        let (player1, player2) = (id(1), id(2));
+        let (cmd_tx, mut rx1, _rx2) = setup_actor("test_room", Seconds(60), player1, player2).await;
+        ready_both(&cmd_tx, player1, player2).await;
+        drain(&mut rx1).await;
+
+        cmd_tx.send(RoomCommand::PlayerLeft { player_id: player2 }).unwrap();
+        cmd_tx.send(RoomCommand::StartGame).unwrap();
+        sleep(Duration::from_millis(10)).await;
+
+        let msgs = drain(&mut rx1).await;
+        assert!(msgs.iter().any(|m| matches!(m.event, ServerEvent::PlayerLeft { .. })));
+        assert!(!msgs.iter().any(|m| matches!(m.event, ServerEvent::GameStarted { .. })));
+    }
+
+    #[tokio::test]
+    async fn reconnect_during_countdown_gets_a_snapshot() {
+        let (player1, player2) = (id(1), id(2));
+        let (cmd_tx, _rx1, _rx2) = setup_actor("test_room", Seconds(60), player1, player2).await;
+        ready_both(&cmd_tx, player1, player2).await;
+
+        cmd_tx.send(RoomCommand::NetworkDisconnect { player_id: player1, conn_id: ConnId(1) }).unwrap();
+        assert_eq!(check_join(&cmd_tx, player1).await, JoinStatus::Returning);
+
+        let (tx1b, mut rx1b) = mpsc::unbounded_channel();
+        cmd_tx.send(RoomCommand::SubscribePlayer { player_id: player1, conn_id: ConnId(11), sender: tx1b }).unwrap();
+        cmd_tx.send(RoomCommand::PlayerReconnected { player_id: player1 }).unwrap();
+        sleep(Duration::from_millis(10)).await;
+
+        let msgs = drain(&mut rx1b).await;
+        assert!(msgs.iter().any(|m| matches!(m.event, ServerEvent::FullState { .. })));
+    }
+
+    #[tokio::test]
+    async fn reconnect_after_game_over_is_announced_once() {
+        let (player1, player2) = (id(1), id(2));
+        let (cmd_tx, mut rx1, _rx2) = setup_actor("test_room", Seconds(60), player1, player2).await;
+        ready_both(&cmd_tx, player1, player2).await;
+        cmd_tx.send(RoomCommand::StartGame).unwrap();
+        cmd_tx.send(RoomCommand::PlayerLeft { player_id: player2 }).unwrap();
+        sleep(Duration::from_millis(10)).await;
+
+        let msgs = drain(&mut rx1).await;
+        assert_eq!(msgs.iter().filter(|m| matches!(m.event, ServerEvent::GameOver { .. })).count(), 1);
+
+        cmd_tx.send(RoomCommand::NetworkDisconnect { player_id: player1, conn_id: ConnId(1) }).unwrap();
+        let (tx1b, mut rx1b) = mpsc::unbounded_channel();
+        cmd_tx.send(RoomCommand::SubscribePlayer { player_id: player1, conn_id: ConnId(12), sender: tx1b }).unwrap();
+        cmd_tx.send(RoomCommand::PlayerReconnected { player_id: player1 }).unwrap();
+        sleep(Duration::from_millis(10)).await;
+
+        let msgs = drain(&mut rx1b).await;
+        assert_eq!(msgs.iter().filter(|m| matches!(m.event, ServerEvent::PlayerReconnected { .. })).count(), 1);
+        assert!(msgs.iter().any(|m| matches!(m.event, ServerEvent::FullState { .. })));
     }
 }

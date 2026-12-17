@@ -1,5 +1,5 @@
 use tokio::sync::mpsc;
-use crate::{core::player::{PlayerId, PlayerIdx}, infrastructure::message::GameMessage};
+use crate::{core::player::PlayerId, infrastructure::message::GameMessage};
 
 /// Identifies one WebSocket connection. A new socket for the same player gets a new id,
 /// so events from an old socket (like its disconnect) can be recognised and ignored.
@@ -14,13 +14,19 @@ pub enum JoinStatus {
     Full,
 }
 
+/// One open WebSocket.
 #[derive(Debug)]
-pub struct PlayerInfo {
-    pub username: String,
+pub struct Conn {
+    pub id: ConnId,
     pub tx: mpsc::UnboundedSender<GameMessage>,
-    pub conn_id: ConnId,
+}
+
+/// A player sitting in one of the room's two seats. The seat's position is the player's `PlayerIdx`.
+#[derive(Debug)]
+pub struct Seat {
     pub player_id: PlayerId,
-    pub player_idx: PlayerIdx,
-    pub connected: bool,
-    pub is_ready: bool
+    pub username: String,
+    /// `None` while the player is disconnected.
+    pub conn: Option<Conn>,
+    pub ready: bool,
 }

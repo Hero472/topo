@@ -9,7 +9,7 @@ use uuid::Uuid;
 use crate::app_state::AppState;
 use crate::core::game::actions::Action;
 use crate::core::player::PlayerId;
-use crate::infrastructure::room::player_info::JoinStatus;
+use crate::infrastructure::room::seat::JoinStatus;
 use crate::infrastructure::room::room_command::LobbyAction;
 use crate::utils::invite_code::InviteCode;
 

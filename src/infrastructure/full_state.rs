@@ -1,6 +1,6 @@
 use crate::{
     core::{game::state::GameState, game_id::GameId, player::{PlayerId, PlayerIdx}}, infrastructure::{
-        room::player_info::PlayerInfo, server_event::{FullState, LobbyPlayerView, OpponentView, RoomSnapshot, ServerEvent}, views::{PersonalPileView, PlayerBoardView}
+        room::seat::Seat, server_event::{FullState, LobbyPlayerView, OpponentView, RoomSnapshot, ServerEvent}, views::{PersonalPileView, PlayerBoardView}
     }
 };
 
@@ -11,16 +11,18 @@ pub fn build_lobby_full_state(
     game_id: GameId,
     player_id: PlayerId,
     player_idx: PlayerIdx,
-    players_info: &std::collections::HashMap<PlayerId, PlayerInfo>, 
+    seats: &[Option<Seat>; 2],
 ) -> ServerEvent {
-    let players_view = players_info
-        .values()
-        .map(|info| LobbyPlayerView {
-            player_id: info.player_id,
-            player_idx: info.player_idx,
-            username: info.username.clone(),
-            is_ready: info.is_ready,
-            is_disconnected: !info.connected,
+    let players_view = seats
+        .iter()
+        .enumerate()
+        .filter_map(|(i, seat)| seat.as_ref().map(|s| (PlayerIdx(i), s)))
+        .map(|(idx, seat)| LobbyPlayerView {
+            player_id: seat.player_id,
+            player_idx: idx,
+            username: seat.username.clone(),
+            is_ready: seat.ready,
+            is_disconnected: seat.conn.is_none(),
         })
         .collect();
 

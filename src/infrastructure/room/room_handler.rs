@@ -5,7 +5,7 @@ use tokio::sync::mpsc::error::SendError;
 use crate::core::game::state::Seconds;
 use crate::core::game_id::GameId;
 use crate::core::player::PlayerId;
-use crate::infrastructure::room::player_info::{ConnId, JoinStatus};
+use crate::infrastructure::room::seat::{ConnId, JoinStatus};
 use crate::infrastructure::room::room_command::{LobbyAction, RoomCommand};
 use crate::{
     core::game::actions::Action,
