@@ -250,6 +250,43 @@ impl GameState {
         self.scale_manager.can_place_on_scale(scale_id, card)
     }
 
+    // ── Shared end of a successful play ──────────────────────
+
+    /// Sends a completed scale to the discard pile and refills the hand.
+    fn finish_play(
+        &mut self,
+        player_idx: PlayerIdx,
+        success: MoveSuccess,
+        discarded: Option<Vec<Card>>,
+    ) -> MoveResult {
+        if let Some(cards) = &discarded {
+            self.card_dealer.return_to_discard(cards.iter().cloned());
+        }
+        MoveResult {
+            success,
+            drawn_cards: self.refill_hand_to_five(player_idx),
+            discarded_cards: discarded,
+        }
+    }
+
+    /// Places `card` on a scale. If it does not fit, `put_back` returns it to where it came from.
+    fn play_to_scale(
+        &mut self,
+        idx: usize,
+        player_idx: PlayerIdx,
+        scale_idx: ScaleIdx,
+        card: Card,
+        put_back: impl FnOnce(&mut PlayerBoard, Card),
+    ) -> Result<MoveResult, MoveError> {
+        match self.scale_manager.place_on_scale(scale_idx, card) {
+            Ok((success, discarded)) => Ok(self.finish_play(player_idx, success, discarded)),
+            Err(e) => {
+                put_back(&mut self.players[idx], card);
+                Err(e)
+            }
+        }
+    }
+
     // ── Apply an action from the current player ──────────────
     pub fn apply_move(
         &mut self,
@@ -271,11 +308,13 @@ impl GameState {
             return Err(MoveError::NotYourTurn);
         }
 
+        let needed_phase = if action == Action::Draw { TurnPhase::Draw } else { TurnPhase::Play };
+        if self.turn_phase != needed_phase {
+            return Err(MoveError::NotAllowed);
+        }
+
         match action {
             Action::Draw => {
-                if self.turn_phase != TurnPhase::Draw {
-                    return Err(MoveError::NotAllowed);
-                }
                 let drawn = self.execute_draw_phase(player_idx);
                 self.turn_phase = TurnPhase::Play;
                 Ok(MoveResult {
@@ -286,138 +325,48 @@ impl GameState {
             }
 
             Action::OpenScale { hand_idx } => {
-
-                if self.turn_phase != TurnPhase::Play {
-                    return Err(MoveError::NotAllowed);
-                }
-
-                let card = self.players[idx].hand_card(hand_idx).cloned()
+                let card = self.players[idx].take_from_hand(hand_idx.as_usize())
                     .ok_or(MoveError::InvalidIndex { kind: "hand_idx".into(), card_id: None })?;
-
-                if card.value != 1 {
-                    return Err(MoveError::DoesNotFit { card_id: Some(card.key()) });
-                }
-
-                let card = self.players[idx].take_from_hand(hand_idx.as_usize()).unwrap();
                 let success = self.scale_manager.open_scale(card).inspect_err(|_| {
                     self.players[idx].hand.insert(hand_idx.as_usize(), card);
                 })?;
-                let drawn = self.refill_hand_to_five(player_idx);
-                Ok(MoveResult {
-                    success,
-                    drawn_cards: drawn,
-                    discarded_cards: None,
-                })
+                Ok(self.finish_play(player_idx, success, None))
             }
 
             Action::PlayHand { hand_idx, scale_idx } => {
-                if self.turn_phase != TurnPhase::Play {
-                    return Err(MoveError::NotAllowed);
-                }
-
-                let card = self.players[idx].hand_card(hand_idx).cloned()
+                let card = self.players[idx].take_from_hand(hand_idx.as_usize())
                     .ok_or(MoveError::InvalidIndex { kind: "hand_idx".into(), card_id: None })?;
-
-                if !self.scale_manager.can_place_on_scale(scale_idx, &card) {
-                    return Err(MoveError::DoesNotFit { card_id: Some(card.key()) });
-                }
-
-                let card = self.players[idx].take_from_hand(hand_idx.as_usize()).unwrap();
-                
-                let (success, discarded) = self.scale_manager.place_on_scale(scale_idx, card)?;
-                
-                if let Some(cards) = &discarded {
-                    self.card_dealer.return_to_discard(cards.iter().cloned());
-                }
-
-                let drawn = self.refill_hand_to_five(player_idx);
-                
-                Ok(MoveResult {
-                    success,
-                    drawn_cards: drawn,
-                    discarded_cards: discarded,
+                self.play_to_scale(idx, player_idx, scale_idx, card, |board, card| {
+                    board.hand.insert(hand_idx.as_usize(), card)
                 })
             }
 
             Action::PlayPersonal { scale_idx } => {
-                if self.turn_phase != TurnPhase::Play {
-                    return Err(MoveError::NotAllowed);
-                }
-
                 let card = self.players[idx].pop_personal()
                     .ok_or(MoveError::InvalidIndex { kind: "personal".into(), card_id: None })?;
 
                 if card.value == 1 {
-                    let success = match self.scale_manager.open_scale(card) {
-                        Ok(success) => success,
-                        Err(e) => {
-                            self.players[idx].push_personal(card);
-                            return Err(e);
-                        }
-                    };
-
-                    let drawn = self.refill_hand_to_five(player_idx);
-
-                    Ok(MoveResult {
-                            success,
-                            drawn_cards: drawn,
-                            discarded_cards: None,
-                        }
-                    )
-                } else {
-                    if !self.scale_manager.can_place_on_scale(scale_idx, &card) {
+                    // An Ace from the personal pile opens the first free scale.
+                    let success = self.scale_manager.open_scale(card).inspect_err(|_| {
                         self.players[idx].push_personal(card);
-                        return Err(MoveError::DoesNotFit { card_id: Some(card.key()) });
-                    }
-
-                    let (success, discarded) = self.scale_manager.place_on_scale(scale_idx, card)?;
-
-                    if let Some(cards) = &discarded {
-                        self.card_dealer.return_to_discard(cards.iter().cloned());
-                    }
-
-                    let drawn = self.refill_hand_to_five(player_idx);
-
-                    Ok(MoveResult {
-                        success,
-                        drawn_cards: drawn,
-                        discarded_cards: discarded,
+                    })?;
+                    Ok(self.finish_play(player_idx, success, None))
+                } else {
+                    self.play_to_scale(idx, player_idx, scale_idx, card, |board, card| {
+                        board.push_personal(card)
                     })
                 }
             }
 
             Action::PlaySide { stack_idx, scale_idx } => {
-                if self.turn_phase != TurnPhase::Play {
-                    return Err(MoveError::NotAllowed);
-                }
-
                 let card = self.players[idx].take_from_side(stack_idx)
                     .ok_or(MoveError::InvalidIndex { kind: "stack".into(), card_id: None })?;
-
-                if !self.scale_manager.can_place_on_scale(scale_idx, &card) {
-                    self.players[idx].side[stack_idx.as_usize()].push(card);
-                    return Err(MoveError::DoesNotFit { card_id: Some(card.key()) });
-                }
-
-                let (success, discarded) = self.scale_manager.place_on_scale(scale_idx, card)?;
-                
-                if let Some(cards) = &discarded {
-                    self.card_dealer.return_to_discard(cards.iter().cloned());
-                }
-                
-                let drawn = self.refill_hand_to_five(player_idx);
-                Ok(MoveResult {
-                    success,
-                    drawn_cards: drawn,
-                    discarded_cards: discarded,
+                self.play_to_scale(idx, player_idx, scale_idx, card, |board, card| {
+                    board.side[stack_idx.as_usize()].push(card)
                 })
             }
 
             Action::MoveToSide { hand_idx, stack_idx } => {
-                    if self.turn_phase != TurnPhase::Play {
-                        return Err(MoveError::NotAllowed);
-                    }
-
                     let card = self.players[idx].take_from_hand(hand_idx.as_usize())
                         .ok_or(MoveError::InvalidIndex { kind: "hand_idx".into(), card_id: None })?;
 
@@ -452,22 +401,13 @@ impl GameState {
                 }
 
             Action::MovePersonalToSide { stack_idx } => {
-                if self.turn_phase != TurnPhase::Play {
-                    return Err(MoveError::NotAllowed);
-                }
-
                 if self.players[idx].personal_top().map_or(true, |c| c.value != 13) {
                     return Err(MoveError::NotAllowed);
                 }
 
                 let card = self.players[idx].pop_personal().unwrap();
                 if self.players[idx].place_on_side(stack_idx, card) {
-                    let drawn = self.refill_hand_to_five(player_idx);
-                    Ok(MoveResult {
-                        success: MoveSuccess::Success,
-                        drawn_cards: drawn,
-                        discarded_cards: None,
-                    })
+                    Ok(self.finish_play(player_idx, MoveSuccess::Success, None))
                 } else {
                     self.players[idx].personal.push(card);
                     Err(MoveError::InvalidIndex { kind: "stack".into(), card_id: Some(card.key()) })
