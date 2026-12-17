@@ -9,7 +9,10 @@ use tokio::sync::oneshot;
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum LobbyAction {
     PlayerReady,
+    /// The same as `player_ready`, after a game.
     PlayAgain,
+    /// Takes back a ready (or a rematch request). Stops the start countdown.
+    NotReady,
     Leave,
     /// Send me the whole room again (a new `welcome`), e.g. after the client got confused.
     Resync,

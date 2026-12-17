@@ -19,7 +19,8 @@ use crate::infrastructure::{
 
 use super::{
     room_command::{LobbyAction, Request, RoomCommand},
-    room_phase::{Phase, lobby, over, playing},
+    room_phase::{Phase, lobby, playing},
+    result::{GameResult, Score},
     seat::{Conn, ConnId, JoinStatus, Seat, Watcher},
     listing,
     removal,
@@ -31,11 +32,10 @@ use crate::utils::invite_code;
 
 /// Most connections without a seat a room accepts.
 const MAX_SPECTATORS: usize = 20;
-/// How long a room may sit in the lobby: a room nobody joins, or two players who never get ready.
+/// How long a room may sit in the lobby: a room nobody joins, two players who never get ready,
+/// or a finished game nobody plays again.
 /// Counted again from each time someone takes a seat, so a newcomer always gets the full time.
 const LOBBY_TTL: Duration = Duration::from_secs(30 * 60);
-/// How long the game-over screen stays open.
-const OVER_TTL: Duration = Duration::from_secs(10 * 60);
 
 /// Why a seated player is being removed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -66,6 +66,11 @@ pub struct Room {
     invite_key: String,
     /// Sessions the host removed. They can't come back.
     pub removed: HashSet<PlayerId>,
+    /// How the last game ended, until the next one starts.
+    pub last_result: Option<GameResult>,
+    pub score: Score,
+    /// Who started the last game; the other player starts the next one.
+    pub last_starter: Option<PlayerIdx>,
     pub chat: Chat,
     /// Seed for the next game, if one was set (tests). Otherwise a random seed is used.
     pub seed: Option<Seed>,
@@ -93,6 +98,9 @@ impl Room {
             seat_requests: Vec::new(),
             invite_key: invite_code::invite_key(),
             removed: HashSet::new(),
+            last_result: None,
+            score: Score::default(),
+            last_starter: None,
             chat: Chat::default(),
             seed: None,
             cmd_tx,
@@ -247,10 +255,6 @@ impl Room {
             Phase::Lobby => PhaseView::Lobby,
             Phase::Countdown(countdown) => PhaseView::Countdown { starts_at: unix_ms(countdown.starts_at) },
             Phase::Playing(playing) => PhaseView::Playing { game: playing.view(viewer) },
-            Phase::Over(over) => PhaseView::Over {
-                result: over.result.clone(),
-                rematch: [0, 1].map(|i| self.player_at(PlayerIdx(i)).is_some_and(|id| over.play_again.contains(&id))),
-            },
         };
         RoomView {
             settings: self.settings.clone(),
@@ -261,6 +265,8 @@ impl Room {
             seat_requests: if viewer.is_some() { self.seat_request_views() } else { vec![] },
             invite_key: (viewer.is_some() && viewer == self.host()).then(|| self.invite_key.clone()),
             watchers: if viewer.is_some() && viewer == self.host() { self.watcher_views() } else { vec![] },
+            last_result: self.last_result.clone(),
+            score: self.score,
             chat: if self.settings.chat { self.chat.history_for(viewer.is_none()) } else { vec![] },
             phase,
         }
@@ -341,7 +347,7 @@ impl Room {
         let phase_deadline = match phase {
             Phase::Countdown(countdown) => Some(countdown.starts_at),
             Phase::Playing(playing) => Some(playing.turn_deadline),
-            Phase::Lobby | Phase::Over(_) => None,
+            Phase::Lobby => None,
         };
         self.grace_deadlines.values().copied().chain(phase_deadline).chain(self.expires_at).min()
     }
@@ -381,7 +387,6 @@ impl Room {
     fn enter(&mut self, phase: &mut Phase, next: Phase) {
         self.expires_at = match next {
             Phase::Lobby => Some(Instant::now() + LOBBY_TTL),
-            Phase::Over(_) => Some(Instant::now() + OVER_TTL),
             Phase::Countdown(_) | Phase::Playing(_) => None,
         };
         *phase = next;
@@ -471,7 +476,8 @@ impl Room {
                 self.welcome(phase, player_id);
                 Ok(None)
             }
-            Request::Lobby(LobbyAction::PlayerReady) => lobby::ready(self, phase, player_id),
+            Request::Lobby(LobbyAction::PlayerReady | LobbyAction::PlayAgain) => lobby::ready(self, phase, player_id),
+            Request::Lobby(LobbyAction::NotReady) => lobby::not_ready(self, phase, player_id),
             Request::Lobby(LobbyAction::Chat { text }) => chat::say(self, player_id, &text),
             Request::Lobby(LobbyAction::React { reaction }) => chat::react(self, player_id, reaction),
             Request::Lobby(LobbyAction::UpdateSettings { settings: new }) => settings::update(self, phase, player_id, new),
@@ -485,13 +491,8 @@ impl Room {
             Request::Lobby(LobbyAction::AnswerSeatRequest { player_id: requester, accept }) => {
                 seat_requests::answer(self, phase, player_id, requester, accept)
             }
-            Request::Lobby(LobbyAction::PlayAgain) => match phase {
-                Phase::Over(over) => over::play_again(self, over, player_id),
-                _ => Err(ReplyError::new(ErrorCode::WrongPhase, "The game is not over")),
-            },
             Request::Game(action) => match phase {
                 Phase::Playing(playing) => playing::action(self, playing, player_id, action),
-                Phase::Over(_) => Err(ReplyError::new(ErrorCode::GameOver, "The game is already over")),
                 Phase::Lobby | Phase::Countdown(_) => Err(ReplyError::new(ErrorCode::WrongPhase, "The game has not started")),
             },
         };
@@ -629,10 +630,6 @@ impl Room {
                 matches!(phase, Phase::Countdown(_)).then_some(Phase::Lobby)
             }
             Phase::Playing(game) => playing::on_leave(self, game, player_id, idx, reason),
-            Phase::Over(over) => {
-                over::on_leave(self, over, player_id, idx);
-                None
-            }
         }
     }
 }
@@ -642,6 +639,5 @@ fn grace_seconds(phase: &Phase) -> u64 {
     match phase {
         Phase::Lobby | Phase::Countdown(_) => 600,
         Phase::Playing(_) => 120,
-        Phase::Over(_) => 300,
     }
 }

@@ -9,7 +9,6 @@ pub enum ErrorCode {
     InvalidMove,
     CardNotFound,
     NotAPlayer,
-    GameOver,
     /// The request does not fit the room's current phase, like "ready" during a game.
     WrongPhase,
     /// There is no free seat to take.

@@ -1,9 +1,7 @@
 pub mod lobby;
 pub mod playing;
-pub mod over;
 
 pub use lobby::Countdown;
-pub use over::OverState;
 pub use playing::PlayingState;
 
 /// Where the room is in its life. Connections are handled by `Room`;
@@ -13,6 +11,6 @@ pub enum Phase {
     Lobby,
     /// Both players are ready; the start countdown is running.
     Countdown(Countdown),
+    /// A game is on. When it ends, the room goes back to the lobby with its result.
     Playing(PlayingState),
-    Over(OverState),
 }

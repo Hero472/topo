@@ -43,3 +43,12 @@ pub struct PlayerStats {
     /// Cards still in their hand and personal pile.
     pub cards_left: usize,
 }
+
+/// Games won by each seat, and draws, while the same two players keep playing.
+/// Starts over when someone new sits down.
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+#[derive(Debug, Clone, Copy, Default, Serialize, PartialEq, Eq)]
+pub struct Score {
+    pub wins: [u32; 2],
+    pub draws: u32,
+}

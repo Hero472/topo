@@ -87,7 +87,7 @@ pub fn answer(
 
 /// Seats can change hands only between games.
 fn seat_free(room: &Room, phase: &Phase) -> bool {
-    matches!(phase, Phase::Lobby | Phase::Over(_)) && room.seated_count() < 2
+    matches!(phase, Phase::Lobby) && room.seated_count() < 2
 }
 
 /// Moves a spectator or knocking visitor into the free seat; they get a new welcome as a player.

@@ -77,7 +77,7 @@ WS   /ws/{invite_code}?token=…&v=1&key=…
 Every message is an envelope with a `seq` that counts from 1 on each socket:
 
 ```json
-{ "seq": 7, "kind": "event", "event": { "type": "player_ready", "seat": 1 } }
+{ "seq": 7, "kind": "event", "event": { "type": "player_ready", "seat": 1, "ready": true } }
 { "seq": 8, "kind": "reply", "req_id": 4, "ok": true }
 { "seq": 9, "kind": "reply", "req_id": 5, "ok": false, "error": { "code": "not_your_turn", "message": "It's not your turn" } }
 ```
@@ -93,7 +93,8 @@ clock, which may be wrong.
 
 `welcome { protocol, server_now, you: { player_id, seat }, room }` is the whole room as you
 may see it: settings, `host` (the seat that may change them), seats, spectator count, recent chat, and the phase (`lobby`,
-`countdown`, `playing` with the game, or `over` with the `result`). A seated player also sees pending
+`countdown`, or `playing` with the game), `last_result` (how the last game ended, until the
+next one starts) and the `score`. A seated player also sees pending
 `seat_requests`, and the host sees `invite_key` and `watchers` (who is watching, with their
 `player_id`). Every seat shows its `player_id`.
 
@@ -106,7 +107,7 @@ sees card backs, `{ "deck": "red" }`. A face-up card is `{ "suit", "value", "dec
 |---|---|
 | `welcome` | First on every socket, and in answer to `resync` |
 | `player_joined {seat, name}` / `player_left {seat}` | A seat filled or emptied |
-| `player_ready {seat}` | A player is ready |
+| `player_ready {seat, ready}` | A player got ready, or took it back (`ready: false`) |
 | `player_renamed {player_id, seat, name}` | Someone changed their name (`seat` null for a spectator) |
 | `connection {seat, connected, grace_until?}` | A player's socket dropped (they keep the seat until `grace_until`) or came back |
 | `countdown {starts_at}` | Both are ready; the game starts at `starts_at` |
@@ -116,9 +117,8 @@ sees card backs, `{ "deck": "red" }`. A face-up card is `{ "suit", "value", "dec
 | `scale_completed {scale}` | A scale took its last card and was cleared |
 | `dealer_updated {dealer}` | Cards were drawn; the dealer's count and preview changed |
 | `turn {seat, number, ends_at, timed_out}` | A new turn began. `number` counts from 1 |
-| `game_over {result}` | The game ended (see below) |
-| `rematch_requested {seat}` | A player wants to play again |
-| `settings_changed {settings}` | The host changed the settings; every ready flag and rematch request is cleared |
+| `game_over {result, score}` | The game ended (see below); the room is back in the lobby |
+| `settings_changed {settings}` | The host changed the settings; every ready flag is cleared |
 | `seat_requested {player_id, name}` | To the seated player: a spectator, or someone knocking, asks for the free seat |
 | `knocking` | First to someone knocking: the host was asked |
 | `invite_link {key}` | To the host: the invite link changed; the old one no longer works |
@@ -134,8 +134,8 @@ drawn cards are added at the end. A card dealt into a hand is face up only for i
 
 ### The result
 
-`game_over` carries the `result`, and so does the `welcome` of anyone who connects
-afterwards:
+`game_over` carries the `result`, and the `welcome` of anyone who connects afterwards has
+it as `last_result`:
 
 ```
 { winner,          // seat, or null for a draw
@@ -162,8 +162,9 @@ read is answered at once, possibly before an earlier request's reply.
 
 | Request | Who | |
 |---|---|---|
-| `player_ready` | seated, in the lobby | |
-| `play_again` | seated, after the game | |
+| `player_ready` | seated, in the lobby | both ready starts the countdown |
+| `play_again` | seated, in the lobby | the same as `player_ready` |
+| `not_ready` | seated, in the lobby | takes it back; stops the countdown |
 | `leave` | anyone | the socket closes with 1000 after the reply |
 | `resync` | anyone | sends the `welcome` again; use it if your state looks wrong |
 | `request_seat` | spectator | when a seat is free between games |
@@ -176,7 +177,7 @@ read is answered at once, possibly before an earlier request's reply.
 | `draw`, `open_scale`, `play_hand`, `play_personal`, `play_side`, `move_to_side`, `move_personal_to_side` | the player whose turn it is | game moves |
 
 Error codes in a failed reply: `not_your_turn`, `invalid_move`, `card_not_found`,
-`not_a_player`, `game_over`, `wrong_phase`, `no_free_seat`, `already_seated`,
+`not_a_player`, `wrong_phase`, `no_free_seat`, `already_seated`,
 `no_seat_request`, `too_fast`, `chat_disabled`, `not_host`, `invalid_settings`,
 `bad_message`, `room_closed`.
 
@@ -192,10 +193,14 @@ Error codes in a failed reply: `not_your_turn`, `invalid_move`, `card_not_found`
 - **Removing:** whoever the host removes is closed with 4006 and can't come back with
   the same session. A removed player's seat frees as if they had left.
 - **Room lifetime:** a room closes after 30 minutes in the lobby, counted again each time
-  someone takes a seat, and 10 minutes after a game ends. A running game has no limit.
+  someone takes a seat or a game ends. A running game has no limit.
+- **After a game:** the room is a lobby again. A rematch is both players getting ready,
+  with the same countdown as the first game. Seats free up and fill like any lobby seat.
+  The score counts wins and draws while the same two play; it starts over when someone new
+  sits down. The seed picks who starts the first game; after that, the players take turns.
 - **Missed turns:** a player who lets 3 of their turns in a row run out loses the game
   (`game_over` reason `missed_turns`). Any move resets the count.
 - **Disconnects:** a player who drops keeps the seat for the grace period (10 minutes in
-  the lobby, 2 during a game, 5 after it). The turn clock does not stop for them.
+  the lobby, 2 during a game). The turn clock does not stop for them.
 - **Limits:** 10 messages a second (20 at once), 4 KB per message. A socket that stops
   reading for too long is dropped, and can reconnect for a fresh `welcome`.

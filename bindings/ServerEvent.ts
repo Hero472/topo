@@ -11,6 +11,7 @@ import type { Reaction } from "./Reaction";
 import type { RoomSettings } from "./RoomSettings";
 import type { RoomView } from "./RoomView";
 import type { ScaleIdx } from "./ScaleIdx";
+import type { Score } from "./Score";
 import type { You } from "./You";
 import type { Zone } from "./Zone";
 
@@ -18,8 +19,8 @@ export type ServerEvent = { "type": "welcome", protocol: number,
 /**
  * The server's clock, to compare every other time with.
  */
-server_now: number, you: You, room: RoomView, } | { "type": "player_joined", seat: PlayerIdx, name: string, } | { "type": "player_left", seat: PlayerIdx, } | { "type": "player_ready", seat: PlayerIdx, } | { "type": "player_renamed", player_id: PlayerId, seat: PlayerIdx | null, name: string, } | { "type": "connection", seat: PlayerIdx, connected: boolean, 
+server_now: number, you: You, room: RoomView, } | { "type": "player_joined", seat: PlayerIdx, name: string, } | { "type": "player_left", seat: PlayerIdx, } | { "type": "player_ready", seat: PlayerIdx, ready: boolean, } | { "type": "player_renamed", player_id: PlayerId, seat: PlayerIdx | null, name: string, } | { "type": "connection", seat: PlayerIdx, connected: boolean, 
 /**
  * When a disconnected player loses the seat.
  */
-grace_until?: number, } | { "type": "countdown", starts_at: number, } | { "type": "game_started", game: GameView, } | { "type": "game_over", result: GameResult, } | { "type": "rematch_requested", seat: PlayerIdx, } | { "type": "settings_changed", settings: RoomSettings, } | { "type": "seat_requested", player_id: PlayerId, name: string, } | { "type": "seat_request_declined" } | { "type": "knocking" } | { "type": "invite_link", key: string, } | { "type": "chat" } & ChatLine | { "type": "reaction", seat: PlayerIdx | null, name: string, reaction: Reaction, } | { "type": "card_moved", from: Zone, to: Zone, card: CardView, } | { "type": "scale_completed", scale: ScaleIdx, } | { "type": "personal_pile_updated", seat: PlayerIdx, pile: PersonalPileView, } | { "type": "dealer_updated", dealer: DealerView, } | { "type": "turn", seat: PlayerIdx, number: number, ends_at: number, timed_out: boolean, };
+grace_until?: number, } | { "type": "countdown", starts_at: number, } | { "type": "game_started", game: GameView, } | { "type": "game_over", result: GameResult, score: Score, } | { "type": "settings_changed", settings: RoomSettings, } | { "type": "seat_requested", player_id: PlayerId, name: string, } | { "type": "seat_request_declined" } | { "type": "knocking" } | { "type": "invite_link", key: string, } | { "type": "chat" } & ChatLine | { "type": "reaction", seat: PlayerIdx | null, name: string, reaction: Reaction, } | { "type": "card_moved", from: Zone, to: Zone, card: CardView, } | { "type": "scale_completed", scale: ScaleIdx, } | { "type": "personal_pile_updated", seat: PlayerIdx, pile: PersonalPileView, } | { "type": "dealer_updated", dealer: DealerView, } | { "type": "turn", seat: PlayerIdx, number: number, ends_at: number, timed_out: boolean, };

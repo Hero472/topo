@@ -85,7 +85,6 @@ pub fn update(room: &mut Room, phase: &mut Phase, player_id: PlayerId, new: Room
     let new = new.validate().map_err(|message| ReplyError::new(ErrorCode::InvalidSettings, message))?;
     match phase {
         Phase::Lobby => {}
-        Phase::Over(over) => over.play_again.clear(),
         Phase::Countdown(_) | Phase::Playing(_) => {
             return Err(ReplyError::new(ErrorCode::WrongPhase, "Settings can only change between games"));
         }

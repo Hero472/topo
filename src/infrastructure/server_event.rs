@@ -4,7 +4,7 @@ use crate::{
     core::{game_index::ScaleIdx, player::{PlayerId, PlayerIdx}},
     infrastructure::{
         clock::UnixMs,
-        room::{chat::Reaction, result::GameResult, settings::RoomSettings},
+        room::{chat::Reaction, result::{GameResult, Score}, settings::RoomSettings},
         views::{CardView, ChatLine, DealerView, GameView, PersonalPileView, RoomView, You, Zone},
     },
 };
@@ -24,7 +24,8 @@ pub enum ServerEvent {
     },
     PlayerJoined { seat: PlayerIdx, name: String },
     PlayerLeft { seat: PlayerIdx },
-    PlayerReady { seat: PlayerIdx },
+    /// A player got ready (or asked for a rematch), or took it back.
+    PlayerReady { seat: PlayerIdx, ready: bool },
     /// A player or spectator changed their name. `seat` is null for a spectator.
     PlayerRenamed { player_id: PlayerId, seat: Option<PlayerIdx>, name: String },
     /// A seated player's socket dropped or came back.
@@ -39,8 +40,8 @@ pub enum ServerEvent {
     /// Both players are ready; the game starts at `starts_at`.
     Countdown { starts_at: UnixMs },
     GameStarted { game: GameView },
-    GameOver { result: GameResult },
-    RematchRequested { seat: PlayerIdx },
+    /// The game ended; the room is back in the lobby. `score` counts this game too.
+    GameOver { result: GameResult, score: Score },
     /// The host changed the settings. Every ready flag and rematch request is cleared.
     SettingsChanged { settings: RoomSettings },
     /// To the seated player: a spectator asks for the free seat.

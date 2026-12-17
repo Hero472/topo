@@ -3,4 +3,4 @@
 /**
  * Why a request was refused. Sent in a reply's `error.code`.
  */
-export type ErrorCode = "not_your_turn" | "invalid_move" | "card_not_found" | "not_a_player" | "game_over" | "wrong_phase" | "no_free_seat" | "already_seated" | "no_seat_request" | "too_fast" | "chat_disabled" | "not_host" | "invalid_settings" | "bad_message" | "room_closed";
+export type ErrorCode = "not_your_turn" | "invalid_move" | "card_not_found" | "not_a_player" | "wrong_phase" | "no_free_seat" | "already_seated" | "no_seat_request" | "too_fast" | "chat_disabled" | "not_host" | "invalid_settings" | "bad_message" | "room_closed";

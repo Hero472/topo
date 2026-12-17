@@ -19,7 +19,7 @@ use crate::core::{
 use crate::infrastructure::{
     error::ErrorCode,
     message::{ClientMsg, Envelope, ReplyError, ServerMsg},
-    room::{chat::Reaction, result::{EndReason, GameResult, PlayerStats}, room_command::{LobbyAction, Request}, settings::RoomSettings},
+    room::{chat::Reaction, result::{EndReason, GameResult, PlayerStats, Score}, room_command::{LobbyAction, Request}, settings::RoomSettings},
     server_event::ServerEvent,
     views::{
         CardView, ChatLine, PersonalPileView, PhaseView, RoomView, SeatView, TurnView, You, Zone,
@@ -60,6 +60,8 @@ fn room(phase: PhaseView) -> Box<RoomView> {
         seat_requests: vec![],
         invite_key: None,
         watchers: vec![],
+        last_result: None,
+        score: Score { wins: [2, 1], draws: 0 },
         chat: vec![ChatLine { seat: Some(ALICE), name: "Alice".into(), text: "good luck!".into(), at: NOW - 5_000 }],
         phase,
     })
@@ -85,7 +87,7 @@ fn server_messages() -> Vec<(&'static str, ServerMsg)> {
         }),
         event("player_joined", ServerEvent::PlayerJoined { seat: BOB, name: "Bob".into() }),
         event("player_left", ServerEvent::PlayerLeft { seat: BOB }),
-        event("player_ready", ServerEvent::PlayerReady { seat: ALICE }),
+        event("player_ready", ServerEvent::PlayerReady { seat: ALICE, ready: true }),
         event("connection, lost", ServerEvent::Connection { seat: BOB, connected: false, grace_until: Some(NOW + 120_000) }),
         event("connection, back", ServerEvent::Connection { seat: BOB, connected: true, grace_until: None }),
         event("countdown", ServerEvent::Countdown { starts_at: NOW + 3_000 }),
@@ -128,8 +130,7 @@ fn server_messages() -> Vec<(&'static str, ServerMsg)> {
             duration_ms: 742_000,
             players: [PlayerStats { cards_played: 26, cards_left: 0 }, PlayerStats { cards_played: 19, cards_left: 8 }],
             board: final_view(&game, turn),
-        } }),
-        event("rematch_requested", ServerEvent::RematchRequested { seat: BOB }),
+        }, score: Score { wins: [3, 1], draws: 0 } }),
         event("settings_changed", ServerEvent::SettingsChanged { settings: RoomSettings { chat: false, ..RoomSettings::default() } }),
         event("seat_requested", ServerEvent::SeatRequested { player_id: player_id(3), name: "Carol".into() }),
         event("seat_request_declined", ServerEvent::SeatRequestDeclined),
@@ -149,6 +150,7 @@ fn client_requests() -> Vec<Request> {
     let lobby = [
         PlayerReady,
         PlayAgain,
+        NotReady,
         Leave,
         Resync,
         RequestSeat,

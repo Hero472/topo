@@ -8,7 +8,7 @@ use crate::core::{
     game_index::{ScaleIdx, StackIdx},
     player::{PlayerId, PlayerIdx},
 };
-use crate::infrastructure::{clock::UnixMs, room::{result::GameResult, settings::RoomSettings}};
+use crate::infrastructure::{clock::UnixMs, room::{result::{GameResult, Score}, settings::RoomSettings}};
 
 const PERSONAL_PREVIEW_SIZE: usize = 7;
 const DEALER_PREVIEW_SIZE: usize = 7;
@@ -38,6 +38,9 @@ pub struct RoomView {
     pub invite_key: Option<String>,
     /// Who is watching, shown only to the host (so they can remove someone).
     pub watchers: Vec<SeatRequestView>,
+    /// How the last game ended, until the next one starts.
+    pub last_result: Option<GameResult>,
+    pub score: Score,
     /// Recent chat lines this viewer may see, oldest first.
     pub chat: Vec<ChatLine>,
     #[serde(flatten)]
@@ -81,7 +84,6 @@ pub enum PhaseView {
     Lobby,
     Countdown { starts_at: UnixMs },
     Playing { game: GameView },
-    Over { result: GameResult, rematch: [bool; 2] },
 }
 
 #[cfg_attr(test, derive(ts_rs::TS), ts(export))]

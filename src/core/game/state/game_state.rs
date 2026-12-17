@@ -149,6 +149,11 @@ impl GameState {
         self.current_turn = PlayerIdx((self.seed.0 & 1) as usize);
     }
 
+    /// Chooses who plays first, instead of the seed. Call it right after `start_game`.
+    pub fn set_first_turn(&mut self, seat: PlayerIdx) {
+        self.current_turn = seat;
+    }
+
     // Helper to get vector index from PlayerIdx
     fn current_vec_index_of(&self, player_idx: PlayerIdx) -> usize {
         self.players
@@ -442,6 +447,14 @@ mod tests {
         assert_eq!(gs.phase, GamePhase::Playing);
         assert_eq!(gs.turn_phase, TurnPhase::Draw);
         assert_eq!(current_turn_player(&gs), PlayerIdx(0));
+    }
+
+    #[test]
+    fn the_first_turn_can_be_given_to_either_seat() {
+        let mut gs = GameState::new(GameId("r".into()), Seed(42), 13, 5, Seconds(30));
+        gs.start_game();
+        gs.set_first_turn(PlayerIdx(1));
+        assert_eq!(current_turn_player(&gs), PlayerIdx(1));
     }
 
     #[test]

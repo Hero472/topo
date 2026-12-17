@@ -15,7 +15,7 @@ use crate::infrastructure::room::state::{LeaveReason, Room};
 use crate::infrastructure::server_event::ServerEvent;
 use crate::infrastructure::views::{GameView, TurnView, final_view, game_view};
 
-use super::{OverState, Phase};
+use super::Phase;
 
 /// Turns in a row a player may let run out before losing: a game left open in two
 /// forgotten tabs must end, or its room would never close.
@@ -61,10 +61,21 @@ impl PlayingState {
         }
     }
 
-    /// Ends the game: announces the result and moves to the game-over phase.
-    fn end(&self, room: &Room, winner: Option<PlayerIdx>, reason: EndReason) -> Phase {
+    /// Ends the game: counts it in the score, announces the result, and the room goes
+    /// back to the lobby, where both players get ready again for a rematch.
+    fn end(&self, room: &mut Room, winner: Option<PlayerIdx>, reason: EndReason) -> Phase {
         info!("Game in room {} ended: {:?} wins ({:?})", room.game_id, winner, reason);
-        Phase::Over(OverState::new(room, self.result(winner, reason)))
+        let result = self.result(winner, reason);
+        match winner {
+            Some(seat) => room.score.wins[seat.as_usize()] += 1,
+            None => room.score.draws += 1,
+        }
+        for seat in room.seats.iter_mut().flatten() {
+            seat.ready = false;
+        }
+        room.broadcast(&ServerEvent::GameOver { result: result.clone(), score: room.score });
+        room.last_result = Some(result);
+        Phase::Lobby
     }
 
     fn start_turn(&mut self, turn_seconds: Seconds) {
@@ -87,7 +98,13 @@ pub fn start(room: &mut Room) -> PlayingState {
 
     let rules = room.settings.rules;
     let mut game = GameState::new(room.game_id.clone(), seed, rules.board_size, rules.hand_size, room.settings.turn_seconds);
-    game.start_game(); // Starter idx can be either 0 or 1
+    game.start_game(); // The seed picks who starts the first game
+    // After that, the players take turns starting.
+    if let Some(last) = room.last_starter {
+        game.set_first_turn(PlayerIdx(1 - last.as_usize()));
+    }
+    room.last_starter = Some(game.current_turn());
+    room.last_result = None;
 
     for (i, seat) in room.seats.iter().enumerate() {
         if let Some(seat) = seat {
