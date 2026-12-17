@@ -24,13 +24,14 @@ impl RoomHandle {
     pub fn new_arc(
         game_id: GameId,
         turn_seconds: Seconds,
+        allow_spectators: bool,
         shutdown_tx: mpsc::UnboundedSender<GameId>,
     ) -> Arc<Self> {
         let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
         let actor_tx = cmd_tx.clone();
         let handle = Arc::new(Self { cmd_tx: cmd_tx.clone(), next_conn_id: AtomicU64::new(0) });
 
-        tokio::spawn(room_actor(game_id, turn_seconds, cmd_rx, actor_tx, shutdown_tx));
+        tokio::spawn(room_actor(game_id, turn_seconds, allow_spectators, cmd_rx, actor_tx, shutdown_tx));
         handle
     }
 

@@ -58,7 +58,15 @@ pub fn start(room: &mut Room) -> PlayingState {
 
 pub fn action(room: &mut Room, playing: &mut PlayingState, player_id: PlayerId, action: Action) -> Option<Phase> {
     let Some(player_idx) = room.seat_idx(player_id) else {
-        warn!("Unknown player {:?} sent action", player_id);
+        warn!("Player {:?} without a seat sent an action", player_id);
+        room.send_to(
+            player_id,
+            ServerEvent::Error {
+                code: ErrorCode::NotAPlayer,
+                message: Some("Spectators can't play".into()),
+                details: None,
+            },
+        );
         return None;
     };
 

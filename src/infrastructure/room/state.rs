@@ -24,6 +24,9 @@ use super::{
     utils::start_timer,
 };
 
+/// Most connections without a seat a room accepts.
+const MAX_SPECTATORS: usize = 20;
+
 /// Why a seated player is being removed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LeaveReason {
@@ -38,9 +41,10 @@ pub enum LeaveReason {
 pub struct Room {
     pub game_id: GameId,
     pub turn_seconds: Seconds,
+    pub allow_spectators: bool,
     /// Seat `i` holds the player with `PlayerIdx(i)`.
     pub seats: [Option<Seat>; 2],
-    /// Connections without a seat: for now, a visitor between subscribing and joining the lobby.
+    /// Connections without a seat: spectators, and visitors between subscribing and joining the lobby.
     pub spectators: HashMap<PlayerId, Conn>,
     /// Seed for the next game, if one was set (tests). Otherwise a random seed is used.
     pub seed: Option<Seed>,
@@ -50,10 +54,16 @@ pub struct Room {
 }
 
 impl Room {
-    pub fn new(game_id: GameId, turn_seconds: Seconds, cmd_tx: mpsc::UnboundedSender<RoomCommand>) -> Self {
+    pub fn new(
+        game_id: GameId,
+        turn_seconds: Seconds,
+        allow_spectators: bool,
+        cmd_tx: mpsc::UnboundedSender<RoomCommand>,
+    ) -> Self {
         Self {
             game_id,
             turn_seconds,
+            allow_spectators,
             seats: [None, None],
             spectators: HashMap::new(),
             seed: None,
@@ -90,6 +100,11 @@ impl Room {
 
     fn is_empty(&self) -> bool {
         self.seated_count() == 0 && self.spectators.is_empty()
+    }
+
+    /// Whether an unseated visitor can watch right now.
+    fn can_spectate(&self) -> bool {
+        self.allow_spectators && self.seated_count() == 2 && self.spectators.len() < MAX_SPECTATORS
     }
 
     // ── Sending ──
@@ -241,11 +256,15 @@ impl Room {
     fn subscribe(&mut self, phase: &Phase, player_id: PlayerId, conn: Conn) {
         if let Some(seat) = self.seat_mut(player_id) {
             seat.conn = Some(conn);
-        } else if matches!(phase, Phase::Lobby | Phase::Countdown) {
-            // Not seated yet: waits here until PlayerJoined.
+            return;
+        }
+
+        let reconnecting = self.spectators.contains_key(&player_id);
+        let waiting_to_join = matches!(phase, Phase::Lobby) && self.spectators.len() < MAX_SPECTATORS;
+        if reconnecting || waiting_to_join || self.can_spectate() {
             self.spectators.insert(player_id, conn);
         } else {
-            warn!("SubscribePlayer for unknown player {:?}", player_id);
+            warn!("SubscribePlayer for {:?} refused: no seat and no room to watch", player_id);
         }
     }
 
@@ -254,6 +273,8 @@ impl Room {
             JoinStatus::Returning
         } else if matches!(phase, Phase::Lobby) && self.seated_count() < 2 {
             JoinStatus::New
+        } else if self.can_spectate() || (self.allow_spectators && self.spectators.contains_key(&player_id)) {
+            JoinStatus::Spectator
         } else {
             JoinStatus::Full
         }

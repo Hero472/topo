@@ -45,8 +45,8 @@ pub fn play_again(room: &mut Room, over: &mut OverState, player_id: PlayerId) ->
 /// A player's seat was freed after the game ended.
 pub fn on_leave(room: &mut Room, over: &mut OverState, player_id: PlayerId, player_idx: PlayerIdx) {
     over.play_again.remove(&player_id);
-    if room.seated_count() == 0 && room.spectators.is_empty() {
-        room.shutdown();
+    if room.seated_count() == 0 {
+        room.shutdown(); // Nothing left to watch either
         return;
     }
     room.broadcast(&ServerEvent::PlayerLeft { player_id, player_idx });

@@ -21,8 +21,10 @@ pub fn join(room: &mut Room, player_id: PlayerId, username: String) {
 
     if joined_before >= 2 {
         warn!("PlayerJoined for {:?} but lobby is already full - ignored", player_id);
-        // Drop a visitor who only subscribed, so they don't linger in the room.
-        room.spectators.remove(&player_id);
+        // A visitor who only subscribed stays as a spectator if the room allows it, else is dropped.
+        if !room.allow_spectators {
+            room.spectators.remove(&player_id);
+        }
         return;
     }
     if room.seat(player_id).is_some() {

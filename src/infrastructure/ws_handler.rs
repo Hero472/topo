@@ -73,11 +73,11 @@ pub async fn ws_handler(
     // ── 2. Subscribe FIRST to ensure the actor has a channel to send to ──
     let (conn_id, mut event_rx) = room.subscribe_player(player_id);
 
-    // ── 3. Handle join/reconnect logic ──
-    let join_result = if join_status == JoinStatus::Returning {
-        room.reconnect_player(player_id)
-    } else {
-        room.add_player(player_id, username.clone())
+    // ── 3. Handle join/reconnect logic (a spectator only needs the subscription) ──
+    let join_result = match join_status {
+        JoinStatus::Returning => room.reconnect_player(player_id),
+        JoinStatus::New => room.add_player(player_id, username.clone()),
+        JoinStatus::Spectator | JoinStatus::Full => Ok(()),
     };
 
     if let Err(e) = join_result {

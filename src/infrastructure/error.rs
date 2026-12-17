@@ -8,6 +8,7 @@ pub enum ErrorCode {
     NotYourTurn,
     InvalidMove,
     CardNotFound,
+    NotAPlayer,
     GameOver
 }
 

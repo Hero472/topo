@@ -11,6 +11,8 @@ pub struct ConnId(pub u64);
 pub enum JoinStatus {
     New,
     Returning,
+    /// Both seats are taken, but the room lets this visitor watch.
+    Spectator,
     Full,
 }
 

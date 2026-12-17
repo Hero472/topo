@@ -9,11 +9,12 @@ use crate::infrastructure::room::state::Room;
 pub async fn room_actor(
     game_id: GameId,
     turn_seconds: Seconds,
+    allow_spectators: bool,
     mut cmd_rx: mpsc::UnboundedReceiver<RoomCommand>,
     cmd_tx: mpsc::UnboundedSender<RoomCommand>,
     shutdown_tx: mpsc::UnboundedSender<GameId>,
 ) {
-    let mut room = Room::new(game_id.clone(), turn_seconds, cmd_tx);
+    let mut room = Room::new(game_id.clone(), turn_seconds, allow_spectators, cmd_tx);
     let mut phase = Phase::Lobby;
 
     while let Some(cmd) = cmd_rx.recv().await {
@@ -57,6 +58,20 @@ use crate::infrastructure::error::ErrorCode;
         mpsc::UnboundedReceiver<GameMessage>,
         mpsc::UnboundedReceiver<GameMessage>,
     ) {
+        setup_actor_with(room_id, turn_seconds, false, player1, player2).await
+    }
+
+    async fn setup_actor_with(
+        room_id: &str,
+        turn_seconds: Seconds,
+        allow_spectators: bool,
+        player1: PlayerId,
+        player2: PlayerId,
+    ) -> (
+        mpsc::UnboundedSender<RoomCommand>,
+        mpsc::UnboundedReceiver<GameMessage>,
+        mpsc::UnboundedReceiver<GameMessage>,
+    ) {
         let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
         let actor_tx = cmd_tx.clone();
 
@@ -65,6 +80,7 @@ use crate::infrastructure::error::ErrorCode;
         tokio::spawn(room_actor(
             GameId(room_id.to_string()),
             turn_seconds,
+            allow_spectators,
             cmd_rx,
             actor_tx,
             shutdown_tx,
@@ -1192,5 +1208,80 @@ use crate::infrastructure::error::ErrorCode;
         let msgs = drain(&mut rx1b).await;
         assert_eq!(msgs.iter().filter(|m| matches!(m.event, ServerEvent::PlayerReconnected { .. })).count(), 1);
         assert!(msgs.iter().any(|m| matches!(m.event, ServerEvent::FullState { .. })));
+    }
+
+
+    // ── Spectators ──
+
+    fn subscribe(cmd_tx: &mpsc::UnboundedSender<RoomCommand>, player_id: PlayerId, conn: u64) -> mpsc::UnboundedReceiver<GameMessage> {
+        let (tx, rx) = mpsc::unbounded_channel();
+        cmd_tx.send(RoomCommand::SubscribePlayer { player_id, conn_id: ConnId(conn), sender: tx }).unwrap();
+        rx
+    }
+
+    #[tokio::test]
+    async fn spectators_are_off_by_default() {
+        let (player1, player2) = (id(1), id(2));
+        let (cmd_tx, _rx1, _rx2) = setup_actor("test_room", Seconds(60), player1, player2).await;
+        join_both(&cmd_tx, player1, player2).await;
+
+        assert_eq!(check_join(&cmd_tx, id(3)).await, JoinStatus::Full);
+    }
+
+    #[tokio::test]
+    async fn spectator_watches_but_cannot_play() {
+        let (player1, player2) = (id(1), id(2));
+        let (cmd_tx, mut rx1, _rx2) = setup_actor_with("test_room", Seconds(60), true, player1, player2).await;
+        ready_both(&cmd_tx, player1, player2).await;
+        cmd_tx.send(RoomCommand::StartGame).unwrap();
+
+        assert_eq!(check_join(&cmd_tx, id(3)).await, JoinStatus::Spectator);
+        let mut rx3 = subscribe(&cmd_tx, id(3), 3);
+        cmd_tx.send(RoomCommand::PlayerAction { player_id: id(3), action: Action::Draw }).unwrap();
+        sleep(Duration::from_millis(10)).await;
+
+        let msgs3 = drain(&mut rx3).await;
+        assert!(msgs3.iter().any(|m| matches!(m.event, ServerEvent::Error { code: ErrorCode::NotAPlayer, .. })));
+        assert!(!msgs3.iter().any(|m| matches!(m.event, ServerEvent::HandRefill { .. })));
+
+        // The spectator gets public events (turn ended) but not the players' private snapshots.
+        drain(&mut rx1).await;
+        for player_id in [player1, player2] {
+            cmd_tx.send(RoomCommand::TurnTimeout { player_id }).unwrap(); // only the current player's counts
+        }
+        sleep(Duration::from_millis(10)).await;
+        let msgs3 = drain(&mut rx3).await;
+        assert!(msgs3.iter().any(|m| matches!(m.event, ServerEvent::TurnEnded { .. })));
+        assert!(!msgs3.iter().any(|m| matches!(m.event, ServerEvent::FullState { .. })));
+    }
+
+    #[tokio::test]
+    async fn spectator_leaving_does_not_affect_the_game() {
+        let (player1, player2) = (id(1), id(2));
+        let (cmd_tx, mut rx1, _rx2) = setup_actor_with("test_room", Seconds(60), true, player1, player2).await;
+        ready_both(&cmd_tx, player1, player2).await;
+        cmd_tx.send(RoomCommand::StartGame).unwrap();
+        let _rx3 = subscribe(&cmd_tx, id(3), 3);
+        sleep(Duration::from_millis(10)).await;
+        drain(&mut rx1).await;
+
+        cmd_tx.send(RoomCommand::NetworkDisconnect { player_id: id(3), conn_id: ConnId(3) }).unwrap();
+        cmd_tx.send(RoomCommand::PlayerLeft { player_id: id(3) }).unwrap();
+        sleep(Duration::from_millis(10)).await;
+
+        let msgs1 = drain(&mut rx1).await;
+        assert!(msgs1.is_empty(), "players should not hear about a spectator: {:?}", msgs1);
+    }
+
+    #[tokio::test]
+    async fn spectators_are_capped_at_twenty() {
+        let (player1, player2) = (id(1), id(2));
+        let (cmd_tx, _rx1, _rx2) = setup_actor_with("test_room", Seconds(60), true, player1, player2).await;
+        join_both(&cmd_tx, player1, player2).await;
+
+        let _watching: Vec<_> = (100..120).map(|n| subscribe(&cmd_tx, id(n), n as u64)).collect();
+        assert_eq!(check_join(&cmd_tx, id(200)).await, JoinStatus::Full);
+        // Someone already watching can still come back.
+        assert_eq!(check_join(&cmd_tx, id(100)).await, JoinStatus::Spectator);
     }
 }

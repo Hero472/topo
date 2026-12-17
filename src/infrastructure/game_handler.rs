@@ -8,6 +8,9 @@ use crate::{
 #[derive(Deserialize)]
 pub struct CreateGameRequest {
     pub duration_seconds: u64,
+    /// Let visitors watch once both seats are taken. Off unless the creator turns it on.
+    #[serde(default)]
+    pub allow_spectators: bool,
 }
 
 
@@ -34,6 +37,7 @@ pub async fn create_game(
     let room = RoomHandle::new_arc(
         game_id.clone(),
         Seconds(duration),
+        request.allow_spectators,
         state.room_shutdown_tx.clone(),
     );
 
