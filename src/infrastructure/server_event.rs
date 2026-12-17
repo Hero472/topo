@@ -19,7 +19,7 @@ pub enum ServerEvent {
         /// The server's clock, to compare every other time with.
         server_now: UnixMs,
         you: You,
-        room: RoomView,
+        room: Box<RoomView>,
     },
     PlayerJoined { seat: PlayerIdx, name: String },
     PlayerLeft { seat: PlayerIdx },

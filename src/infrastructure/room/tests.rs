@@ -222,7 +222,7 @@ fn game_over(events: &[ServerEvent]) -> Option<(PlayerIdx, String)> {
 
 fn welcome(events: &[ServerEvent]) -> Option<(You, RoomView)> {
     events.iter().find_map(|e| match e {
-        ServerEvent::Welcome { you, room, .. } => Some((you.clone(), room.clone())),
+        ServerEvent::Welcome { you, room, .. } => Some((you.clone(), (**room).clone())),
         _ => None,
     })
 }

@@ -209,7 +209,7 @@ impl Room {
             protocol: PROTOCOL_VERSION,
             server_now: now_ms(),
             you: You { player_id, seat },
-            room: self.view(phase, seat),
+            room: Box::new(self.view(phase, seat)),
         });
     }
 
