@@ -1,7 +1,7 @@
 // Main entry point for the Actix Web application
 
 use actix_web::web::PayloadConfig;
-use actix_web::{App, HttpRequest, HttpResponse, HttpServer, web};
+use actix_web::{App, HttpResponse, HttpServer, web};
 use actix_cors::Cors;
 use tokio::sync::mpsc;
 use topo::app_state::AppState;
@@ -43,11 +43,9 @@ async fn main() -> std::io::Result<()> {
         invite_codes: invite_codes_map,
     });
 
-    println!("Server running at http://localhost:8080");
+    log::info!("Server running at http://localhost:8080");
 
     let server = HttpServer::new(move || {
-        println!("⚙️ Building app instance");
-        
         let cors = Cors::default()
         .allowed_origin("https://playtopo.cl")
         .allowed_origin("https://www.playtopo.cl")
@@ -66,8 +64,7 @@ async fn main() -> std::io::Result<()> {
             .route("/api/games/{invite_code}", web::get().to(get_game_status))
             .route("/ws/{game_id}", web::get().to(ws_handler))
             .route("/health", web::get().to(|| async { "OK" }))
-            .route("/{tail:.*}", web::get().to(|req: HttpRequest| async move {
-                println!("📥 Catch-all: {} {}", req.method(), req.uri());
+            .route("/{tail:.*}", web::get().to(|| async {
                 HttpResponse::NotFound().body("not found")
             }))
     })

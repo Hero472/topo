@@ -6,7 +6,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::{
     core::{
-        game::{actions::{Action, MoveSuccess}, board::PlayerBoard, card::Card, state::{GameState, Seconds}}, player::{PlayerId, PlayerIdx}
+        game::{actions::{Action, MoveSuccess}, board::PlayerBoard, state::{GameState, Seconds}}, player::{PlayerId, PlayerIdx}
     }, infrastructure::{
         full_state::build_full_state, message::GameMessage, room::{player_info::PlayerInfo, room_command::RoomCommand}, server_event::ServerEvent, views::PersonalPileView
     }
@@ -58,12 +58,6 @@ pub fn send_to(players: &HashMap<PlayerId, PlayerInfo>, player_id: PlayerId, eve
 
 pub fn send_full_state(players: &HashMap<PlayerId, PlayerInfo>, state: &GameState) {
     for (pid, info) in players {
-        let opp_name = players
-            .iter()
-            .find(|(id, _)| *id != pid)
-            .map(|(_, opp_info)| opp_info.username.clone())
-            .unwrap_or_default();
-
         if let Some(event) = build_full_state(state, info.player_id, info.player_idx) {
             send_to(players, *pid, event);
         } else {
@@ -90,7 +84,6 @@ pub fn process_action(
         acting_player_id,
         acting_player_idx,
         turn_seconds_remaining,
-        false,
     );
 
     for event in &events {
@@ -111,7 +104,6 @@ pub fn generate_events(
     player_id: PlayerId,
     player_idx: PlayerIdx,
     turn_seconds_remaining: Seconds,
-    _is_timeout: bool,
 ) -> Vec<ServerEvent> {
     use Action::*;
     let mut events = Vec::new();

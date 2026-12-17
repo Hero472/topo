@@ -8,8 +8,6 @@ pub enum ErrorCode {
     NotYourTurn,
     InvalidMove,
     CardNotFound,
-    StackFull,
-    GameNotStarted,
     GameOver
 }
 

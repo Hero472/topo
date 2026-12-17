@@ -64,10 +64,6 @@ impl RoomHandle {
         self.cmd_tx.send(RoomCommand::NetworkDisconnect { player_id })
     }
 
-    pub fn intentional_leave(&self, player_id: PlayerId) -> Result<(), SendError<RoomCommand>> {
-        self.cmd_tx.send(RoomCommand::PlayerLeft { player_id })
-    }
-
     pub fn remove_player(&self, player_id: PlayerId) -> Result<(), SendError<RoomCommand>> {
         self.cmd_tx.send(RoomCommand::PlayerLeft { player_id })
     }

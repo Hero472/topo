@@ -1,5 +1,3 @@
-use std::println;
-
 use actix_web::{web, HttpResponse};
 use serde::{Deserialize, Serialize};
 

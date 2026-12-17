@@ -91,8 +91,6 @@ pub enum ServerEvent {
         turn_seconds_remaining: Seconds,
     },
 
-    OpponentLeft,
-
     // ── Turn ended ──
     TurnEnded {
         next_player_id: PlayerId,
