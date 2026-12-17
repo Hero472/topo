@@ -11,7 +11,6 @@ use crate::infrastructure::message::{ClientMsg, Envelope, PROTOCOL_VERSION, Repl
 use crate::infrastructure::rate_limit::TokenBucket;
 use crate::infrastructure::room::room_command::Request;
 use crate::infrastructure::room::seat::JoinStatus;
-use crate::utils::invite_code::InviteCode;
 
 /// How often the server pings, and how long a silent client is kept.
 const PING_EVERY: Duration = Duration::from_secs(30);
@@ -54,24 +53,22 @@ pub async fn ws_handler(
         return refuse(&req, body, close_code::BAD_SESSION, "Unknown session");
     };
 
-    let invite_code = InviteCode(path.into_inner());
-    let game_id = state.invite_codes.lock().unwrap().resolve(&invite_code).cloned();
-    let Some(game_id) = game_id else {
+    let Ok(room) = state.room_by_code(&req, &path) else {
+        return refuse(&req, body, CloseCode::Policy.into(), "Too many wrong invite codes, try again later");
+    };
+    let Some(room) = room else {
         return refuse(&req, body, close_code::ROOM_CLOSED, "Room not found");
     };
 
     let username = query.username.as_deref().unwrap_or("Anonymous").to_string();
 
-    log::info!("ws_handler room={}, player={:?}, username={}", game_id, player_id, username);
+    log::info!("ws_handler code={}, player={:?}, username={}", path.as_str(), player_id, username);
 
-    // ── 1. Get the room ──
-    let room = state.rooms.lock().unwrap().get(&game_id).cloned();
-    let Some(room) = room else {
-        return refuse(&req, body, close_code::ROOM_CLOSED, "Room not found");
-    };
-
-    if room.check_join(player_id).await == JoinStatus::Full {
-        return refuse(&req, body, close_code::ROOM_FULL, "Room is full");
+    // ── 1. Check there's a place for this player ──
+    match room.preview(Some(player_id)).await.map(|preview| preview.join) {
+        None => return refuse(&req, body, close_code::ROOM_CLOSED, "Room not found"),
+        Some(JoinStatus::Full) => return refuse(&req, body, close_code::ROOM_FULL, "Room is full"),
+        Some(_) => {}
     }
 
     // ── 2. Upgrade, then attach: the room seats, reconnects or lets the player watch ──

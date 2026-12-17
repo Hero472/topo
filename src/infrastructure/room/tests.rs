@@ -132,8 +132,8 @@ impl TestRoom {
 
     async fn check_join(&self, player_id: PlayerId) -> JoinStatus {
         let (reply, rx) = tokio::sync::oneshot::channel();
-        self.send(RoomCommand::CheckJoin { player_id, reply });
-        rx.await.unwrap()
+        self.send(RoomCommand::Preview { player_id: Some(player_id), reply });
+        rx.await.unwrap().join
     }
 
     fn request(&self, player_id: PlayerId, req_id: Option<ReqId>, request: Request) {
@@ -302,6 +302,25 @@ async fn check_join_reports_new_returning_and_full() {
 
     assert_eq!(room.check_join(alice.id).await, JoinStatus::Returning);
     assert_eq!(room.check_join(id(3)).await, JoinStatus::Full);
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_invite_preview_shows_the_host_and_the_free_seat() {
+    let room = TestRoom::new(false);
+    let alice = room.join(1, "Alice").await;
+    let preview = || async {
+        let (reply, rx) = tokio::sync::oneshot::channel();
+        room.send(RoomCommand::Preview { player_id: None, reply });
+        rx.await.unwrap()
+    };
+
+    let seen = preview().await;
+    assert_eq!((seen.host_name.as_deref(), seen.host_online, seen.seats_free), (Some("Alice"), true, 1));
+    assert_eq!((seen.join, seen.settings), (JoinStatus::New, RoomSettings { turn_seconds: Seconds(TURN), ..RoomSettings::default() }));
+
+    room.disconnect(&alice);
+    settle().await;
+    assert!(!preview().await.host_online, "the seat is kept, but Alice is away");
 }
 
 #[tokio::test(start_paused = true)]

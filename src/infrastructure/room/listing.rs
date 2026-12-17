@@ -7,7 +7,9 @@ use serde::Serialize;
 
 use crate::infrastructure::clock::UnixMs;
 
-use super::{room_phase::Phase, settings::{RoomSettings, Visibility}, state::Room};
+use crate::core::player::PlayerId;
+
+use super::{room_phase::Phase, seat::JoinStatus, settings::{RoomSettings, Visibility}, state::Room};
 
 /// A room's entry, or `None` while it is not open to strangers.
 pub type SharedListing = Arc<Mutex<Option<Listed>>>;
@@ -28,6 +30,30 @@ pub struct PublicRoom {
     pub host_name: String,
     pub settings: RoomSettings,
     pub created_at: UnixMs,
+}
+
+/// What `GET /api/games/{invite_code}` shows before joining.
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct InvitePreview {
+    /// `None` while nobody is seated.
+    pub host_name: Option<String>,
+    pub host_online: bool,
+    pub seats_free: u8,
+    /// How the caller would join if they connected now.
+    pub join: JoinStatus,
+    pub settings: RoomSettings,
+}
+
+pub fn preview(room: &Room, phase: &Phase, player_id: Option<PlayerId>) -> InvitePreview {
+    let host = room.host().and_then(|idx| room.seats[idx.0].as_ref());
+    InvitePreview {
+        host_name: host.map(|seat| seat.username.clone()),
+        host_online: host.is_some_and(|seat| seat.conn.is_some()),
+        seats_free: 2 - room.seated_count() as u8,
+        join: room.join_status(phase, player_id),
+        settings: room.settings.clone(),
+    }
 }
 
 /// The room's entry right now.

@@ -11,6 +11,11 @@ use actix_web::HttpRequest;
 pub const SESSIONS_PER_SECOND: f64 = 1.0;
 pub const SESSION_BURST: f64 = 50.0;
 
+/// Wrong invite codes one IP may try: 20 at once, then one every 30 s. Codes can't be
+/// guessed at that pace, and a person mistyping a few times never notices.
+pub const WRONG_CODES_PER_SECOND: f64 = 1.0 / 30.0;
+pub const WRONG_CODE_BURST: f64 = 20.0;
+
 /// The caller's IP. Behind Fly's proxy that's the `Fly-Client-IP` header, which Fly
 /// sets itself; `X-Forwarded-For` is not used, since a client can write its first entry.
 pub fn client_ip(req: &HttpRequest) -> Option<IpAddr> {
@@ -76,6 +81,14 @@ impl<K: Eq + Hash> KeyedLimiter<K> {
             .entry(key)
             .or_insert_with(|| TokenBucket::new(per_second, burst, now))
             .try_take(now)
+    }
+
+    /// Whether `key` has a request left, without taking it.
+    pub fn has_left(&mut self, key: &K, now: Instant) -> bool {
+        self.buckets.get_mut(key).is_none_or(|bucket| {
+            bucket.refill(now);
+            bucket.tokens >= 1.0
+        })
     }
 
     /// Forgets the keys whose bucket has refilled: they are back where a new key starts.

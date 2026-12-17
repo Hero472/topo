@@ -21,6 +21,7 @@ use super::{
     room_command::{LobbyAction, Request, RoomCommand},
     room_phase::{Phase, lobby, over, playing},
     seat::{Conn, ConnId, JoinStatus, Seat, Watcher},
+    listing,
     seat_requests,
     settings::{self, RoomSettings},
     chat::{self, Chat},
@@ -365,8 +366,8 @@ impl Room {
                 self.attach(phase, player_id, username, Conn { id: conn_id, tx: sender });
                 None
             }
-            RoomCommand::CheckJoin { player_id, reply } => {
-                let _ = reply.send(self.join_status(phase, player_id));
+            RoomCommand::Preview { player_id, reply } => {
+                let _ = reply.send(listing::preview(self, phase, player_id));
                 None
             }
             RoomCommand::NetworkDisconnect { player_id, conn_id } => {
@@ -463,12 +464,12 @@ impl Room {
         }
     }
 
-    fn join_status(&self, phase: &Phase, player_id: PlayerId) -> JoinStatus {
-        if self.seat(player_id).is_some() {
+    pub(super) fn join_status(&self, phase: &Phase, player_id: Option<PlayerId>) -> JoinStatus {
+        if player_id.is_some_and(|id| self.seat(id).is_some()) {
             JoinStatus::Returning
         } else if matches!(phase, Phase::Lobby) && self.seated_count() < 2 {
             JoinStatus::New
-        } else if self.can_spectate() || (self.settings.allow_spectators && self.spectators.contains_key(&player_id)) {
+        } else if self.can_spectate() || (self.settings.allow_spectators && player_id.is_some_and(|id| self.spectators.contains_key(&id))) {
             JoinStatus::Spectator
         } else {
             JoinStatus::Full

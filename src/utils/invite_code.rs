@@ -24,6 +24,11 @@ impl InviteCode {
         Self(code)
     }
 
+    /// A code as a person typed it: case, spaces and dashes don't matter.
+    pub fn from_input(input: &str) -> Self {
+        Self(input.chars().filter(|c| !c.is_whitespace() && *c != '-').flat_map(char::to_lowercase).collect())
+    }
+
     pub fn as_str(&self) -> &str {
         &self.0
     }

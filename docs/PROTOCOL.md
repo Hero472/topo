@@ -11,6 +11,7 @@ and [client requests](../src/infrastructure/snapshots/topo__infrastructure__prot
 ```
 POST /api/session                  → { token, player_id }
 POST /api/games   (Bearer token)   → { invite_code, ... }
+GET  /api/games/{invite_code}      → { host_name, host_online, seats_free, join, settings }
 GET  /api/rooms                    → [ { invite_code, host_name, settings, created_at } ]
 POST /api/quick-match (Bearer token) → { invite_code, created }
 WS   /ws/{invite_code}?token=…&v=1&username=…
@@ -19,6 +20,13 @@ WS   /ws/{invite_code}?token=…&v=1&username=…
 - `POST /api/games` takes `{ "settings": { "turn_seconds": 60, "allow_spectators": false, "chat": true, "visibility": "private" } }`.
   Any field left out (or the whole `settings`) keeps the default shown. `turn_seconds` is 30–300;
   a bad value gets a 400 that says which field is wrong.
+- `GET /api/games/{invite_code}` previews an invite before joining (`InvitePreview`).
+  `join` is how you would join right now: `new` (a free seat), `returning` (your own seat;
+  send your Bearer token to be recognised), `spectator` or `full`. 404 if no open room has
+  that code.
+- Invite codes ignore case, spaces and dashes: `XK7 M2P` opens `xk7m2p`.
+- Wrong codes are limited per IP: 20, then one every 30 s. Past that, every code lookup
+  from that IP is refused, right or wrong (429, or close 1008 on the WebSocket).
 - `GET /api/rooms` lists up to 50 rooms, newest first: public rooms in the lobby with one
   player waiting. Join one like any room. A room can fill before you connect (4005): refresh the list.
 - `POST /api/quick-match` takes the same `{ settings }` as creating a room (always public).

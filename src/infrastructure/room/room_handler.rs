@@ -7,7 +7,8 @@ use crate::core::player::PlayerId;
 use crate::infrastructure::clock::{UnixMs, now_ms};
 use crate::infrastructure::room::listing::SharedListing;
 use crate::infrastructure::room::settings::RoomSettings;
-use crate::infrastructure::room::seat::{ConnId, JoinStatus, OUTBOX};
+use crate::infrastructure::room::listing::InvitePreview;
+use crate::infrastructure::room::seat::{ConnId, OUTBOX};
 use crate::infrastructure::room::room_command::{Request, RoomCommand};
 use crate::infrastructure::{
     message::{ReqId, ServerMsg},
@@ -60,10 +61,11 @@ impl RoomHandle {
         (conn_id, rx)
     }
 
-    pub async fn check_join(&self, player_id: PlayerId) -> JoinStatus {
-        let (tx, rx) = oneshot::channel();
-        let _ = self.cmd_tx.send(RoomCommand::CheckJoin { player_id, reply: tx });
-        rx.await.unwrap_or(JoinStatus::New)
+    /// The room as `player_id` (or anyone, if `None`) would find it; `None` if it has closed.
+    pub async fn preview(&self, player_id: Option<PlayerId>) -> Option<InvitePreview> {
+        let (reply, rx) = oneshot::channel();
+        self.cmd_tx.send(RoomCommand::Preview { player_id, reply }).ok()?;
+        rx.await.ok()
     }
 
     pub fn network_disconnect(&self, player_id: PlayerId, conn_id: ConnId) -> Result<(), SendError<RoomCommand>> {

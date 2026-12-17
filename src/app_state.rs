@@ -10,7 +10,9 @@ use crate::core::player::PlayerId;
 use crate::infrastructure::allowed_origins::AllowedOrigins;
 use crate::infrastructure::invite_code_store::InviteCodeStore;
 use crate::infrastructure::rate_limit::{KeyedLimiter, client_ip};
+use crate::infrastructure::room::room_handler::RoomHandle;
 use crate::infrastructure::room::room_registry::RoomRegistry;
+use crate::utils::invite_code::InviteCode;
 use crate::infrastructure::session_store::SessionStore;
 
 pub struct AppState {
@@ -21,13 +23,35 @@ pub struct AppState {
     pub allowed_origins: AllowedOrigins,
     /// Limits how many sessions each IP creates.
     pub session_limiter: Arc<Mutex<KeyedLimiter<IpAddr>>>,
+    /// Limits how many wrong invite codes each IP tries.
+    pub code_limiter: Arc<Mutex<KeyedLimiter<IpAddr>>>,
 }
+
+/// This IP tried too many wrong invite codes.
+#[derive(Debug, PartialEq, Eq)]
+pub struct TooManyWrongCodes;
 
 impl AppState {
     /// Whether this caller's IP may create one more session right now.
     pub fn may_create_session(&self, req: &HttpRequest) -> bool {
         let Some(ip) = client_ip(req) else { return true };
         self.session_limiter.lock().unwrap().allow(ip, Instant::now())
+    }
+
+    /// The open room behind an invite code, as a person typed it. Wrong codes count
+    /// against the caller's IP; once it has none left, every lookup is refused, right
+    /// or wrong, so a guesser can't tell them apart.
+    pub fn room_by_code(&self, req: &HttpRequest, code: &str) -> Result<Option<Arc<RoomHandle>>, TooManyWrongCodes> {
+        let (ip, now) = (client_ip(req), Instant::now());
+        if ip.is_some_and(|ip| !self.code_limiter.lock().unwrap().has_left(&ip, now)) {
+            return Err(TooManyWrongCodes);
+        }
+        let game_id = self.invite_codes.lock().unwrap().resolve(&InviteCode::from_input(code)).cloned();
+        let room = game_id.and_then(|game_id| self.rooms.lock().unwrap().get(&game_id).cloned());
+        if let (None, Some(ip)) = (&room, ip) {
+            self.code_limiter.lock().unwrap().allow(ip, now);
+        }
+        Ok(room)
     }
 
     /// The player whose session token is in the `Authorization: Bearer` header.
@@ -51,6 +75,7 @@ impl AppState {
             sessions: Arc::new(Mutex::new(SessionStore::new())),
             allowed_origins: AllowedOrigins::from_env(),
             session_limiter: Arc::new(Mutex::new(session_limiter)),
+            code_limiter: Arc::new(Mutex::new(KeyedLimiter::new(crate::infrastructure::rate_limit::WRONG_CODES_PER_SECOND, crate::infrastructure::rate_limit::WRONG_CODE_BURST))),
         }
     }
 }

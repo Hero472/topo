@@ -6,8 +6,10 @@ use crate::{core::player::PlayerId, infrastructure::message::ServerMsg};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ConnId(pub u64);
 
-/// What a room answers when a player asks to connect.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// How a player would join the room: in a free seat, back in their own, as a spectator, or not at all.
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum JoinStatus {
     New,
     Returning,

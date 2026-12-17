@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 use tokio::sync::mpsc;
 
-use crate::{core::{game::{actions::Action, state::state_types::Seed}, player::PlayerId}, infrastructure::{message::{ReqId, ServerMsg}, room::{chat::Reaction, seat::{ConnId, JoinStatus}, settings::RoomSettings}}};
+use crate::{core::{game::{actions::Action, state::state_types::Seed}, player::PlayerId}, infrastructure::{message::{ReqId, ServerMsg}, room::{chat::Reaction, listing::InvitePreview, seat::ConnId, settings::RoomSettings}}};
 use tokio::sync::oneshot;
 
 #[cfg_attr(test, derive(ts_rs::TS), ts(export))]
@@ -65,10 +65,10 @@ pub enum RoomCommand {
         request: Request,
     },
 
-    /// Ask whether a player is new, returning, or the room is full.
-    CheckJoin {
-        player_id: PlayerId,
-        reply: oneshot::Sender<JoinStatus>,
+    /// What the room looks like to someone holding its invite, and how they would join.
+    Preview {
+        player_id: Option<PlayerId>,
+        reply: oneshot::Sender<InvitePreview>,
     },
 
     // ── Game Lifecycle ──

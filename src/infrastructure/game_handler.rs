@@ -2,7 +2,7 @@ use actix_web::{web, HttpRequest, HttpResponse};
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    app_state::AppState, core::{game_id::GameId, player::PlayerId}, infrastructure::room::{listing::{Listed, PublicRoom}, room_handler::RoomHandle, settings::{RoomSettings, Visibility}}, utils::invite_code::InviteCode,
+    app_state::AppState, core::{game_id::GameId, player::PlayerId}, infrastructure::room::{listing::{Listed, PublicRoom}, room_handler::RoomHandle, settings::{RoomSettings, Visibility}},
 };
 
 /// Open rooms one session may have created. A room counts until it closes
@@ -136,28 +136,27 @@ fn open_rooms(state: &AppState) -> Vec<PublicRoom> {
         .collect()
 }
 
+/// What an invite opens, shown before joining. A session token, if sent, tells the
+/// caller whether they would be back in their own seat.
 pub async fn get_game_status(
+    req: HttpRequest,
     state: web::Data<AppState>,
     path: web::Path<String>,
 ) -> HttpResponse {
-    let invite_code = InviteCode(path.into_inner());
-    
-    let codes = state.invite_codes.lock().unwrap();
-    match codes.resolve(&invite_code) {
-        Some(game_id) => {
-            // Double-check that the room actually still exists in memory
-            let rooms = state.rooms.lock().unwrap();
-            if rooms.contains_key(game_id) {
-                HttpResponse::Ok().json(serde_json::json!({ "exists": true }))
-            } else {
-                // 410 Gone is the perfect HTTP status for "existed, but is now closed"
-                HttpResponse::Gone().json(serde_json::json!({ "error": "Game session has ended" }))
-            }
-        }
-        None => {
-            HttpResponse::NotFound().json(serde_json::json!({ "error": "Invalid or expired game invite code" }))
-        }
+    let Ok(room) = state.room_by_code(&req, &path) else {
+        return HttpResponse::TooManyRequests().json(serde_json::json!({ "error": "Too many wrong invite codes, try again later" }));
+    };
+    match room {
+        Some(room) => match room.preview(state.session_player(&req)).await {
+            Some(preview) => HttpResponse::Ok().json(preview),
+            None => room_not_found(),
+        },
+        None => room_not_found(),
     }
+}
+
+fn room_not_found() -> HttpResponse {
+    HttpResponse::NotFound().json(serde_json::json!({ "error": "No game with that code. It may have ended." }))
 }
 #[cfg(test)]
 mod tests {
@@ -167,7 +166,7 @@ mod tests {
 
     use super::*;
     use crate::core::game::state::Seconds;
-    use crate::infrastructure::rate_limit::KeyedLimiter;
+    use crate::infrastructure::rate_limit::{KeyedLimiter, WRONG_CODE_BURST};
 
     /// POSTs a new game with an optional session token and returns the status code.
     macro_rules! create {
@@ -213,6 +212,29 @@ mod tests {
         *room.listed.lock().unwrap() = host.map(|name| Listed { host_name: name.into(), settings: settings.clone() });
         state.rooms.lock().unwrap().insert(game_id.clone(), std::sync::Arc::new(room));
         state.invite_codes.lock().unwrap().create_code(game_id).to_string()
+    }
+
+    #[actix_web::test]
+    async fn an_invite_shows_its_room_and_wrong_codes_are_limited_per_ip() {
+        let state = web::Data::new(AppState::for_tests(KeyedLimiter::new(1.0, 10.0)));
+        let (_, alice) = state.sessions.lock().unwrap().create(Instant::now());
+        let code = open_room(&state, alice, RoomSettings::default()).ok().unwrap().invite_code;
+        let app = test::init_service(App::new().app_data(state.clone()).route("/api/games/{code}", web::get().to(get_game_status))).await;
+        let get = |code: &str, ip: &str| test::TestRequest::get()
+            .uri(&format!("/api/games/{code}"))
+            .peer_addr(format!("{ip}:1000").parse().unwrap())
+            .to_request();
+
+        // Typed in capitals with a space, as phones do.
+        let typed = format!("{} {}", code[..3].to_uppercase(), &code[3..]).replace(' ', "%20");
+        let preview: serde_json::Value = test::call_and_read_body_json(&app, get(&typed, "10.0.0.1")).await;
+        assert_eq!((preview["seats_free"].as_u64(), preview["join"].as_str()), (Some(2), Some("new")));
+
+        for _ in 0..WRONG_CODE_BURST as usize {
+            assert_eq!(test::call_service(&app, get("zzzzzz", "10.0.0.1")).await.status().as_u16(), 404);
+        }
+        assert_eq!(test::call_service(&app, get(&code, "10.0.0.1")).await.status().as_u16(), 429, "even the right code");
+        assert_eq!(test::call_service(&app, get(&code, "10.0.0.2")).await.status().as_u16(), 200, "other IPs are not affected");
     }
 
     #[actix_web::test]
