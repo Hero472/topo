@@ -11,7 +11,7 @@ pub struct CardDealer {
 impl CardDealer {
     pub fn new(seed: Seed) -> Self {
         let mut draw_pile = Deck::double();
-        draw_pile.shuffle_with_seed(seed.as_usize());
+        draw_pile.shuffle_with_seed(seed.as_u64());
         Self {
             draw_pile,
             discard_pile: vec![],
@@ -57,7 +57,7 @@ impl CardDealer {
 
     fn maybe_recycle(&mut self) {
         if self.draw_pile.remaining() <= 10 && !self.discard_pile.is_empty() {
-            let shuffle_seed = self.seed.as_usize() as u64 ^ self.recycle_count as u64;
+            let shuffle_seed = self.seed.as_u64() ^ self.recycle_count as u64;
             self.recycle_count += 1;
 
             let mut recycled = Deck {

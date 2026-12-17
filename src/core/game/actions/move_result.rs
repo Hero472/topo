@@ -1,9 +1,10 @@
+use std::fmt;
+
 use serde::{Serialize, Deserialize};
 
 use crate::core::{game::card::Card, game_index::ScaleIdx, player::PlayerIdx};
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-#[serde(tag = "type", rename_all = "snake_case")]
 pub struct MoveResult {
     pub success: MoveSuccess,
     pub drawn_cards: Option<Vec<Card>>,
@@ -36,10 +37,29 @@ pub enum MoveError {
     NotYourTurn,
     NotAllowed,
     DoesNotFit { card_id: Option<String> },
-    InvalidIndex { 
-        kind: String,
+    InvalidIndex {
+        kind: IndexKind,
         card_id: Option<String>,
     },
+}
+
+/// Which index of an action was invalid. Serialized as "hand_idx", "stack" or "personal".
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum IndexKind {
+    HandIdx,
+    Stack,
+    Personal,
+}
+
+impl fmt::Display for IndexKind {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            IndexKind::HandIdx => "hand_idx",
+            IndexKind::Stack => "stack",
+            IndexKind::Personal => "personal",
+        })
+    }
 }
 
 #[cfg(test)]
@@ -171,11 +191,11 @@ mod tests {
 
     #[test]
     fn move_error_invalid_index_roundtrip() {
-        let original = MoveError::InvalidIndex { kind: "scale".to_string(), card_id: None };
+        let original = MoveError::InvalidIndex { kind: IndexKind::Stack, card_id: None };
         let json = serde_json::to_string(&original).unwrap();
         let deserialized: MoveError = serde_json::from_str(&json).unwrap();
         assert_eq!(original, deserialized);
         assert!(json.contains(r#""type":"invalid_index""#));
-        assert!(json.contains(r#""kind":"scale""#));
+        assert!(json.contains(r#""kind":"stack""#));
     }
 }

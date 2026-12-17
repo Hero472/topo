@@ -2,7 +2,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::core::{
     game::{
-        actions::{Action, MoveError, MoveSuccess, TurnPhase, move_result::MoveResult}, board::PlayerBoard, card::Card, dealer::CardDealer, scale::ScaleManager, state::{Seconds, state_types::Seed},
+        actions::{Action, IndexKind, MoveError, MoveSuccess, TurnPhase, move_result::MoveResult}, board::PlayerBoard, card::Card, dealer::CardDealer, scale::ScaleManager, state::{Seconds, state_types::Seed},
     }, game_id::GameId, game_index::ScaleIdx, player::PlayerIdx
 };
 
@@ -254,7 +254,7 @@ impl GameState {
 
             Action::OpenScale { hand_idx } => {
                 let card = self.players[idx].take_from_hand(hand_idx.as_usize())
-                    .ok_or(MoveError::InvalidIndex { kind: "hand_idx".into(), card_id: None })?;
+                    .ok_or(MoveError::InvalidIndex { kind: IndexKind::HandIdx, card_id: None })?;
                 let success = self.scale_manager.open_scale(card).inspect_err(|_| {
                     self.players[idx].hand.insert(hand_idx.as_usize(), card);
                 })?;
@@ -263,7 +263,7 @@ impl GameState {
 
             Action::PlayHand { hand_idx, scale_idx } => {
                 let card = self.players[idx].take_from_hand(hand_idx.as_usize())
-                    .ok_or(MoveError::InvalidIndex { kind: "hand_idx".into(), card_id: None })?;
+                    .ok_or(MoveError::InvalidIndex { kind: IndexKind::HandIdx, card_id: None })?;
                 self.play_to_scale(idx, player_idx, scale_idx, card, |board, card| {
                     board.hand.insert(hand_idx.as_usize(), card)
                 })
@@ -271,7 +271,7 @@ impl GameState {
 
             Action::PlayPersonal { scale_idx } => {
                 let card = self.players[idx].pop_personal()
-                    .ok_or(MoveError::InvalidIndex { kind: "personal".into(), card_id: None })?;
+                    .ok_or(MoveError::InvalidIndex { kind: IndexKind::Personal, card_id: None })?;
 
                 if card.value == 1 {
                     // An Ace from the personal pile opens the first free scale.
@@ -288,45 +288,45 @@ impl GameState {
 
             Action::PlaySide { stack_idx, scale_idx } => {
                 let card = self.players[idx].take_from_side(stack_idx)
-                    .ok_or(MoveError::InvalidIndex { kind: "stack".into(), card_id: None })?;
+                    .ok_or(MoveError::InvalidIndex { kind: IndexKind::Stack, card_id: None })?;
                 self.play_to_scale(idx, player_idx, scale_idx, card, |board, card| {
                     board.side[stack_idx.as_usize()].push(card)
                 })
             }
 
             Action::MoveToSide { hand_idx, stack_idx } => {
-                    let card = self.players[idx].take_from_hand(hand_idx.as_usize())
-                        .ok_or(MoveError::InvalidIndex { kind: "hand_idx".into(), card_id: None })?;
+                let card = self.players[idx].take_from_hand(hand_idx.as_usize())
+                    .ok_or(MoveError::InvalidIndex { kind: IndexKind::HandIdx, card_id: None })?;
 
-                    if self.players[idx].place_on_side(stack_idx, card) {
-                        if self.players[idx].has_won() {
-                            self.phase = GamePhase::Finished;
+                if self.players[idx].place_on_side(stack_idx, card) {
+                    if self.players[idx].has_won() {
+                        self.phase = GamePhase::Finished;
 
-                            Ok(MoveResult {
-                                success: MoveSuccess::GameWon {
-                                    winner_idx: player_idx,
-                                },
-                                drawn_cards: None,
-                                discarded_cards: None,
-                            })
-                        } else {
-                            self.advance_turn();
-
-                            Ok(MoveResult {
-                                success: MoveSuccess::TurnEnded,
-                                drawn_cards: None,
-                                discarded_cards: None,
-                            })
-                        }
+                        Ok(MoveResult {
+                            success: MoveSuccess::GameWon {
+                                winner_idx: player_idx,
+                            },
+                            drawn_cards: None,
+                            discarded_cards: None,
+                        })
                     } else {
-                        self.players[idx].hand.push(card);
+                        self.advance_turn();
 
-                        return Err(MoveError::InvalidIndex {
-                            kind: "stack".into(),
-                            card_id: Some(card.key())
-                        });
+                        Ok(MoveResult {
+                            success: MoveSuccess::TurnEnded,
+                            drawn_cards: None,
+                            discarded_cards: None,
+                        })
                     }
+                } else {
+                    self.players[idx].hand.push(card);
+
+                    return Err(MoveError::InvalidIndex {
+                        kind: IndexKind::Stack,
+                        card_id: Some(card.key())
+                    });
                 }
+            }
 
             Action::MovePersonalToSide { stack_idx } => {
                 if self.players[idx].personal_top().map_or(true, |c| c.value != 13) {
@@ -338,7 +338,7 @@ impl GameState {
                     Ok(self.finish_play(player_idx, MoveSuccess::Success, None))
                 } else {
                     self.players[idx].personal.push(card);
-                    Err(MoveError::InvalidIndex { kind: "stack".into(), card_id: Some(card.key()) })
+                    Err(MoveError::InvalidIndex { kind: IndexKind::Stack, card_id: Some(card.key()) })
                 }
             }
         }
