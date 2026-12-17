@@ -10,9 +10,10 @@ use crate::infrastructure::clock::unix_ms;
 use crate::infrastructure::error::ErrorCode;
 use crate::infrastructure::message::ReplyError;
 use crate::infrastructure::room::moves;
+use crate::infrastructure::room::result::{EndReason, GameResult, PlayerStats};
 use crate::infrastructure::room::state::{LeaveReason, Room};
 use crate::infrastructure::server_event::ServerEvent;
-use crate::infrastructure::views::{GameView, TurnView, game_view};
+use crate::infrastructure::views::{GameView, TurnView, final_view, game_view};
 
 use super::{OverState, Phase};
 
@@ -29,6 +30,9 @@ pub struct PlayingState {
     pub turn_number: u32,
     /// Turns in a row each seat let time out. A move resets it.
     missed: [u8; 2],
+    /// Cards each seat put on scales.
+    played: [u32; 2],
+    started_at: Instant,
 }
 
 impl PlayingState {
@@ -39,6 +43,28 @@ impl PlayingState {
     /// The game as the player in `viewer`'s seat sees it, or a spectator for `None`.
     pub fn view(&self, viewer: Option<PlayerIdx>) -> GameView {
         game_view(&self.game, viewer, self.turn())
+    }
+
+    /// The result of the game, ending now.
+    fn result(&self, winner: Option<PlayerIdx>, reason: EndReason) -> GameResult {
+        let stats = |seat: usize| PlayerStats {
+            cards_played: self.played[seat],
+            cards_left: self.game.players().iter().find(|b| b.player_idx == PlayerIdx(seat)).map_or(0, |b| b.hand.len() + b.personal.len()),
+        };
+        GameResult {
+            winner,
+            reason,
+            turns: self.turn_number,
+            duration_ms: self.started_at.elapsed().as_millis() as u64,
+            players: [stats(0), stats(1)],
+            board: final_view(&self.game, self.turn()),
+        }
+    }
+
+    /// Ends the game: announces the result and moves to the game-over phase.
+    fn end(&self, room: &Room, winner: Option<PlayerIdx>, reason: EndReason) -> Phase {
+        info!("Game in room {} ended: {:?} wins ({:?})", room.game_id, winner, reason);
+        Phase::Over(OverState::new(room, self.result(winner, reason)))
     }
 
     fn start_turn(&mut self, turn_seconds: Seconds) {
@@ -69,7 +95,7 @@ pub fn start(room: &mut Room) -> PlayingState {
         }
     }
 
-    let mut playing = PlayingState { game, turn_deadline: Instant::now(), turn_number: 0, missed: [0, 0] };
+    let mut playing = PlayingState { game, turn_deadline: Instant::now(), turn_number: 0, missed: [0, 0], played: [0, 0], started_at: Instant::now() };
     playing.start_turn(room.settings.turn_seconds);
     room.send_views(|seat| ServerEvent::GameStarted { game: playing.view(seat) });
 
@@ -116,11 +142,13 @@ pub fn action(
     };
 
     playing.missed[player_idx.as_usize()] = 0;
+    if matches!(action, Action::OpenScale { .. } | Action::PlayHand { .. } | Action::PlayPersonal { .. } | Action::PlaySide { .. }) {
+        playing.played[player_idx.as_usize()] += 1;
+    }
     moves::announce(room, &playing.game, player_idx, &action, &result);
 
     if let MoveSuccess::GameWon { winner_idx } = result.success {
-        info!("Game won by seat {:?} in room {}", winner_idx, room.game_id);
-        return Ok(Some(Phase::Over(OverState::new(room, winner_idx, "All cards cleared".into()))));
+        return Ok(Some(playing.end(room, Some(winner_idx), EndReason::Cleared)));
     }
 
     if result.success.turn_ended() {
@@ -137,9 +165,7 @@ pub fn timeout(room: &mut Room, playing: &mut PlayingState) -> Option<Phase> {
     let missed = &mut playing.missed[idle.as_usize()];
     *missed += 1;
     if *missed >= MAX_MISSED_TURNS {
-        info!("Seat {:?} missed {} turns in a row in room {}", idle, MAX_MISSED_TURNS, room.game_id);
-        let reason = format!("Opponent missed {MAX_MISSED_TURNS} turns in a row");
-        return Some(Phase::Over(OverState::new(room, PlayerIdx(1 - idle.as_usize()), reason)));
+        return Some(playing.end(room, Some(PlayerIdx(1 - idle.as_usize())), EndReason::MissedTurns));
     }
     playing.game.advance_turn();
     playing.next_turn(room, true);
@@ -149,6 +175,7 @@ pub fn timeout(room: &mut Room, playing: &mut PlayingState) -> Option<Phase> {
 /// A player's seat was freed mid-game: the opponent wins.
 pub fn on_leave(
     room: &mut Room,
+    playing: &PlayingState,
     player_id: PlayerId,
     leaving_idx: PlayerIdx,
     reason: LeaveReason,
@@ -162,10 +189,10 @@ pub fn on_leave(
     let reason = match reason {
         LeaveReason::Left => {
             room.broadcast(&ServerEvent::PlayerLeft { seat: leaving_idx });
-            "Opponent left the game"
+            EndReason::OpponentLeft
         }
-        LeaveReason::TimedOut => "Opponent did not reconnect in time",
+        LeaveReason::TimedOut => EndReason::OpponentGone,
     };
 
-    Some(Phase::Over(OverState::new(room, winner_idx, reason.into())))
+    Some(playing.end(room, Some(winner_idx), reason))
 }

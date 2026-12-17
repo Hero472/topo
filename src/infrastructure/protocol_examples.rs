@@ -19,11 +19,11 @@ use crate::core::{
 use crate::infrastructure::{
     error::ErrorCode,
     message::{ClientMsg, Envelope, ReplyError, ServerMsg},
-    room::{chat::Reaction, room_command::{LobbyAction, Request}, settings::RoomSettings},
+    room::{chat::Reaction, result::{EndReason, GameResult, PlayerStats}, room_command::{LobbyAction, Request}, settings::RoomSettings},
     server_event::ServerEvent,
     views::{
         CardView, ChatLine, PersonalPileView, PhaseView, RoomView, SeatView, TurnView, You, Zone,
-        dealer_view, game_view,
+        dealer_view, final_view, game_view,
     },
 };
 
@@ -121,7 +121,14 @@ fn server_messages() -> Vec<(&'static str, ServerMsg)> {
         event("scale_completed", ServerEvent::ScaleCompleted { scale: ScaleIdx(2) }),
         event("dealer_updated", ServerEvent::DealerUpdated { dealer: dealer_view(&game) }),
         event("turn", ServerEvent::Turn { seat: BOB, number: 2, ends_at: NOW + 60_000, timed_out: false }),
-        event("game_over", ServerEvent::GameOver { winner: ALICE, reason: "All cards cleared".into() }),
+        event("game_over", ServerEvent::GameOver { result: GameResult {
+            winner: Some(ALICE),
+            reason: EndReason::Cleared,
+            turns: 31,
+            duration_ms: 742_000,
+            players: [PlayerStats { cards_played: 26, cards_left: 0 }, PlayerStats { cards_played: 19, cards_left: 8 }],
+            board: final_view(&game, turn),
+        } }),
         event("rematch_requested", ServerEvent::RematchRequested { seat: BOB }),
         event("settings_changed", ServerEvent::SettingsChanged { settings: RoomSettings { chat: false, ..RoomSettings::default() } }),
         event("seat_requested", ServerEvent::SeatRequested { player_id: player_id(3), name: "Carol".into() }),

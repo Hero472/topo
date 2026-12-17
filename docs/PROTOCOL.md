@@ -93,7 +93,7 @@ clock, which may be wrong.
 
 `welcome { protocol, server_now, you: { player_id, seat }, room }` is the whole room as you
 may see it: settings, `host` (the seat that may change them), seats, spectator count, recent chat, and the phase (`lobby`,
-`countdown`, `playing` with the game, or `over`). A seated player also sees pending
+`countdown`, `playing` with the game, or `over` with the `result`). A seated player also sees pending
 `seat_requests`, and the host sees `invite_key` and `watchers` (who is watching, with their
 `player_id`). Every seat shows its `player_id`.
 
@@ -116,7 +116,7 @@ sees card backs, `{ "deck": "red" }`. A face-up card is `{ "suit", "value", "dec
 | `scale_completed {scale}` | A scale took its last card and was cleared |
 | `dealer_updated {dealer}` | Cards were drawn; the dealer's count and preview changed |
 | `turn {seat, number, ends_at, timed_out}` | A new turn began. `number` counts from 1 |
-| `game_over {winner, reason}` | The game ended |
+| `game_over {result}` | The game ended (see below) |
 | `rematch_requested {seat}` | A player wants to play again |
 | `settings_changed {settings}` | The host changed the settings; every ready flag and rematch request is cleared |
 | `seat_requested {player_id, name}` | To the seated player: a spectator, or someone knocking, asks for the free seat |
@@ -131,6 +131,21 @@ sees card backs, `{ "deck": "red" }`. A face-up card is `{ "suit", "value", "dec
 `{"zone": "side", seat, stack}` and `{"zone": "scale", scale}`. A hand `index` is the
 position at the time of the move: a card taken from a hand shifts the ones after it, and
 drawn cards are added at the end. A card dealt into a hand is face up only for its owner.
+
+### The result
+
+`game_over` carries the `result`, and so does the `welcome` of anyone who connects
+afterwards:
+
+```
+{ winner,          // seat, or null for a draw
+  reason,          // "cleared" | "opponent_left" | "opponent_gone" | "missed_turns"
+  turns, duration_ms,
+  players: [ { cards_played, cards_left }, … ],   // by seat
+  board }          // the final board, every hand face up
+```
+
+`opponent_gone` means the loser's connection dropped and they did not come back in time.
 
 ## Client → server
 
@@ -179,7 +194,7 @@ Error codes in a failed reply: `not_your_turn`, `invalid_move`, `card_not_found`
 - **Room lifetime:** a room closes after 30 minutes in the lobby, counted again each time
   someone takes a seat, and 10 minutes after a game ends. A running game has no limit.
 - **Missed turns:** a player who lets 3 of their turns in a row run out loses the game
-  (`game_over` reason "Opponent missed 3 turns in a row"). Any move resets the count.
+  (`game_over` reason `missed_turns`). Any move resets the count.
 - **Disconnects:** a player who drops keeps the seat for the grace period (10 minutes in
   the lobby, 2 during a game, 5 after it). The turn clock does not stop for them.
 - **Limits:** 10 messages a second (20 at once), 4 KB per message. A socket that stops

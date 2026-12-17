@@ -1,0 +1,45 @@
+//! How a game ended: shown when it ends, and to anyone who connects afterwards.
+
+use serde::Serialize;
+
+use crate::core::player::PlayerIdx;
+use crate::infrastructure::views::GameView;
+
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct GameResult {
+    /// The winning seat; `None` for a draw.
+    pub winner: Option<PlayerIdx>,
+    pub reason: EndReason,
+    /// Turns played, the last one included.
+    pub turns: u32,
+    pub duration_ms: u64,
+    /// Indexed by seat.
+    pub players: [PlayerStats; 2],
+    /// The board as the game ended, every hand face up.
+    pub board: GameView,
+}
+
+/// Why the game ended. A code, so the client can word it in any language.
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+#[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum EndReason {
+    /// The winner emptied their hand and personal pile.
+    Cleared,
+    /// The loser left the game.
+    OpponentLeft,
+    /// The loser's connection dropped and they did not come back in time.
+    OpponentGone,
+    /// The loser let 3 of their turns in a row run out.
+    MissedTurns,
+}
+
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+#[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
+pub struct PlayerStats {
+    /// Cards the player put on scales.
+    pub cards_played: u32,
+    /// Cards still in their hand and personal pile.
+    pub cards_left: usize,
+}

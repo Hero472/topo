@@ -608,9 +608,160 @@ expression: wire
     "example": "game_over",
     "json": {
       "event": {
-        "reason": "All cards cleared",
-        "type": "game_over",
-        "winner": 0
+        "result": {
+          "board": {
+            "boards": [
+              {
+                "hand": [
+                  {
+                    "deck": "blue",
+                    "suit": "hearts",
+                    "value": 12
+                  },
+                  {
+                    "deck": "red",
+                    "suit": "spades",
+                    "value": 4
+                  },
+                  {
+                    "deck": "blue",
+                    "suit": "spades",
+                    "value": 1
+                  },
+                  {
+                    "deck": "blue",
+                    "suit": "clubs",
+                    "value": 3
+                  },
+                  {
+                    "deck": "blue",
+                    "suit": "diamonds",
+                    "value": 8
+                  }
+                ],
+                "personal": {
+                  "colors": [
+                    "blue",
+                    "blue",
+                    "red",
+                    "blue",
+                    "blue",
+                    "red",
+                    "red"
+                  ],
+                  "count": 13,
+                  "top": {
+                    "deck": "red",
+                    "suit": "spades",
+                    "value": 5
+                  }
+                },
+                "seat": 0,
+                "side": [
+                  [],
+                  [],
+                  [],
+                  []
+                ]
+              },
+              {
+                "hand": [
+                  {
+                    "deck": "blue",
+                    "suit": "spades",
+                    "value": 7
+                  },
+                  {
+                    "deck": "blue",
+                    "suit": "hearts",
+                    "value": 7
+                  },
+                  {
+                    "deck": "red",
+                    "suit": "spades",
+                    "value": 12
+                  },
+                  {
+                    "deck": "blue",
+                    "suit": "clubs",
+                    "value": 4
+                  },
+                  {
+                    "deck": "blue",
+                    "suit": "diamonds",
+                    "value": 4
+                  }
+                ],
+                "personal": {
+                  "colors": [
+                    "red",
+                    "red",
+                    "red",
+                    "blue",
+                    "red",
+                    "red",
+                    "red"
+                  ],
+                  "count": 13,
+                  "top": {
+                    "deck": "blue",
+                    "suit": "diamonds",
+                    "value": 9
+                  }
+                },
+                "seat": 1,
+                "side": [
+                  [],
+                  [],
+                  [],
+                  []
+                ]
+              }
+            ],
+            "dealer": {
+              "count": 68,
+              "preview": [
+                "blue",
+                "blue",
+                "red",
+                "blue",
+                "blue",
+                "blue",
+                "red"
+              ]
+            },
+            "scales": [
+              null,
+              null,
+              null,
+              null,
+              null,
+              null,
+              null,
+              null
+            ],
+            "turn": {
+              "ends_at": 1800000060000,
+              "number": 1,
+              "seat": 0
+            }
+          },
+          "duration_ms": 742000,
+          "players": [
+            {
+              "cards_left": 0,
+              "cards_played": 26
+            },
+            {
+              "cards_left": 8,
+              "cards_played": 19
+            }
+          ],
+          "reason": "cleared",
+          "turns": 31,
+          "winner": 0
+        },
+        "type": "game_over"
       },
       "kind": "event",
       "seq": 18

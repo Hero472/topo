@@ -17,6 +17,7 @@ use crate::infrastructure::room::room_actor::room_actor;
 use crate::infrastructure::room::room_command::{LobbyAction, Request, RoomCommand};
 use crate::infrastructure::room::seat::{ConnId, JoinStatus, OUTBOX};
 use crate::infrastructure::room::listing::{Listed, SharedListing};
+use crate::infrastructure::room::result::{EndReason, GameResult};
 use crate::infrastructure::room::settings::{RoomSettings, Visibility};
 use crate::infrastructure::server_event::ServerEvent;
 use crate::infrastructure::clock::now_ms;
@@ -228,9 +229,14 @@ fn dealt(events: &[ServerEvent]) -> Vec<CardView> {
     }).collect()
 }
 
-fn game_over(events: &[ServerEvent]) -> Option<(PlayerIdx, String)> {
+/// The winner and why, from a `game_over` among `events`.
+fn game_over(events: &[ServerEvent]) -> Option<(Option<PlayerIdx>, EndReason)> {
+    result(events).map(|result| (result.winner, result.reason))
+}
+
+fn result(events: &[ServerEvent]) -> Option<GameResult> {
     events.iter().find_map(|e| match e {
-        ServerEvent::GameOver { winner, reason } => Some((*winner, reason.clone())),
+        ServerEvent::GameOver { result } => Some(result.clone()),
         _ => None,
     })
 }
@@ -621,7 +627,7 @@ async fn grace_period_running_out_forfeits_the_game() {
     assert_eq!(game_over(&events), None);
 
     sleep(Duration::from_secs(2)).await;
-    assert_eq!(game_over(&alice.events()), Some((PlayerIdx(0), "Opponent did not reconnect in time".into())));
+    assert_eq!(game_over(&alice.events()), Some((Some(PlayerIdx(0)), EndReason::OpponentGone)));
 }
 
 #[tokio::test(start_paused = true)]
@@ -633,7 +639,27 @@ async fn leaving_mid_game_gives_the_opponent_the_win() {
 
     let events = bob.events();
     assert!(has(&events, |e| matches!(e, ServerEvent::PlayerLeft { seat: PlayerIdx(0) })));
-    assert_eq!(game_over(&events), Some((PlayerIdx(1), "Opponent left the game".into())));
+    assert_eq!(game_over(&events), Some((Some(PlayerIdx(1)), EndReason::OpponentLeft)));
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_result_shows_the_final_board_face_up_and_each_players_cards() {
+    let (room, mut alice, bob) = playing(false).await;
+    sleep(Duration::from_secs(TURN)).await; // Alice's turn times out
+    room.act(&bob, Action::Draw);
+    settle().await;
+    room.leave(bob.id);
+    settle().await;
+
+    let result = result(&alice.events()).expect("a game_over");
+    assert_eq!(result.turns, 2);
+    assert!(result.duration_ms >= TURN * 1000);
+    for board in &result.board.boards {
+        assert!(board.hand.iter().all(|card| !is_back(card)), "every hand is face up");
+        let left = result.players[board.seat.as_usize()].cards_left;
+        assert_eq!(left, board.hand.len() + board.personal.count);
+    }
+    assert_eq!(result.players.map(|p| p.cards_played), [0, 0], "nobody put a card on a scale");
 }
 
 // ── Game over ──
@@ -665,7 +691,7 @@ async fn game_over_and_reconnect_are_announced_once() {
     let events = alice.events();
     assert_eq!(events.iter().filter(|e| matches!(e, ServerEvent::Welcome { .. })).count(), 1);
     let (_, view) = welcome(&events).unwrap();
-    assert!(matches!(view.phase, PhaseView::Over { winner: PlayerIdx(0), .. }));
+    assert!(matches!(view.phase, PhaseView::Over { result, .. } if result.winner == Some(PlayerIdx(0))));
 }
 
 #[tokio::test(start_paused = true)]
@@ -827,7 +853,7 @@ async fn missing_three_turns_in_a_row_loses_the_game() {
         sleep(Duration::from_secs(TURN)).await;
     }
     let over = game_over(&alice.events());
-    assert_eq!(over, Some((PlayerIdx(1), "Opponent missed 3 turns in a row".into())));
+    assert_eq!(over, Some((Some(PlayerIdx(1)), EndReason::MissedTurns)));
 }
 
 #[tokio::test(start_paused = true)]

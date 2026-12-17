@@ -2,6 +2,7 @@
 import type { CardView } from "./CardView";
 import type { ChatLine } from "./ChatLine";
 import type { DealerView } from "./DealerView";
+import type { GameResult } from "./GameResult";
 import type { GameView } from "./GameView";
 import type { PersonalPileView } from "./PersonalPileView";
 import type { PlayerId } from "./PlayerId";
@@ -21,4 +22,4 @@ server_now: number, you: You, room: RoomView, } | { "type": "player_joined", sea
 /**
  * When a disconnected player loses the seat.
  */
-grace_until?: number, } | { "type": "countdown", starts_at: number, } | { "type": "game_started", game: GameView, } | { "type": "game_over", winner: PlayerIdx, reason: string, } | { "type": "rematch_requested", seat: PlayerIdx, } | { "type": "settings_changed", settings: RoomSettings, } | { "type": "seat_requested", player_id: PlayerId, name: string, } | { "type": "seat_request_declined" } | { "type": "knocking" } | { "type": "invite_link", key: string, } | { "type": "chat" } & ChatLine | { "type": "reaction", seat: PlayerIdx | null, name: string, reaction: Reaction, } | { "type": "card_moved", from: Zone, to: Zone, card: CardView, } | { "type": "scale_completed", scale: ScaleIdx, } | { "type": "personal_pile_updated", seat: PlayerIdx, pile: PersonalPileView, } | { "type": "dealer_updated", dealer: DealerView, } | { "type": "turn", seat: PlayerIdx, number: number, ends_at: number, timed_out: boolean, };
+grace_until?: number, } | { "type": "countdown", starts_at: number, } | { "type": "game_started", game: GameView, } | { "type": "game_over", result: GameResult, } | { "type": "rematch_requested", seat: PlayerIdx, } | { "type": "settings_changed", settings: RoomSettings, } | { "type": "seat_requested", player_id: PlayerId, name: string, } | { "type": "seat_request_declined" } | { "type": "knocking" } | { "type": "invite_link", key: string, } | { "type": "chat" } & ChatLine | { "type": "reaction", seat: PlayerIdx | null, name: string, reaction: Reaction, } | { "type": "card_moved", from: Zone, to: Zone, card: CardView, } | { "type": "scale_completed", scale: ScaleIdx, } | { "type": "personal_pile_updated", seat: PlayerIdx, pile: PersonalPileView, } | { "type": "dealer_updated", dealer: DealerView, } | { "type": "turn", seat: PlayerIdx, number: number, ends_at: number, timed_out: boolean, };

@@ -2,23 +2,22 @@ use std::collections::HashSet;
 
 use crate::{
     core::player::{PlayerId, PlayerIdx},
-    infrastructure::{error::ErrorCode, message::ReplyError, room::state::Room, server_event::ServerEvent},
+    infrastructure::{error::ErrorCode, message::ReplyError, room::{result::GameResult, state::Room}, server_event::ServerEvent},
 };
 
 use super::{Phase, playing};
 
 pub struct OverState {
-    pub winner_idx: PlayerIdx,
-    pub reason: String,
+    pub result: GameResult,
     /// Players that have requested a rematch.
     pub play_again: HashSet<PlayerId>,
 }
 
 impl OverState {
     /// Announces the result to everyone in the room.
-    pub fn new(room: &Room, winner_idx: PlayerIdx, reason: String) -> Self {
-        room.broadcast(&ServerEvent::GameOver { winner: winner_idx, reason: reason.clone() });
-        Self { winner_idx, reason, play_again: HashSet::new() }
+    pub fn new(room: &Room, result: GameResult) -> Self {
+        room.broadcast(&ServerEvent::GameOver { result: result.clone() });
+        Self { result, play_again: HashSet::new() }
     }
 }
 

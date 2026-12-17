@@ -248,8 +248,7 @@ impl Room {
             Phase::Countdown(countdown) => PhaseView::Countdown { starts_at: unix_ms(countdown.starts_at) },
             Phase::Playing(playing) => PhaseView::Playing { game: playing.view(viewer) },
             Phase::Over(over) => PhaseView::Over {
-                winner: over.winner_idx,
-                reason: over.reason.clone(),
+                result: over.result.clone(),
                 rematch: [0, 1].map(|i| self.player_at(PlayerIdx(i)).is_some_and(|id| over.play_again.contains(&id))),
             },
         };
@@ -629,7 +628,7 @@ impl Room {
                 // A countdown can't go on with an empty seat.
                 matches!(phase, Phase::Countdown(_)).then_some(Phase::Lobby)
             }
-            Phase::Playing(_) => playing::on_leave(self, player_id, idx, reason),
+            Phase::Playing(game) => playing::on_leave(self, game, player_id, idx, reason),
             Phase::Over(over) => {
                 over::on_leave(self, over, player_id, idx);
                 None

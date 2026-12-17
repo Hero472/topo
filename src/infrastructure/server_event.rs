@@ -4,7 +4,7 @@ use crate::{
     core::{game_index::ScaleIdx, player::{PlayerId, PlayerIdx}},
     infrastructure::{
         clock::UnixMs,
-        room::{chat::Reaction, settings::RoomSettings},
+        room::{chat::Reaction, result::GameResult, settings::RoomSettings},
         views::{CardView, ChatLine, DealerView, GameView, PersonalPileView, RoomView, You, Zone},
     },
 };
@@ -39,7 +39,7 @@ pub enum ServerEvent {
     /// Both players are ready; the game starts at `starts_at`.
     Countdown { starts_at: UnixMs },
     GameStarted { game: GameView },
-    GameOver { winner: PlayerIdx, reason: String },
+    GameOver { result: GameResult },
     RematchRequested { seat: PlayerIdx },
     /// The host changed the settings. Every ready flag and rematch request is cleared.
     SettingsChanged { settings: RoomSettings },

@@ -8,7 +8,7 @@ use crate::core::{
     game_index::{ScaleIdx, StackIdx},
     player::{PlayerId, PlayerIdx},
 };
-use crate::infrastructure::{clock::UnixMs, room::settings::RoomSettings};
+use crate::infrastructure::{clock::UnixMs, room::{result::GameResult, settings::RoomSettings}};
 
 const PERSONAL_PREVIEW_SIZE: usize = 7;
 const DEALER_PREVIEW_SIZE: usize = 7;
@@ -81,7 +81,7 @@ pub enum PhaseView {
     Lobby,
     Countdown { starts_at: UnixMs },
     Playing { game: GameView },
-    Over { winner: PlayerIdx, reason: String, rematch: [bool; 2] },
+    Over { result: GameResult, rematch: [bool; 2] },
 }
 
 #[cfg_attr(test, derive(ts_rs::TS), ts(export))]
@@ -158,7 +158,16 @@ impl CardView {
 
 /// The game as `viewer` sees it: `None` is a spectator.
 pub fn game_view(game: &GameState, viewer: Option<PlayerIdx>, turn: TurnView) -> GameView {
-    let mut boards: Vec<BoardView> = game.players().iter().map(|board| board_view(board, viewer)).collect();
+    board_views(game, turn, |seat| viewer == Some(seat))
+}
+
+/// The board once the game is over: every hand face up, for everyone.
+pub fn final_view(game: &GameState, turn: TurnView) -> GameView {
+    board_views(game, turn, |_| true)
+}
+
+fn board_views(game: &GameState, turn: TurnView, hand_shown: impl Fn(PlayerIdx) -> bool) -> GameView {
+    let mut boards: Vec<BoardView> = game.players().iter().map(|board| board_view(board, hand_shown(board.player_idx))).collect();
     boards.sort_by_key(|b| b.seat.as_usize());
     GameView { boards, scales: game.scale_manager().scales.to_vec(), dealer: dealer_view(game), turn }
 }
@@ -170,8 +179,7 @@ pub fn dealer_view(game: &GameState) -> DealerView {
     }
 }
 
-fn board_view(board: &PlayerBoard, viewer: Option<PlayerIdx>) -> BoardView {
-    let own = viewer == Some(board.player_idx);
+fn board_view(board: &PlayerBoard, own: bool) -> BoardView {
     BoardView {
         seat: board.player_idx,
         hand: board.hand.iter().map(|card| if own { CardView::Face(*card) } else { CardView::back(card) }).collect(),

@@ -5,6 +5,7 @@ pub mod room_command;
 pub mod room_actor;
 pub mod room_registry;
 pub mod removal;
+pub mod result;
 pub mod room_phase;
 pub mod seat;
 pub mod seat_requests;
