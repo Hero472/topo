@@ -46,7 +46,7 @@ pub fn play_again(room: &mut Room, over: &mut OverState, player_id: PlayerId) ->
 pub fn on_leave(room: &mut Room, over: &mut OverState, player_id: PlayerId, player_idx: PlayerIdx) {
     over.play_again.remove(&player_id);
     if room.seated_count() == 0 {
-        room.shutdown(); // Nothing left to watch either
+        room.shutdown("Both players left"); // Nothing left to watch either
         return;
     }
     room.broadcast(&ServerEvent::PlayerLeft { player_id, player_idx });

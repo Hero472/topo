@@ -25,31 +25,20 @@ pub enum Request {
 pub enum RoomCommand {
     // ── Connection Lifecycle ──
     
-    /// WebSocket opened. Register the sender so the actor can push events to this player.
-    SubscribePlayer {
-        player_id: PlayerId,
-        conn_id: ConnId,
-        sender: mpsc::Sender<ServerMsg>,
-    },
-
-    /// Pure cleanup: removes the subscription placeholder if a join fails.
-    /// Does NOT trigger grace periods or game logic.
-    UnsubscribePlayer { player_id: PlayerId },
-
-    /// Player entered the room/lobby.
-    PlayerJoined {
+    /// A WebSocket opened. The room seats the player, gives them back their seat,
+    /// or lets them watch, and sends everything for them on `sender`.
+    /// If the player already had a socket, the new one replaces it.
+    Attach {
         player_id: PlayerId,
         username: String,
+        conn_id: ConnId,
+        sender: mpsc::Sender<ServerMsg>,
     },
 
     /// Player's WebSocket dropped unexpectedly (network loss, browser crash, etc.).
     /// Starts a grace period timer. Does NOT remove the player yet.
     /// Ignored if `conn_id` is not the player's current connection.
     NetworkDisconnect { player_id: PlayerId, conn_id: ConnId },
-
-    /// Player's WebSocket reconnected before the grace period expired.
-    /// Cancels the timer and marks them as connected.
-    PlayerReconnected { player_id: PlayerId },
 
 
     // ── Client requests ──

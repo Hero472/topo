@@ -6,6 +6,22 @@ use crate::infrastructure::{error::ErrorCode, server_event::ServerEvent};
 /// so a stale frontend is told to reload instead of misreading messages.
 pub const PROTOCOL_VERSION: u32 = 1;
 
+/// WebSocket close codes that tell the client what to do next.
+pub mod close_code {
+    /// The player left the room: go back to the menu.
+    pub const LEFT: u16 = 1000;
+    /// The session token is missing or unknown: get a new session.
+    pub const BAD_SESSION: u16 = 4001;
+    /// The room doesn't exist or has closed: go back to the menu.
+    pub const ROOM_CLOSED: u16 = 4002;
+    /// The same player connected from another tab, which took over: don't reconnect.
+    pub const REPLACED: u16 = 4003;
+    /// The client speaks another protocol version: reload the page.
+    pub const BAD_VERSION: u16 = 4004;
+    /// No free seat and no room to watch.
+    pub const ROOM_FULL: u16 = 4005;
+}
+
 /// Identifies a client request. Chosen by the client and echoed in its reply.
 pub type ReqId = u64;
 
@@ -16,6 +32,9 @@ pub type ReqId = u64;
 pub enum ServerMsg {
     Event { event: ServerEvent },
     Reply(Reply),
+    /// Not sent as a message: tells the socket to close with this code. Always the last one.
+    #[serde(skip)]
+    Close { code: u16, reason: &'static str },
 }
 
 impl ServerMsg {

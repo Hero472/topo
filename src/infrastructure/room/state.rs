@@ -12,7 +12,7 @@ use crate::core::{
 use crate::infrastructure::{
     error::ErrorCode,
     full_state::{build_full_state, build_game_over_full_state, build_lobby_full_state},
-    message::{ReplyError, ReqId, ServerMsg},
+    message::{ReplyError, ReqId, ServerMsg, close_code},
     server_event::ServerEvent,
 };
 
@@ -46,7 +46,7 @@ pub struct Room {
     pub allow_spectators: bool,
     /// Seat `i` holds the player with `PlayerIdx(i)`.
     pub seats: [Option<Seat>; 2],
-    /// Connections without a seat: spectators, and visitors between subscribing and joining the lobby.
+    /// Connections without a seat.
     pub spectators: HashMap<PlayerId, Conn>,
     /// Seed for the next game, if one was set (tests). Otherwise a random seed is used.
     pub seed: Option<Seed>,
@@ -149,6 +149,15 @@ impl Room {
         }
     }
 
+    /// Tells every socket why the room is closing. Their sockets close after what is already queued.
+    fn close_all(&self, reason: &'static str) {
+        let seated = self.seats.iter().flatten().filter_map(|s| s.conn.as_ref().map(|conn| (s.player_id, conn)));
+        let watching = self.spectators.iter().map(|(&id, conn)| (id, conn));
+        for (player_id, conn) in seated.chain(watching) {
+            self.deliver(player_id, conn, ServerMsg::Close { code: close_code::ROOM_CLOSED, reason });
+        }
+    }
+
     /// Queues a message on a socket. A socket whose outbox is full is too slow to keep up:
     /// it is disconnected like a dropped network, so its player gets the usual grace period.
     fn deliver(&self, player_id: PlayerId, conn: &Conn, msg: ServerMsg) {
@@ -181,7 +190,7 @@ impl Room {
         if self.expires_at.is_some_and(|expiry| expiry <= now) {
             info!("Room {} expired", self.game_id);
             self.expires_at = None;
-            self.shutdown();
+            self.shutdown("Room expired");
             return;
         }
 
@@ -234,7 +243,9 @@ impl Room {
         }
     }
 
-    pub fn shutdown(&self) {
+    /// Closes every socket with `reason`, then stops the room.
+    pub fn shutdown(&self, reason: &'static str) {
+        self.close_all(reason);
         let _ = self.cmd_tx.send(RoomCommand::Shutdown);
     }
 
@@ -244,30 +255,16 @@ impl Room {
         debug!("Room {} handling {:?}", self.game_id, cmd);
 
         let next = match cmd {
-            RoomCommand::SubscribePlayer { player_id, conn_id, sender } => {
-                self.subscribe(phase, player_id, Conn { id: conn_id, tx: sender });
-                None
-            }
-            RoomCommand::UnsubscribePlayer { player_id } => {
-                self.spectators.remove(&player_id);
+            RoomCommand::Attach { player_id, username, conn_id, sender } => {
+                self.attach(phase, player_id, username, Conn { id: conn_id, tx: sender });
                 None
             }
             RoomCommand::CheckJoin { player_id, reply } => {
                 let _ = reply.send(self.join_status(phase, player_id));
                 None
             }
-            RoomCommand::PlayerJoined { player_id, username } => {
-                if matches!(phase, Phase::Lobby | Phase::Countdown(_)) {
-                    lobby::join(self, player_id, username);
-                }
-                None
-            }
             RoomCommand::NetworkDisconnect { player_id, conn_id } => {
                 self.network_disconnect(phase, player_id, conn_id);
-                None
-            }
-            RoomCommand::PlayerReconnected { player_id } => {
-                self.reconnect(phase, player_id);
                 None
             }
             RoomCommand::SetSeed(seed) => {
@@ -289,6 +286,7 @@ impl Room {
             Request::Lobby(LobbyAction::Leave) => {
                 // Answered first: once gone, the player has no socket here to answer on.
                 self.reply(player_id, req_id, Ok(()));
+                self.send_msg(player_id, ServerMsg::Close { code: close_code::LEFT, reason: "Left the room" });
                 self.cancel_grace(player_id);
                 return self.leave(phase, player_id, LeaveReason::Left);
             }
@@ -315,18 +313,26 @@ impl Room {
         }
     }
 
-    fn subscribe(&mut self, phase: &Phase, player_id: PlayerId, conn: Conn) {
-        if let Some(seat) = self.seat_mut(player_id) {
-            seat.conn = Some(conn);
-            return;
-        }
-
-        let reconnecting = self.spectators.contains_key(&player_id);
-        let waiting_to_join = matches!(phase, Phase::Lobby) && self.spectators.len() < MAX_SPECTATORS;
-        if reconnecting || waiting_to_join || self.can_spectate() {
-            self.spectators.insert(player_id, conn);
+    /// A socket opened: give the player back their seat, seat them, or let them watch.
+    /// One socket per player: a newer one replaces the old, which is told to close.
+    fn attach(&mut self, phase: &Phase, player_id: PlayerId, username: String, conn: Conn) {
+        let replaced = if let Some(seat) = self.seat_mut(player_id) {
+            let old = seat.conn.replace(conn);
+            let was_connected = old.is_some();
+            self.reconnect(phase, player_id, was_connected);
+            old
+        } else if matches!(phase, Phase::Lobby) && self.seated_count() < 2 {
+            lobby::join(self, player_id, username, conn);
+            None
+        } else if self.spectators.contains_key(&player_id) || self.can_spectate() {
+            self.spectators.insert(player_id, conn)
         } else {
-            warn!("SubscribePlayer for {:?} refused: no seat and no room to watch", player_id);
+            warn!("{:?} can't join: no seat and no room to watch", player_id);
+            let _ = conn.tx.try_send(ServerMsg::Close { code: close_code::ROOM_FULL, reason: "Room is full" });
+            None
+        };
+        if let Some(old) = replaced {
+            let _ = old.tx.try_send(ServerMsg::Close { code: close_code::REPLACED, reason: "Opened in another tab" });
         }
     }
 
@@ -366,13 +372,11 @@ impl Room {
         self.start_grace(player_id, grace);
     }
 
-    fn reconnect(&mut self, phase: &Phase, player_id: PlayerId) {
+    /// A seated player has a new socket: send it the room's state. The others only hear
+    /// about it if the player had been disconnected, not when a new tab took over.
+    fn reconnect(&mut self, phase: &Phase, player_id: PlayerId, was_connected: bool) {
         self.cancel_grace(player_id);
-
-        let Some(idx) = self.seat_idx(player_id) else {
-            warn!("PlayerReconnected for unknown player {:?}, ignoring", player_id);
-            return;
-        };
+        let Some(idx) = self.seat_idx(player_id) else { return };
 
         let (snapshot, turn_seconds_remaining) = match phase {
             Phase::Lobby | Phase::Countdown(_) => (
@@ -392,13 +396,15 @@ impl Room {
         if let Some(event) = snapshot {
             self.send_to(player_id, event);
         }
-        self.broadcast(&ServerEvent::PlayerReconnected { player_id, player_idx: idx, turn_seconds_remaining });
+        if !was_connected {
+            self.broadcast(&ServerEvent::PlayerReconnected { player_id, player_idx: idx, turn_seconds_remaining });
+        }
     }
 
     fn leave(&mut self, phase: &mut Phase, player_id: PlayerId, reason: LeaveReason) -> Option<Phase> {
         if self.spectators.remove(&player_id).is_some() {
             if self.is_empty() {
-                self.shutdown();
+                self.shutdown("Everyone left");
             }
             return None;
         }
@@ -413,7 +419,7 @@ impl Room {
             Phase::Lobby | Phase::Countdown(_) => {
                 self.broadcast(&ServerEvent::PlayerLeft { player_id, player_idx: idx });
                 if self.is_empty() {
-                    self.shutdown();
+                    self.shutdown("Everyone left");
                 }
                 // A countdown can't go on with an empty seat.
                 matches!(phase, Phase::Countdown(_)).then_some(Phase::Lobby)

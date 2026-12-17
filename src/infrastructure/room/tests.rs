@@ -12,7 +12,7 @@ use crate::core::game_id::GameId;
 use crate::core::game_index::{HandIdx, StackIdx};
 use crate::core::player::{PlayerId, PlayerIdx};
 use crate::infrastructure::error::ErrorCode;
-use crate::infrastructure::message::{ReqId, Reply, ServerMsg};
+use crate::infrastructure::message::{ReqId, Reply, ServerMsg, close_code};
 use crate::infrastructure::room::room_actor::room_actor;
 use crate::infrastructure::room::room_command::{LobbyAction, Request, RoomCommand};
 use crate::infrastructure::room::seat::{ConnId, JoinStatus, OUTBOX};
@@ -45,6 +45,8 @@ struct Client {
     rx: mpsc::Receiver<ServerMsg>,
     /// Replies seen by `events`, kept for `rejection`.
     replies: Vec<Reply>,
+    /// The close code the room sent, once `events` has seen it.
+    closed: Option<u16>,
 }
 
 impl Client {
@@ -64,6 +66,7 @@ impl Client {
             match msg {
                 ServerMsg::Event { event } => events.push(event),
                 ServerMsg::Reply(reply) => self.replies.push(reply),
+                ServerMsg::Close { code, .. } => self.closed = Some(code),
             }
         }
         events
@@ -97,17 +100,21 @@ impl TestRoom {
         self.cmd_tx.send(cmd).unwrap();
     }
 
-    /// Opens a socket for `player_id`, like `RoomHandle::subscribe_player`.
-    fn connect(&self, player_id: PlayerId, conn: u64) -> Client {
+    /// Opens a socket for `player_id`, like `RoomHandle::attach`.
+    fn attach(&self, player_id: PlayerId, conn: u64, username: &str) -> Client {
         let (sender, rx) = mpsc::channel(OUTBOX);
-        self.send(RoomCommand::SubscribePlayer { player_id, conn_id: ConnId(conn), sender });
-        Client { id: player_id, conn, rx, replies: vec![] }
+        self.send(RoomCommand::Attach { player_id, username: username.into(), conn_id: ConnId(conn), sender });
+        Client { id: player_id, conn, rx, replies: vec![], closed: None }
     }
 
-    /// Connects and takes a seat.
+    /// Opens a socket for someone who is not seated: they watch if they may.
+    fn connect(&self, player_id: PlayerId, conn: u64) -> Client {
+        self.attach(player_id, conn, "Visitor")
+    }
+
+    /// Connects and, in a lobby with a free seat, takes it.
     async fn join(&self, n: u128, name: &str) -> Client {
-        let client = self.connect(id(n), n as u64);
-        self.send(RoomCommand::PlayerJoined { player_id: id(n), username: name.into() });
+        let client = self.attach(id(n), n as u64, name);
         settle().await;
         client
     }
@@ -138,10 +145,9 @@ impl TestRoom {
         self.send(RoomCommand::NetworkDisconnect { player_id: client.id, conn_id: ConnId(client.conn) });
     }
 
-    /// Opens a new socket for a seated player and reconnects, like the WebSocket handler.
+    /// Opens a new socket for a seated player.
     async fn reconnect(&self, player_id: PlayerId, conn: u64) -> Client {
         let client = self.connect(player_id, conn);
-        self.send(RoomCommand::PlayerReconnected { player_id });
         settle().await;
         client
     }
@@ -220,29 +226,29 @@ async fn joining_announces_players_and_waits_for_the_second() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn join_without_subscription_is_ignored() {
+async fn a_second_tab_takes_over_the_seat() {
     let room = TestRoom::new(false);
     let mut alice = room.join(1, "Alice").await;
     alice.events();
 
-    room.send(RoomCommand::PlayerJoined { player_id: id(999), username: "Stranger".into() });
+    let mut alice_tab = room.attach(alice.id, 10, "AliceAgain");
     settle().await;
 
-    assert!(alice.events().is_empty());
-    assert_eq!(room.check_join(id(999)).await, JoinStatus::New);
+    alice.events();
+    assert_eq!(alice.closed, Some(close_code::REPLACED), "the old tab is told to close");
+    assert!(has(&alice_tab.events(), |e| matches!(e, ServerEvent::FullState { .. })));
+    assert_eq!(room.check_join(id(2)).await, JoinStatus::New, "the second seat is still free");
 }
 
 #[tokio::test(start_paused = true)]
-async fn duplicate_join_is_ignored() {
-    let room = TestRoom::new(false);
-    let mut alice = room.join(1, "Alice").await;
-    alice.events();
+async fn the_opponent_does_not_hear_about_a_tab_switch() {
+    let (room, alice, mut bob) = playing(false).await;
 
-    room.send(RoomCommand::PlayerJoined { player_id: alice.id, username: "AliceAgain".into() });
+    let _alice_tab = room.reconnect(alice.id, 10).await;
+    room.disconnect(&alice); // the old tab's socket ends after being replaced
     settle().await;
 
-    assert!(alice.events().is_empty());
-    assert_eq!(room.check_join(id(2)).await, JoinStatus::New, "the second seat is still free");
+    assert!(bob.events().is_empty());
 }
 
 #[tokio::test(start_paused = true)]
@@ -510,7 +516,6 @@ async fn clock_resets_for_the_turn_after_a_timeout() {
 async fn disconnect_from_an_old_connection_is_ignored() {
     let (room, alice, mut bob) = lobby(false).await;
     let _alice_new = room.connect(alice.id, 10);
-    room.send(RoomCommand::PlayerReconnected { player_id: alice.id });
     room.disconnect(&alice); // the old socket (conn 1) closes after the new one opened
     settle().await;
     assert!(!has(&bob.events(), |e| matches!(e, ServerEvent::PlayerDisconnected { .. })));
@@ -619,7 +624,7 @@ async fn a_socket_that_stops_reading_is_disconnected() {
 fn replies(msgs: &[ServerMsg]) -> Vec<&Reply> {
     msgs.iter().filter_map(|m| match m {
         ServerMsg::Reply(reply) => Some(reply),
-        ServerMsg::Event { .. } => None,
+        ServerMsg::Event { .. } | ServerMsg::Close { .. } => None,
     }).collect()
 }
 
@@ -687,7 +692,9 @@ async fn leaving_is_answered_before_the_socket_is_dropped() {
     room.request(bob.id, Some(9), Request::Lobby(LobbyAction::Leave));
     settle().await;
 
-    assert_eq!(replies(&bob.messages()), vec![&Reply { req_id: Some(9), ok: true, error: None }]);
+    let msgs = bob.messages();
+    assert_eq!(replies(&msgs), vec![&Reply { req_id: Some(9), ok: true, error: None }]);
+    assert!(matches!(msgs.last(), Some(ServerMsg::Close { code: close_code::LEFT, .. })));
     assert!(bob.rx.is_closed(), "the room let go of Bob's socket");
 }
 
@@ -704,9 +711,11 @@ async fn a_room_nobody_joins_expires_after_30_minutes() {
 
 #[tokio::test(start_paused = true)]
 async fn a_lobby_whose_players_never_get_ready_expires() {
-    let (mut room, _alice, _bob) = lobby(false).await;
+    let (mut room, mut alice, _bob) = lobby(false).await;
     sleep(Duration::from_secs(30 * 60)).await;
     assert!(room.is_shut_down().await);
+    alice.events();
+    assert_eq!(alice.closed, Some(close_code::ROOM_CLOSED), "players are told the room closed");
 }
 
 #[tokio::test(start_paused = true)]
@@ -738,11 +747,12 @@ async fn spectators_are_off_by_default() {
     let (room, mut alice, _bob) = playing(false).await;
     assert_eq!(room.check_join(id(3)).await, JoinStatus::Full);
 
-    // Even a socket that subscribes anyway gets nothing.
+    // Even a socket that connects anyway gets nothing but the reason it is closed.
     let mut charlie = room.connect(id(3), 3);
     sleep(Duration::from_secs(TURN + 1)).await;
     assert!(timed_out(&alice.events()).is_some());
     assert!(charlie.events().is_empty());
+    assert_eq!(charlie.closed, Some(close_code::ROOM_FULL));
 }
 
 #[tokio::test(start_paused = true)]

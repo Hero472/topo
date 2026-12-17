@@ -1,6 +1,5 @@
 use std::time::Duration;
 
-use log::warn;
 use tokio::time::Instant;
 
 use crate::{
@@ -8,7 +7,7 @@ use crate::{
     infrastructure::{
         error::ErrorCode,
         message::{ReplyError, ServerMsg},
-        room::{seat::Seat, state::Room},
+        room::{seat::{Conn, Seat}, state::Room},
         server_event::ServerEvent,
     },
 };
@@ -24,26 +23,9 @@ pub struct Countdown {
     pub next_tick: Instant,
 }
 
-/// Seats a player who subscribed but has no seat yet.
-pub fn join(room: &mut Room, player_id: PlayerId, username: String) {
+/// Seats a newcomer in the first free seat. The caller checked that one is free.
+pub fn join(room: &mut Room, player_id: PlayerId, username: String, conn: Conn) {
     let joined_before = room.seated_count();
-
-    if joined_before >= 2 {
-        warn!("PlayerJoined for {:?} but lobby is already full - ignored", player_id);
-        // A visitor who only subscribed stays as a spectator if the room allows it, else is dropped.
-        if !room.allow_spectators {
-            room.spectators.remove(&player_id);
-        }
-        return;
-    }
-    if room.seat(player_id).is_some() {
-        warn!("Duplicate PlayerJoined for {:?} - ignored", player_id);
-        return;
-    }
-    let Some(conn) = room.spectators.remove(&player_id) else {
-        warn!("PlayerJoined for unsubscribed player {:?}", player_id);
-        return;
-    };
 
     // Tell the newcomer who is already seated.
     for (i, seat) in room.seats.iter().enumerate() {

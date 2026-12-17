@@ -7,7 +7,7 @@ use serde::Deserialize;
 
 use crate::app_state::AppState;
 use crate::infrastructure::error::ErrorCode;
-use crate::infrastructure::message::{ClientMsg, Envelope, PROTOCOL_VERSION, ReplyError, ReqIdOnly, ServerMsg};
+use crate::infrastructure::message::{ClientMsg, Envelope, PROTOCOL_VERSION, ReplyError, ReqIdOnly, ServerMsg, close_code};
 use crate::infrastructure::rate_limit::TokenBucket;
 use crate::infrastructure::room::room_command::Request;
 use crate::infrastructure::room::seat::JoinStatus;
@@ -21,19 +21,6 @@ const MAX_FRAME: usize = 4 * 1024;
 /// Messages per second a client may send, and how many at once.
 const MSGS_PER_SECOND: f64 = 10.0;
 const MSG_BURST: f64 = 20.0;
-
-/// Close codes that tell the client what to do next. Browsers can't read the HTTP status
-/// of a refused WebSocket handshake, so refusals upgrade first and then close with one of these.
-pub mod close_code {
-    /// The session token is missing or unknown: get a new session.
-    pub const BAD_SESSION: u16 = 4001;
-    /// The room doesn't exist, has closed, or the player left it: go back to the menu.
-    pub const ROOM_CLOSED: u16 = 4002;
-    /// The client speaks another protocol version: reload the page.
-    pub const BAD_VERSION: u16 = 4004;
-    /// No free seat and no room to watch.
-    pub const ROOM_FULL: u16 = 4005;
-}
 
 #[derive(Deserialize)]
 pub struct WsQuery {
@@ -83,29 +70,11 @@ pub async fn ws_handler(
         return refuse(&req, body, close_code::ROOM_CLOSED, "Room not found");
     };
 
-    let join_status = room.check_join(player_id).await;
-    if join_status == JoinStatus::Full {
+    if room.check_join(player_id).await == JoinStatus::Full {
         return refuse(&req, body, close_code::ROOM_FULL, "Room is full");
     }
 
-    // ── 2. Subscribe FIRST to ensure the actor has a channel to send to ──
-    let (conn_id, mut event_rx) = room.subscribe_player(player_id);
-
-    // ── 3. Handle join/reconnect logic (a spectator only needs the subscription) ──
-    let join_result = match join_status {
-        JoinStatus::Returning => room.reconnect_player(player_id),
-        JoinStatus::New => room.add_player(player_id, username.clone()),
-        JoinStatus::Spectator | JoinStatus::Full => Ok(()),
-    };
-
-    if let Err(e) = join_result {
-        log::error!("Failed to join/reconnect player {:?}: {:?}", player_id, e);
-        // Cleanup the subscription placeholder we just created since the join failed
-        let _ = room.unsubscribe_player(player_id);
-        return Err(actix_web::error::ErrorInternalServerError("Could not join room"));
-    }
-
-    // ── 4. Upgrade to WebSocket ──
+    // ── 2. Upgrade, then attach: the room seats, reconnects or lets the player watch ──
     let (response, mut session, msg_stream) = actix_ws::handle(&req, body)
         .map_err(|e| {
             log::error!("WebSocket upgrade failed: {}", e);
@@ -113,9 +82,10 @@ pub async fn ws_handler(
         })?;
 
     let mut msg_stream = msg_stream.max_frame_size(MAX_FRAME);
+    let (conn_id, mut event_rx) = room.attach(player_id, username);
     let room_clone = room.clone();
 
-    // ── 5. Spawn the WebSocket handling task ──
+    // ── 3. Spawn the WebSocket handling task ──
     actix_rt::spawn(async move {
         log::debug!("Spawned WebSocket task for player {:?}", player_id);
 
@@ -129,6 +99,11 @@ pub async fn ws_handler(
                 // ── Incoming Server Events ──
                 maybe_event = event_rx.recv() => {
                     match maybe_event {
+                        Some(ServerMsg::Close { code, reason }) => {
+                            log::info!("Closing the socket of player {:?}: {}", player_id, reason);
+                            let _ = session.close(Some(close_reason(code, reason))).await;
+                            break;
+                        }
                         Some(msg) => {
                             if !send(&mut session, &mut seq, &msg).await {
                                 log::debug!("Failed to send message to player {:?}, breaking loop", player_id);
@@ -136,7 +111,7 @@ pub async fn ws_handler(
                             }
                         }
                         None => {
-                            // The room shut down or dropped this socket (the player left).
+                            // The room is gone without saying why (its actor stopped).
                             log::info!("Room channel closed for player {:?}", player_id);
                             let _ = session.close(Some(close_reason(close_code::ROOM_CLOSED, "Room closed"))).await;
                             break;
@@ -243,7 +218,8 @@ fn close_reason(code: impl Into<CloseCode>, description: &str) -> CloseReason {
     CloseReason { code: code.into(), description: Some(description.into()) }
 }
 
-/// Accepts the WebSocket only to close it straight away with `code`, which the client can read.
+/// Accepts the WebSocket only to close it straight away with `code`. Browsers can't read the
+/// HTTP status of a refused handshake, but they can read a close code.
 fn refuse(req: &HttpRequest, body: web::Payload, code: u16, description: &str) -> Result<HttpResponse, actix_web::Error> {
     log::info!("WebSocket refused with {}: {}", code, description);
     let (response, session, _msg_stream) = actix_ws::handle(req, body)?;

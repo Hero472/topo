@@ -40,29 +40,19 @@ impl RoomHandle {
         Self { creator: None, cmd_tx, next_conn_id: AtomicU64::new(0) }
     }
 
-    pub fn subscribe_player(&self, player_id: PlayerId) -> (ConnId, mpsc::Receiver<ServerMsg>) {
-        let (tx, rx) = mpsc::channel(OUTBOX);
+    /// Connects a socket to the room, which seats, reconnects or lets the player watch.
+    /// The room's messages for this socket arrive on the returned receiver.
+    pub fn attach(&self, player_id: PlayerId, username: String) -> (ConnId, mpsc::Receiver<ServerMsg>) {
+        let (sender, rx) = mpsc::channel(OUTBOX);
         let conn_id = ConnId(self.next_conn_id.fetch_add(1, Ordering::Relaxed));
-        let _ = self.cmd_tx.send(RoomCommand::SubscribePlayer { player_id, conn_id, sender: tx });
+        let _ = self.cmd_tx.send(RoomCommand::Attach { player_id, username, conn_id, sender });
         (conn_id, rx)
-    }
-
-    pub fn unsubscribe_player(&self, player_id: PlayerId) -> Result<(), SendError<RoomCommand>> {
-        self.cmd_tx.send(RoomCommand::UnsubscribePlayer { player_id })
     }
 
     pub async fn check_join(&self, player_id: PlayerId) -> JoinStatus {
         let (tx, rx) = oneshot::channel();
         let _ = self.cmd_tx.send(RoomCommand::CheckJoin { player_id, reply: tx });
         rx.await.unwrap_or(JoinStatus::New)
-    }
-
-    pub fn reconnect_player(&self, player_id: PlayerId) -> Result<(), SendError<RoomCommand>> {
-        self.cmd_tx.send(RoomCommand::PlayerReconnected { player_id })
-    }
-
-    pub fn add_player(&self, player_id: PlayerId, username: String,) -> Result<(), SendError<RoomCommand>> {
-        self.cmd_tx.send(RoomCommand::PlayerJoined { player_id, username })
     }
 
     pub fn network_disconnect(&self, player_id: PlayerId, conn_id: ConnId) -> Result<(), SendError<RoomCommand>> {
@@ -91,22 +81,6 @@ mod unit_tests {
     }
 
     #[tokio::test]
-    async fn add_player_sends_player_joined_command() {
-        let (cmd_tx, mut cmd_rx) = mpsc::unbounded_channel();
-        let handle = RoomHandle::new_with_tx(cmd_tx);
-
-        handle.add_player(id(1), "Alice".to_string()).unwrap();
-
-        match cmd_rx.recv().await.unwrap() {
-            RoomCommand::PlayerJoined { player_id, username } => {
-                assert_eq!(player_id, id(1));
-                assert_eq!(username, "Alice");
-            }
-            other => panic!("Expected PlayerJoined, got {:?}", other),
-        }
-    }
-
-    #[tokio::test]
     async fn request_sends_the_request_with_its_id() {
         let (cmd_tx, mut cmd_rx) = mpsc::unbounded_channel();
         let handle = RoomHandle::new_with_tx(cmd_tx);
@@ -127,15 +101,17 @@ mod unit_tests {
     }
 
     #[tokio::test]
-    async fn subscribe_player_sends_subscribe_command_and_returns_receiver() {
+    async fn attach_sends_the_socket_to_the_room() {
         let (cmd_tx, mut cmd_rx) = mpsc::unbounded_channel();
         let handle = RoomHandle::new_with_tx(cmd_tx);
 
-        let (_conn_id, _player_rx) = handle.subscribe_player(id(99));
+        let (first, _rx) = handle.attach(id(99), "Joe".into());
+        let (second, _rx) = handle.attach(id(99), "Joe".into());
+        assert_ne!(first, second, "every socket gets its own id");
 
         match cmd_rx.recv().await.unwrap() {
-            RoomCommand::SubscribePlayer { player_id, sender, .. } => {
-                assert_eq!(player_id, id(99));
+            RoomCommand::Attach { player_id, username, sender, .. } => {
+                assert_eq!((player_id, username.as_str()), (id(99), "Joe"));
                 // Send a dummy event to verify the sender works
                 let msg = ServerMsg::event(ServerEvent::PlayerJoined {
                     player_id: id(99),
@@ -144,7 +120,7 @@ mod unit_tests {
                 });
                 assert!(sender.try_send(msg).is_ok());
             }
-            other => panic!("Expected SubscribePlayer, got {:?}", other),
+            other => panic!("Expected Attach, got {:?}", other),
         }
     }
 }
