@@ -3,6 +3,7 @@ use crate::core::game::deck::DeckColor;
 
 use super::suit::Suit;
 
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Card {
     pub suit: Suit,

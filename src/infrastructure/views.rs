@@ -14,6 +14,7 @@ const PERSONAL_PREVIEW_SIZE: usize = 7;
 const DEALER_PREVIEW_SIZE: usize = 7;
 
 /// Who the viewer is in this room. `seat` is null for a spectator.
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 pub struct You {
     pub player_id: PlayerId,
@@ -21,13 +22,13 @@ pub struct You {
 }
 
 /// Everything about a room, as one viewer may see it.
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 pub struct RoomView {
     pub settings: SettingsView,
     pub seats: [Option<SeatView>; 2],
     pub spectators: usize,
     /// Spectators asking for the free seat. Only shown to seated players.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub seat_requests: Vec<SeatRequestView>,
     /// Recent chat lines this viewer may see, oldest first.
     pub chat: Vec<ChatLine>,
@@ -36,6 +37,7 @@ pub struct RoomView {
 }
 
 /// A chat line. `seat` is null for a spectator.
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 pub struct ChatLine {
     pub seat: Option<PlayerIdx>,
@@ -44,18 +46,21 @@ pub struct ChatLine {
     pub at: UnixMs,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 pub struct SeatRequestView {
     pub player_id: PlayerId,
     pub name: String,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 pub struct SettingsView {
     pub turn_seconds: Seconds,
     pub allow_spectators: bool,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 pub struct SeatView {
     pub name: String,
@@ -63,9 +68,11 @@ pub struct SeatView {
     pub connected: bool,
     /// When a disconnected player loses the seat.
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
     pub grace_until: Option<UnixMs>,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 #[serde(tag = "phase", rename_all = "snake_case")]
 pub enum PhaseView {
@@ -75,6 +82,7 @@ pub enum PhaseView {
     Over { winner: PlayerIdx, reason: String, rematch: [bool; 2] },
 }
 
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 pub struct GameView {
     /// Indexed by seat.
@@ -84,6 +92,7 @@ pub struct GameView {
     pub turn: TurnView,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 #[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
 pub struct TurnView {
     pub seat: PlayerIdx,
@@ -93,6 +102,7 @@ pub struct TurnView {
 }
 
 /// Where a card is. Hand indexes are positions at the time of the move.
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 #[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
 #[serde(tag = "zone", rename_all = "snake_case")]
 pub enum Zone {
@@ -103,6 +113,7 @@ pub enum Zone {
     Scale { scale: ScaleIdx },
 }
 
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 pub struct BoardView {
     pub seat: PlayerIdx,
@@ -111,6 +122,7 @@ pub struct BoardView {
     pub side: [Vec<Card>; 4],
 }
 
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 pub struct PersonalPileView {
     pub count: usize,
@@ -119,6 +131,7 @@ pub struct PersonalPileView {
     pub colors: Vec<DeckColor>,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 pub struct DealerView {
     pub count: usize,
@@ -127,6 +140,7 @@ pub struct DealerView {
 }
 
 /// A card face up, or face down: a back only shows which deck the card is from.
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 #[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
 #[serde(untagged)]
 pub enum CardView {

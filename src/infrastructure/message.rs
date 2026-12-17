@@ -26,6 +26,7 @@ pub mod close_code {
 pub type ReqId = u64;
 
 /// What the server sends on a socket: something happened, or the answer to a request.
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 #[allow(clippy::large_enum_variant)] // Nearly every message is an event; boxing them would cost more.
@@ -48,15 +49,18 @@ impl ServerMsg {
 }
 
 /// The one answer to each client message. It comes after every event the request caused.
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Reply {
     /// The request's `req_id`, or null if it had none.
     pub req_id: Option<ReqId>,
     pub ok: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
     pub error: Option<ReplyError>,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ReplyError {
     pub code: ErrorCode,
@@ -70,6 +74,7 @@ impl ReplyError {
 }
 
 /// A `ServerMsg` as written on the wire, numbered per socket from 1 so a client can spot gaps.
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 #[derive(Serialize)]
 pub struct Envelope<'a> {
     pub seq: u64,
@@ -78,9 +83,11 @@ pub struct Envelope<'a> {
 }
 
 /// A client message: `{ "req_id": 4, "type": "draw", ... }`. `req_id` is optional.
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 #[derive(Debug, Deserialize)]
 pub struct ClientMsg<T> {
     #[serde(default)]
+    #[cfg_attr(test, ts(optional))]
     pub req_id: Option<ReqId>,
     #[serde(flatten)]
     pub body: T,

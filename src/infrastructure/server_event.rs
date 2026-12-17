@@ -9,6 +9,7 @@ use crate::{
     },
 };
 
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ServerEvent {
@@ -30,6 +31,7 @@ pub enum ServerEvent {
         connected: bool,
         /// When a disconnected player loses the seat.
         #[serde(skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(test, ts(optional))]
         grace_until: Option<UnixMs>,
     },
     /// Both players are ready; the game starts at `starts_at`.

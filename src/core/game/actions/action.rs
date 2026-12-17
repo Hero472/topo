@@ -2,6 +2,7 @@ use serde::{Serialize, Deserialize};
 
 use crate::core::game_index::{HandIdx, ScaleIdx, StackIdx};
 
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Action {

@@ -28,6 +28,7 @@ const LINES_PER_SECOND: f64 = 1.0;
 const LINE_BURST: f64 = 5.0;
 
 /// The fixed set of quick reactions. The client picks how to draw them.
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum Reaction {

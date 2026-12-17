@@ -1,0 +1,128 @@
+# Topo protocol (version 1)
+
+How a client talks to the server. The exact types are generated as TypeScript in
+[`bindings/`](../bindings) and an example of every message is in the snapshots
+[server messages](../src/infrastructure/snapshots/topo__infrastructure__protocol_examples__server_messages_on_the_wire.snap)
+and [client requests](../src/infrastructure/snapshots/topo__infrastructure__protocol_examples__client_requests_on_the_wire.snap).
+`cargo test` keeps both up to date and fails when a message changes without them.
+
+## Connecting
+
+```
+POST /api/session                  → { token, player_id }
+POST /api/games   (Bearer token)   → { invite_code, ... }
+WS   /ws/{invite_code}?token=…&v=1&username=…
+```
+
+- `token` is secret; `player_id` is public. Keep the token to come back to the same seat.
+- `v` must be `1`. A client built for another version is closed with 4004.
+- The server speaks first: the first message on every socket is a `welcome`.
+- One socket per player: opening a second one (another tab) closes the first with 4003.
+
+## Close codes
+
+| Code | Meaning | The client should |
+|---|---|---|
+| 1000 | You left the room | go back to the menu |
+| 1008 | Too many messages | wait, then reconnect |
+| 4001 | Unknown or missing session | get a new session |
+| 4002 | The room doesn't exist or has closed (the reason says why) | go back to the menu |
+| 4003 | Opened in another tab | stop; don't reconnect |
+| 4004 | Wrong protocol version | reload the page |
+| 4005 | The room is full | go back to the menu |
+| other | The connection dropped | reconnect with backoff |
+
+## Server → client
+
+Every message is an envelope with a `seq` that counts from 1 on each socket:
+
+```json
+{ "seq": 7, "kind": "event", "event": { "type": "player_ready", "seat": 1 } }
+{ "seq": 8, "kind": "reply", "req_id": 4, "ok": true }
+{ "seq": 9, "kind": "reply", "req_id": 5, "ok": false, "error": { "code": "not_your_turn", "message": "It's not your turn" } }
+```
+
+- An **event** says something happened.
+- A **reply** answers one client message (see below).
+
+Players are named by **seat** (0 or 1); spectators have no seat. Times are **Unix
+milliseconds**: compare them with the `server_now` of your `welcome`, not with the device
+clock, which may be wrong.
+
+### The welcome
+
+`welcome { protocol, server_now, you: { player_id, seat }, room }` is the whole room as you
+may see it: settings, seats, spectator count, recent chat, and the phase (`lobby`,
+`countdown`, `playing` with the game, or `over`). A seated player also sees pending
+`seat_requests`.
+
+Hidden cards are hidden here and in every event: you see your own hand, everyone else
+sees card backs, `{ "deck": "red" }`. A face-up card is `{ "suit", "value", "deck" }`.
+
+### Events
+
+| Event | When |
+|---|---|
+| `welcome` | First on every socket, and in answer to `resync` |
+| `player_joined {seat, name}` / `player_left {seat}` | A seat filled or emptied |
+| `player_ready {seat}` | A player is ready |
+| `connection {seat, connected, grace_until?}` | A player's socket dropped (they keep the seat until `grace_until`) or came back |
+| `countdown {starts_at}` | Both are ready; the game starts at `starts_at` |
+| `game_started {game}` | A game (or rematch) began |
+| `card_moved {from, to, card}` | One card moved (see below) |
+| `personal_pile_updated {seat, pile}` | A personal pile lost its top card; the next one shows |
+| `scale_completed {scale}` | A scale took its last card and was cleared |
+| `dealer_updated {dealer}` | Cards were drawn; the dealer's count and preview changed |
+| `turn {seat, number, ends_at, timed_out}` | A new turn began. `number` counts from 1 |
+| `game_over {winner, reason}` | The game ended |
+| `rematch_requested {seat}` | A player wants to play again |
+| `seat_requested {player_id, name}` | To the seated player: a spectator asks for the free seat |
+| `seat_request_declined` | To that spectator: the answer was no |
+| `chat {seat, name, text, at}` | A chat line (`seat` is null for a spectator) |
+| `reaction {seat, name, reaction}` | A quick reaction |
+
+`card_moved` describes every move as steps between zones:
+`{"zone": "dealer"}`, `{"zone": "hand", seat, index}`, `{"zone": "personal", seat}`,
+`{"zone": "side", seat, stack}` and `{"zone": "scale", scale}`. A hand `index` is the
+position at the time of the move: a card taken from a hand shifts the ones after it, and
+drawn cards are added at the end. A card dealt into a hand is face up only for its owner.
+
+## Client → server
+
+A request is JSON with a `type` and an optional `req_id`, a number of your choice:
+
+```json
+{ "req_id": 4, "type": "play_hand", "hand_idx": 1, "scale_idx": 2 }
+```
+
+Every request gets **exactly one reply**, with its `req_id` (or `null` if it had none). The
+reply comes **after** every event the request caused, so when `ok: true` arrives your state
+is already up to date. Match replies by `req_id`, not by order: a message the server can't
+read is answered at once, possibly before an earlier request's reply.
+
+| Request | Who | |
+|---|---|---|
+| `player_ready` | seated, in the lobby | |
+| `play_again` | seated, after the game | |
+| `leave` | anyone | the socket closes with 1000 after the reply |
+| `resync` | anyone | sends the `welcome` again; use it if your state looks wrong |
+| `request_seat` | spectator | when a seat is free between games |
+| `answer_seat_request {player_id, accept}` | seated | |
+| `chat {text}` | anyone | at most 200 characters |
+| `react {reaction}` | anyone | `hello`, `good_game`, `well_played`, `thanks`, `oops`, `wow`, `thinking`, `laugh` |
+| `draw`, `open_scale`, `play_hand`, `play_personal`, `play_side`, `move_to_side`, `move_personal_to_side` | the player whose turn it is | game moves |
+
+Error codes in a failed reply: `not_your_turn`, `invalid_move`, `card_not_found`,
+`not_a_player`, `game_over`, `wrong_phase`, `no_free_seat`, `already_seated`,
+`no_seat_request`, `too_fast`, `bad_message`, `room_closed`.
+
+## Rules worth knowing
+
+- **Chat:** a player's line reaches everyone; a spectator's line reaches only spectators.
+  5 lines or reactions at once, then one a second. The room remembers its last 50 lines.
+- **Seats:** a spectator takes a free seat only if the seated player accepts. With nobody
+  seated, the seat is theirs at once.
+- **Disconnects:** a player who drops keeps the seat for the grace period (10 minutes in
+  the lobby, 2 during a game, 5 after it). The turn clock does not stop for them.
+- **Limits:** 10 messages a second (20 at once), 4 KB per message. A socket that stops
+  reading for too long is dropped, and can reconnect for a fresh `welcome`.

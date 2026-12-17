@@ -4,6 +4,7 @@ use tokio::sync::mpsc;
 use crate::{core::{game::{actions::Action, state::state_types::Seed}, player::PlayerId}, infrastructure::{message::{ReqId, ServerMsg}, room::{chat::Reaction, seat::{ConnId, JoinStatus}}}};
 use tokio::sync::oneshot;
 
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum LobbyAction {
@@ -23,6 +24,7 @@ pub enum LobbyAction {
 }
 
 /// Anything a client may ask of its room. Each one gets exactly one reply.
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(untagged)]
 pub enum Request {

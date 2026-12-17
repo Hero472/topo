@@ -21,6 +21,8 @@ jobs:
           components: clippy
       - uses: Swatinem/rust-cache@v2
       - run: cargo test
+      # `cargo test` regenerates the TypeScript bindings; they must match what is committed.
+      - run: git diff --exit-code -- bindings
       # Reports lints without failing yet; becomes `-- -D warnings` once the existing ones are fixed.
       - run: cargo clippy --all-targets
 

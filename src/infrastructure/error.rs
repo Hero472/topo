@@ -1,6 +1,7 @@
 use serde::Serialize;
 
 /// Why a request was refused. Sent in a reply's `error.code`.
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum ErrorCode {

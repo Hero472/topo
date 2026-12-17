@@ -11,3 +11,5 @@ pub mod session_store;
 pub mod session_handler;
 pub mod allowed_origins;
 pub mod rate_limit;
+#[cfg(test)]
+mod protocol_examples;
