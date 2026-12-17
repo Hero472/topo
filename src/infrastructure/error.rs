@@ -17,6 +17,8 @@ pub enum ErrorCode {
     AlreadySeated,
     /// No such seat request is waiting.
     NoSeatRequest,
+    /// Too many chat lines or reactions; wait a moment.
+    TooFast,
     /// The message could not be read.
     BadMessage,
     /// The room is gone; the socket is about to close.

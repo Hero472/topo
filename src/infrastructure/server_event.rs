@@ -4,7 +4,8 @@ use crate::{
     core::{game_index::ScaleIdx, player::{PlayerId, PlayerIdx}},
     infrastructure::{
         clock::UnixMs,
-        views::{CardView, DealerView, GameView, PersonalPileView, RoomView, You, Zone},
+        room::chat::Reaction,
+        views::{CardView, ChatLine, DealerView, GameView, PersonalPileView, RoomView, You, Zone},
     },
 };
 
@@ -40,6 +41,10 @@ pub enum ServerEvent {
     SeatRequested { player_id: PlayerId, name: String },
     /// To the spectator who asked: the seated player said no.
     SeatRequestDeclined,
+    /// A chat line. Spectators' lines reach only spectators.
+    Chat(ChatLine),
+    /// A quick reaction, under the same rules as chat.
+    Reaction { seat: Option<PlayerIdx>, name: String, reaction: Reaction },
 
     // ── Game ──
     /// One card moved. A card dealt into a hand is face up only for that hand's owner.

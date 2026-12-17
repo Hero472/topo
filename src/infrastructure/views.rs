@@ -29,8 +29,19 @@ pub struct RoomView {
     /// Spectators asking for the free seat. Only shown to seated players.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub seat_requests: Vec<SeatRequestView>,
+    /// Recent chat lines this viewer may see, oldest first.
+    pub chat: Vec<ChatLine>,
     #[serde(flatten)]
     pub phase: PhaseView,
+}
+
+/// A chat line. `seat` is null for a spectator.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct ChatLine {
+    pub seat: Option<PlayerIdx>,
+    pub name: String,
+    pub text: String,
+    pub at: UnixMs,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]

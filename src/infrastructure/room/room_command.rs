@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 use tokio::sync::mpsc;
 
-use crate::{core::{game::{actions::Action, state::state_types::Seed}, player::PlayerId}, infrastructure::{message::{ReqId, ServerMsg}, room::seat::{ConnId, JoinStatus}}};
+use crate::{core::{game::{actions::Action, state::state_types::Seed}, player::PlayerId}, infrastructure::{message::{ReqId, ServerMsg}, room::{chat::Reaction, seat::{ConnId, JoinStatus}}}};
 use tokio::sync::oneshot;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -14,6 +14,10 @@ pub enum LobbyAction {
     Resync,
     /// A spectator asks for the free seat.
     RequestSeat,
+    /// A chat line. Players' lines reach everyone; spectators' lines reach only spectators.
+    Chat { text: String },
+    /// A quick reaction, under the same rules as chat.
+    React { reaction: Reaction },
     /// The seated player lets a spectator take the free seat, or not.
     AnswerSeatRequest { player_id: PlayerId, accept: bool },
 }

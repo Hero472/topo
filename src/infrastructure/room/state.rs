@@ -22,6 +22,7 @@ use super::{
     room_phase::{Phase, lobby, over, playing},
     seat::{Conn, ConnId, JoinStatus, Seat, Watcher},
     seat_requests,
+    chat::{self, Chat},
 };
 
 /// Most connections without a seat a room accepts.
@@ -52,6 +53,7 @@ pub struct Room {
     pub spectators: HashMap<PlayerId, Watcher>,
     /// Spectators asking for the free seat, oldest first. The seated player decides.
     pub seat_requests: Vec<PlayerId>,
+    pub chat: Chat,
     /// Seed for the next game, if one was set (tests). Otherwise a random seed is used.
     pub seed: Option<Seed>,
     pub cmd_tx: mpsc::UnboundedSender<RoomCommand>,
@@ -75,6 +77,7 @@ impl Room {
             seats: [None, None],
             spectators: HashMap::new(),
             seat_requests: Vec::new(),
+            chat: Chat::default(),
             seed: None,
             cmd_tx,
             grace_deadlines: HashMap::new(),
@@ -147,6 +150,13 @@ impl Room {
         }
     }
 
+    /// Sends to spectators only.
+    pub fn broadcast_to_spectators(&self, event: &ServerEvent) {
+        for (player_id, _, conn) in self.conns().filter(|(_, seat, _)| seat.is_none()) {
+            self.deliver(player_id, conn, ServerMsg::event(event.clone()));
+        }
+    }
+
     /// Sends everyone their own version of an event, made by `event_for(seat)`.
     pub fn send_views(&self, event_for: impl Fn(Option<PlayerIdx>) -> ServerEvent) {
         for (player_id, seat, conn) in self.conns() {
@@ -180,6 +190,7 @@ impl Room {
             spectators: self.spectators.len(),
             // Only the seated player decides, so only they see who is asking.
             seat_requests: if viewer.is_some() { self.seat_request_views() } else { vec![] },
+            chat: self.chat.history_for(viewer.is_none()),
             phase,
         }
     }
@@ -370,6 +381,8 @@ impl Room {
                 Ok(None)
             }
             Request::Lobby(LobbyAction::PlayerReady) => lobby::ready(self, phase, player_id),
+            Request::Lobby(LobbyAction::Chat { text }) => chat::say(self, player_id, &text),
+            Request::Lobby(LobbyAction::React { reaction }) => chat::react(self, player_id, reaction),
             Request::Lobby(LobbyAction::RequestSeat) => seat_requests::request(self, phase, player_id),
             Request::Lobby(LobbyAction::AnswerSeatRequest { player_id: requester, accept }) => {
                 seat_requests::answer(self, phase, player_id, requester, accept)
