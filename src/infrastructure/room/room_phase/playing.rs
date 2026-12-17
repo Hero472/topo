@@ -16,6 +16,10 @@ use crate::infrastructure::views::{GameView, TurnView, game_view};
 
 use super::{OverState, Phase};
 
+/// Turns in a row a player may let run out before losing: a game left open in two
+/// forgotten tabs must end, or its room would never close.
+const MAX_MISSED_TURNS: u8 = 3;
+
 pub struct PlayingState {
     pub game: GameState,
     /// When the current turn times out. Only a new turn moves it; moves, disconnects
@@ -23,6 +27,8 @@ pub struct PlayingState {
     pub turn_deadline: Instant,
     /// The current turn, counted from 1.
     pub turn_number: u32,
+    /// Turns in a row each seat let time out. A move resets it.
+    missed: [u8; 2],
 }
 
 impl PlayingState {
@@ -63,7 +69,7 @@ pub fn start(room: &mut Room) -> PlayingState {
         }
     }
 
-    let mut playing = PlayingState { game, turn_deadline: Instant::now(), turn_number: 0 };
+    let mut playing = PlayingState { game, turn_deadline: Instant::now(), turn_number: 0, missed: [0, 0] };
     playing.start_turn(room.settings.turn_seconds);
     room.send_views(|seat| ServerEvent::GameStarted { game: playing.view(seat) });
 
@@ -109,6 +115,7 @@ pub fn action(
         }
     };
 
+    playing.missed[player_idx.as_usize()] = 0;
     moves::announce(room, &playing.game, player_idx, &action, &result);
 
     if let MoveSuccess::GameWon { winner_idx } = result.success {
@@ -123,8 +130,17 @@ pub fn action(
     Ok(None)
 }
 
-/// The current turn's deadline passed: the turn goes to the other player.
+/// The current turn's deadline passed: the turn goes to the other player, unless this
+/// was the player's `MAX_MISSED_TURNS`th in a row, which loses the game.
 pub fn timeout(room: &mut Room, playing: &mut PlayingState) -> Option<Phase> {
+    let idle = playing.game.current_turn();
+    let missed = &mut playing.missed[idle.as_usize()];
+    *missed += 1;
+    if *missed >= MAX_MISSED_TURNS {
+        info!("Seat {:?} missed {} turns in a row in room {}", idle, MAX_MISSED_TURNS, room.game_id);
+        let reason = format!("Opponent missed {MAX_MISSED_TURNS} turns in a row");
+        return Some(Phase::Over(OverState::new(room, PlayerIdx(1 - idle.as_usize()), reason)));
+    }
     playing.game.advance_turn();
     playing.next_turn(room, true);
     None

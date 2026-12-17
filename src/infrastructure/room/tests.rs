@@ -795,13 +795,28 @@ async fn a_lobby_whose_players_never_get_ready_expires() {
 #[tokio::test(start_paused = true)]
 async fn a_game_in_progress_does_not_expire() {
     let (mut room, mut alice, mut bob) = playing(false).await;
-    // Turns time out one after another, well past the lobby TTL.
-    for _ in 0..40 {
+    // Each player draws, then lets the turn run out, well past the lobby TTL.
+    for turn in 0..40 {
+        room.act(if turn % 2 == 0 { &alice } else { &bob }, Action::Draw);
         sleep(Duration::from_secs(TURN)).await;
-        alice.events();
+        assert_eq!(game_over(&alice.events()), None);
         bob.events();
     }
     assert!(!room.is_shut_down().await);
+}
+
+#[tokio::test(start_paused = true)]
+async fn missing_three_turns_in_a_row_loses_the_game() {
+    let (room, mut alice, bob) = playing(false).await;
+    // Bob draws on each of his turns; Alice never moves.
+    for turn in 0..5 {
+        if turn % 2 == 1 {
+            room.act(&bob, Action::Draw);
+        }
+        sleep(Duration::from_secs(TURN)).await;
+    }
+    let over = game_over(&alice.events());
+    assert_eq!(over, Some((PlayerIdx(1), "Opponent missed 3 turns in a row".into())));
 }
 
 #[tokio::test(start_paused = true)]

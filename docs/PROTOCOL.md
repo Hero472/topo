@@ -165,6 +165,8 @@ Error codes in a failed reply: `not_your_turn`, `invalid_move`, `card_not_found`
   or the host's yes after knocking; the room's creator never knocks.
 - **Removing:** whoever the host removes is closed with 4006 and can't come back with
   the same session. A removed player's seat frees as if they had left.
+- **Missed turns:** a player who lets 3 of their turns in a row run out loses the game
+  (`game_over` reason "Opponent missed 3 turns in a row"). Any move resets the count.
 - **Disconnects:** a player who drops keeps the seat for the grace period (10 minutes in
   the lobby, 2 during a game, 5 after it). The turn clock does not stop for them.
 - **Limits:** 10 messages a second (20 at once), 4 KB per message. A socket that stops
