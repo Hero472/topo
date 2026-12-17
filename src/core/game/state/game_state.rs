@@ -299,7 +299,9 @@ impl GameState {
                 }
 
                 let card = self.players[idx].take_from_hand(hand_idx.as_usize()).unwrap();
-                let success = self.scale_manager.open_scale(card)?;
+                let success = self.scale_manager.open_scale(card).inspect_err(|_| {
+                    self.players[idx].hand.insert(hand_idx.as_usize(), card);
+                })?;
                 let drawn = self.refill_hand_to_five(player_idx);
                 Ok(MoveResult {
                     success,
@@ -958,6 +960,22 @@ mod tests {
 
         assert!(matches!(result, Err(MoveError::DoesNotFit { .. })));
         assert_eq!(gs.players[0].side[1], vec![card(5)]);
+        assert_eq!(gs.players[0].hand, hand_before);
+    }
+
+    #[test]
+    fn open_scale_with_no_free_slot_keeps_card_in_hand() {
+        let mut gs = make_game();
+        let _ = gs.apply_move(PlayerIdx(0), Action::Draw);
+        for i in 0..8 {
+            gs.scale_manager.open_scale(card(1)).unwrap_or_else(|_| panic!("slot {i}"));
+        }
+        gs.players[0].hand[0] = card(1);
+        let hand_before = gs.players[0].hand.clone();
+
+        let result = gs.apply_move(PlayerIdx(0), Action::OpenScale { hand_idx: HandIdx(0) });
+
+        assert!(matches!(result, Err(MoveError::DoesNotFit { .. })));
         assert_eq!(gs.players[0].hand, hand_before);
     }
 
