@@ -350,7 +350,7 @@ impl GameState {
                         })
                     }
                 } else {
-                    self.players[idx].hand.push(card);
+                    self.players[idx].hand.insert(hand_idx.as_usize(), card);
 
                     return Err(MoveError::InvalidIndex {
                         kind: IndexKind::Stack,
@@ -699,6 +699,18 @@ mod tests {
     }
 
     // ── MoveToSide action ────────────────────────────────────
+    #[test]
+    fn move_to_side_with_invalid_stack_keeps_card_in_place() {
+        let mut gs = make_game();
+        let _ = gs.apply_move(PlayerIdx(0), Action::Draw);
+        let hand_before = gs.players[0].hand.clone();
+
+        let result = gs.apply_move(PlayerIdx(0), Action::MoveToSide { hand_idx: HandIdx(1), stack_idx: StackIdx(9) });
+
+        assert!(matches!(result, Err(MoveError::InvalidIndex { .. })));
+        assert_eq!(gs.players[0].hand, hand_before);
+    }
+
     #[test]
     fn move_to_side_ends_turn() {
         let mut gs = make_game();
