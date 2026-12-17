@@ -658,6 +658,27 @@ expression: wire
     }
   },
   {
+    "example": "knocking",
+    "json": {
+      "event": {
+        "type": "knocking"
+      },
+      "kind": "event",
+      "seq": 23
+    }
+  },
+  {
+    "example": "invite_link, to the host",
+    "json": {
+      "event": {
+        "key": "q7rmx2kd9wbt4hzn8pcv3e",
+        "type": "invite_link"
+      },
+      "kind": "event",
+      "seq": 24
+    }
+  },
+  {
     "example": "chat",
     "json": {
       "event": {
@@ -668,7 +689,7 @@ expression: wire
         "type": "chat"
       },
       "kind": "event",
-      "seq": 23
+      "seq": 25
     }
   },
   {
@@ -681,7 +702,7 @@ expression: wire
         "type": "reaction"
       },
       "kind": "event",
-      "seq": 24
+      "seq": 26
     }
   },
   {
@@ -690,7 +711,7 @@ expression: wire
       "kind": "reply",
       "ok": true,
       "req_id": 4,
-      "seq": 25
+      "seq": 27
     }
   },
   {
@@ -703,7 +724,7 @@ expression: wire
       "kind": "reply",
       "ok": false,
       "req_id": 5,
-      "seq": 26
+      "seq": 28
     }
   },
   {
@@ -712,7 +733,7 @@ expression: wire
       "kind": "reply",
       "ok": true,
       "req_id": null,
-      "seq": 27
+      "seq": 29
     }
   }
 ]

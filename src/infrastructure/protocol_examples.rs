@@ -58,6 +58,7 @@ fn room(phase: PhaseView) -> Box<RoomView> {
         seats: [seat("Alice"), seat("Bob")],
         spectators: 1,
         seat_requests: vec![],
+        invite_key: None,
         chat: vec![ChatLine { seat: Some(ALICE), name: "Alice".into(), text: "good luck!".into(), at: NOW - 5_000 }],
         phase,
     })
@@ -124,6 +125,8 @@ fn server_messages() -> Vec<(&'static str, ServerMsg)> {
         event("settings_changed", ServerEvent::SettingsChanged { settings: RoomSettings { chat: false, ..RoomSettings::default() } }),
         event("seat_requested", ServerEvent::SeatRequested { player_id: player_id(3), name: "Carol".into() }),
         event("seat_request_declined", ServerEvent::SeatRequestDeclined),
+        event("knocking", ServerEvent::Knocking),
+        event("invite_link, to the host", ServerEvent::InviteLink { key: "q7rmx2kd9wbt4hzn8pcv3e".into() }),
         event("chat", ServerEvent::Chat(ChatLine { seat: None, name: "Carol".into(), text: "nice move".into(), at: NOW })),
         event("reaction", ServerEvent::Reaction { seat: Some(BOB), name: "Bob".into(), reaction: Reaction::WellPlayed }),
         ("reply, ok", ServerMsg::reply(Some(4), Ok(()))),
@@ -144,6 +147,7 @@ fn client_requests() -> Vec<Request> {
         Chat { text: "good game".into() },
         React { reaction: Reaction::GoodGame },
         UpdateSettings { settings: RoomSettings { turn_seconds: Seconds(90), ..RoomSettings::default() } },
+        NewInviteLink,
     ];
     let game = [
         Action::Draw,

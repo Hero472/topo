@@ -3,4 +3,4 @@
 /**
  * How a player would join the room: in a free seat, back in their own, as a spectator, or not at all.
  */
-export type JoinStatus = "new" | "returning" | "spectator" | "full";
+export type JoinStatus = "new" | "knock" | "returning" | "spectator" | "full";

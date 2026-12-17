@@ -45,13 +45,13 @@ pub struct InvitePreview {
     pub settings: RoomSettings,
 }
 
-pub fn preview(room: &Room, phase: &Phase, player_id: Option<PlayerId>) -> InvitePreview {
+pub fn preview(room: &Room, phase: &Phase, player_id: Option<PlayerId>, key: Option<&str>) -> InvitePreview {
     let host = room.host().and_then(|idx| room.seats[idx.0].as_ref());
     InvitePreview {
         host_name: host.map(|seat| seat.username.clone()),
         host_online: host.is_some_and(|seat| seat.conn.is_some()),
         seats_free: 2 - room.seated_count() as u8,
-        join: room.join_status(phase, player_id),
+        join: room.join_status(phase, player_id, key),
         settings: room.settings.clone(),
     }
 }

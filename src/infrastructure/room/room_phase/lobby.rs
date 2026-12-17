@@ -23,11 +23,14 @@ pub struct Countdown {
 }
 
 /// Seats a newcomer in the first free seat and tells the others. The caller checked that a
-/// seat is free, and sends the newcomer their `welcome`.
+/// seat is free, and sends the newcomer their `welcome`. Once full, nobody knocking can get in.
 pub fn join(room: &mut Room, player_id: PlayerId, username: String, conn: Conn) {
     let free = room.seats.iter().position(Option::is_none).expect("fewer than 2 seated");
     room.seats[free] = Some(Seat { player_id, username: username.clone(), conn: Some(conn), ready: false });
     room.broadcast_except(&ServerEvent::PlayerJoined { seat: PlayerIdx(free), name: username }, Some(player_id));
+    if room.seated_count() == 2 {
+        room.turn_away_knockers();
+    }
 }
 
 pub fn ready(room: &mut Room, phase: &Phase, player_id: PlayerId) -> Result<Option<Phase>, ReplyError> {

@@ -23,9 +23,10 @@ use super::{
     seat::{Conn, ConnId, JoinStatus, Seat, Watcher},
     listing,
     seat_requests,
-    settings::{self, RoomSettings},
+    settings::{self, RoomSettings, Visibility},
     chat::{self, Chat},
 };
+use crate::utils::invite_code;
 
 /// Most connections without a seat a room accepts.
 const MAX_SPECTATORS: usize = 20;
@@ -54,8 +55,13 @@ pub struct Room {
     pub seats: [Option<Seat>; 2],
     /// Connections without a seat.
     pub spectators: HashMap<PlayerId, Watcher>,
-    /// Spectators asking for the free seat, oldest first. The seated player decides.
+    /// Visitors with only the code, waiting for the host to let them into a private lobby.
+    pub knocking: HashMap<PlayerId, Watcher>,
+    /// Spectators and knocking visitors asking for the free seat, oldest first. The seated player decides.
     pub seat_requests: Vec<PlayerId>,
+    /// The invite link's secret. It seats its holder in a private lobby without knocking,
+    /// once: it changes when used.
+    invite_key: String,
     pub chat: Chat,
     /// Seed for the next game, if one was set (tests). Otherwise a random seed is used.
     pub seed: Option<Seed>,
@@ -79,7 +85,9 @@ impl Room {
             creator,
             seats: [None, None],
             spectators: HashMap::new(),
+            knocking: HashMap::new(),
             seat_requests: Vec::new(),
+            invite_key: invite_code::invite_key(),
             chat: Chat::default(),
             seed: None,
             cmd_tx,
@@ -130,10 +138,45 @@ impl Room {
         self.seat_requests.clear();
     }
 
-    /// Removes a spectator and any seat request of theirs.
-    pub fn remove_spectator(&mut self, player_id: PlayerId) -> Option<Watcher> {
+    /// A spectator or a knocking visitor.
+    fn visitor(&self, player_id: PlayerId) -> Option<&Watcher> {
+        self.spectators.get(&player_id).or_else(|| self.knocking.get(&player_id))
+    }
+
+    /// Removes a spectator or knocking visitor and any seat request of theirs.
+    pub fn remove_visitor(&mut self, player_id: PlayerId) -> Option<Watcher> {
         self.seat_requests.retain(|&id| id != player_id);
-        self.spectators.remove(&player_id)
+        self.spectators.remove(&player_id).or_else(|| self.knocking.remove(&player_id))
+    }
+
+    /// Both seats are taken: closes the door on everyone still knocking.
+    pub fn turn_away_knockers(&mut self) {
+        for watcher in self.knocking.values() {
+            let _ = watcher.conn.tx.try_send(ServerMsg::Close { code: close_code::ROOM_FULL, reason: "The room filled up" });
+        }
+        self.knocking.clear();
+        let spectators = &self.spectators;
+        self.seat_requests.retain(|id| spectators.contains_key(id));
+    }
+
+    pub fn is_host(&self, player_id: PlayerId) -> bool {
+        self.host().is_some_and(|host| self.player_at(host) == Some(player_id))
+    }
+
+    /// Whether a visitor may take a free lobby seat without knocking: the room is public,
+    /// they created it, or they hold the invite link.
+    fn may_sit(&self, player_id: Option<PlayerId>, key: Option<&str>) -> bool {
+        self.settings.visibility == Visibility::Public
+            || player_id.is_some_and(|id| self.creator == Some(id))
+            || key == Some(self.invite_key.as_str())
+    }
+
+    /// Replaces the invite link, so the old one stops working, and gives the new one to the host.
+    fn new_invite_key(&mut self) {
+        self.invite_key = invite_code::invite_key();
+        if let Some(host) = self.host().and_then(|idx| self.player_at(idx)) {
+            self.send_to(host, ServerEvent::InviteLink { key: self.invite_key.clone() });
+        }
     }
 
     fn is_empty(&self) -> bool {
@@ -211,6 +254,7 @@ impl Room {
             spectators: self.spectators.len(),
             // Only the seated player decides, so only they see who is asking.
             seat_requests: if viewer.is_some() { self.seat_request_views() } else { vec![] },
+            invite_key: (viewer.is_some() && viewer == self.host()).then(|| self.invite_key.clone()),
             chat: if self.settings.chat { self.chat.history_for(viewer.is_none()) } else { vec![] },
             phase,
         }
@@ -219,7 +263,7 @@ impl Room {
     pub fn seat_request_views(&self) -> Vec<SeatRequestView> {
         self.seat_requests
             .iter()
-            .filter_map(|id| self.spectators.get(id).map(|w| SeatRequestView { player_id: *id, name: w.name.clone() }))
+            .filter_map(|&id| self.visitor(id).map(|w| SeatRequestView { player_id: id, name: w.name.clone() }))
             .collect()
     }
 
@@ -249,7 +293,7 @@ impl Room {
         let conn = self
             .seat(player_id)
             .and_then(|s| s.conn.as_ref())
-            .or_else(|| self.spectators.get(&player_id).map(|watcher| &watcher.conn));
+            .or_else(|| self.visitor(player_id).map(|watcher| &watcher.conn));
         match conn {
             Some(conn) => self.deliver(player_id, conn, msg),
             None => warn!("Cannot send to {:?}: not connected", player_id),
@@ -258,7 +302,8 @@ impl Room {
 
     /// Tells every socket why the room is closing. Their sockets close after what is already queued.
     fn close_all(&self, reason: &'static str) {
-        for (player_id, _, conn) in self.conns() {
+        let knocking = self.knocking.iter().map(|(&id, watcher)| (id, &watcher.conn));
+        for (player_id, conn) in self.conns().map(|(id, _, conn)| (id, conn)).chain(knocking) {
             self.deliver(player_id, conn, ServerMsg::Close { code: close_code::ROOM_CLOSED, reason });
         }
     }
@@ -362,12 +407,12 @@ impl Room {
         debug!("Room {} handling {:?}", self.game_id, cmd);
 
         let next = match cmd {
-            RoomCommand::Attach { player_id, username, conn_id, sender } => {
-                self.attach(phase, player_id, username, Conn { id: conn_id, tx: sender });
+            RoomCommand::Attach { player_id, username, key, conn_id, sender } => {
+                self.attach(phase, player_id, username, key.as_deref(), Conn { id: conn_id, tx: sender });
                 None
             }
-            RoomCommand::Preview { player_id, reply } => {
-                let _ = reply.send(listing::preview(self, phase, player_id));
+            RoomCommand::Preview { player_id, key, reply } => {
+                let _ = reply.send(listing::preview(self, phase, player_id, key.as_deref()));
                 None
             }
             RoomCommand::NetworkDisconnect { player_id, conn_id } => {
@@ -389,6 +434,10 @@ impl Room {
 
     /// Carries out a client request and sends its one reply, after the events it caused.
     fn request(&mut self, phase: &mut Phase, player_id: PlayerId, req_id: Option<ReqId>, request: Request) -> Option<Phase> {
+        if self.knocking.contains_key(&player_id) && request != Request::Lobby(LobbyAction::Leave) {
+            self.reply(player_id, req_id, Err(ReplyError::new(ErrorCode::NotAPlayer, "Wait for the host to let you in")));
+            return None;
+        }
         let result = match request {
             Request::Lobby(LobbyAction::Leave) => {
                 // Answered first: once gone, the player has no socket here to answer on.
@@ -405,6 +454,11 @@ impl Room {
             Request::Lobby(LobbyAction::Chat { text }) => chat::say(self, player_id, &text),
             Request::Lobby(LobbyAction::React { reaction }) => chat::react(self, player_id, reaction),
             Request::Lobby(LobbyAction::UpdateSettings { settings: new }) => settings::update(self, phase, player_id, new),
+            Request::Lobby(LobbyAction::NewInviteLink) if self.is_host(player_id) => {
+                self.new_invite_key();
+                Ok(None)
+            }
+            Request::Lobby(LobbyAction::NewInviteLink) => Err(ReplyError::new(ErrorCode::NotHost, "Only the host can make a new link")),
             Request::Lobby(LobbyAction::RequestSeat) => seat_requests::request(self, phase, player_id),
             Request::Lobby(LobbyAction::AnswerSeatRequest { player_id: requester, accept }) => {
                 seat_requests::answer(self, phase, player_id, requester, accept)
@@ -431,11 +485,11 @@ impl Room {
         }
     }
 
-    /// A socket opened: give the player back their seat, seat them, or let them watch.
+    /// A socket opened: give the player back their seat, seat them, let them knock, or let them watch.
     /// One socket per player: a newer one replaces the old, which is told to close.
     /// Every socket starts with a `welcome`. The others hear of a returning player
     /// only if they had been disconnected, not when a new tab took over.
-    fn attach(&mut self, phase: &Phase, player_id: PlayerId, username: String, conn: Conn) {
+    fn attach(&mut self, phase: &Phase, player_id: PlayerId, username: String, key: Option<&str>, conn: Conn) {
         let replaced = if let Some(seat) = self.seat_mut(player_id) {
             let old = seat.conn.replace(conn);
             self.cancel_grace(player_id);
@@ -446,10 +500,16 @@ impl Room {
                 self.broadcast_except(&event, Some(player_id));
             }
             old
-        } else if matches!(phase, Phase::Lobby) && self.seated_count() < 2 {
+        } else if matches!(phase, Phase::Lobby) && self.seated_count() < 2 && self.may_sit(Some(player_id), key) {
+            let old = self.remove_visitor(player_id).map(|watcher| watcher.conn);
             lobby::join(self, player_id, username, conn);
             self.welcome(phase, player_id);
-            None
+            if key == Some(self.invite_key.as_str()) {
+                self.new_invite_key(); // Used up
+            }
+            old
+        } else if matches!(phase, Phase::Lobby) && self.seated_count() < 2 {
+            seat_requests::knock(self, player_id, username, conn)
         } else if self.spectators.contains_key(&player_id) || self.can_spectate() {
             let old = self.spectators.insert(player_id, Watcher { name: username, conn });
             self.welcome(phase, player_id);
@@ -464,11 +524,11 @@ impl Room {
         }
     }
 
-    pub(super) fn join_status(&self, phase: &Phase, player_id: Option<PlayerId>) -> JoinStatus {
+    pub(super) fn join_status(&self, phase: &Phase, player_id: Option<PlayerId>, key: Option<&str>) -> JoinStatus {
         if player_id.is_some_and(|id| self.seat(id).is_some()) {
             JoinStatus::Returning
         } else if matches!(phase, Phase::Lobby) && self.seated_count() < 2 {
-            JoinStatus::New
+            if self.may_sit(player_id, key) { JoinStatus::New } else { JoinStatus::Knock }
         } else if self.can_spectate() || (self.settings.allow_spectators && player_id.is_some_and(|id| self.spectators.contains_key(&id))) {
             JoinStatus::Spectator
         } else {
@@ -477,8 +537,8 @@ impl Room {
     }
 
     fn network_disconnect(&mut self, phase: &Phase, player_id: PlayerId, conn_id: ConnId) {
-        if self.spectators.get(&player_id).is_some_and(|watcher| watcher.conn.id == conn_id) {
-            self.remove_spectator(player_id);
+        if self.visitor(player_id).is_some_and(|watcher| watcher.conn.id == conn_id) {
+            self.remove_visitor(player_id);
             return;
         }
 
@@ -496,8 +556,10 @@ impl Room {
     }
 
     fn leave(&mut self, phase: &mut Phase, player_id: PlayerId, reason: LeaveReason) -> Option<Phase> {
-        if self.remove_spectator(player_id).is_some() {
-            if self.is_empty() {
+        let watching = self.spectators.contains_key(&player_id);
+        if self.remove_visitor(player_id).is_some() {
+            // A knocking visitor never kept the room open, so their leaving closes nothing.
+            if watching && self.is_empty() {
                 self.shutdown("Everyone left");
             }
             return None;

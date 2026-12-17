@@ -138,16 +138,23 @@ fn open_rooms(state: &AppState) -> Vec<PublicRoom> {
 
 /// What an invite opens, shown before joining. A session token, if sent, tells the
 /// caller whether they would be back in their own seat.
+#[derive(Deserialize)]
+pub struct PreviewQuery {
+    /// The invite link's key, if the caller has the link.
+    key: Option<String>,
+}
+
 pub async fn get_game_status(
     req: HttpRequest,
     state: web::Data<AppState>,
     path: web::Path<String>,
+    query: web::Query<PreviewQuery>,
 ) -> HttpResponse {
     let Ok(room) = state.room_by_code(&req, &path) else {
         return HttpResponse::TooManyRequests().json(serde_json::json!({ "error": "Too many wrong invite codes, try again later" }));
     };
     match room {
-        Some(room) => match room.preview(state.session_player(&req)).await {
+        Some(room) => match room.preview(state.session_player(&req), query.into_inner().key).await {
             Some(preview) => HttpResponse::Ok().json(preview),
             None => room_not_found(),
         },
@@ -228,7 +235,7 @@ mod tests {
         // Typed in capitals with a space, as phones do.
         let typed = format!("{} {}", code[..3].to_uppercase(), &code[3..]).replace(' ', "%20");
         let preview: serde_json::Value = test::call_and_read_body_json(&app, get(&typed, "10.0.0.1")).await;
-        assert_eq!((preview["seats_free"].as_u64(), preview["join"].as_str()), (Some(2), Some("new")));
+        assert_eq!((preview["seats_free"].as_u64(), preview["join"].as_str()), (Some(2), Some("knock")), "private, and the caller has no link");
 
         for _ in 0..WRONG_CODE_BURST as usize {
             assert_eq!(test::call_service(&app, get("zzzzzz", "10.0.0.1")).await.status().as_u16(), 404);

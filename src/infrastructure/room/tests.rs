@@ -85,8 +85,9 @@ impl Client {
 }
 
 impl TestRoom {
+    /// A public room, so anyone with the code sits down. Private rooms are tested under "Knocking".
     fn new(allow_spectators: bool) -> Self {
-        Self::with(RoomSettings { turn_seconds: Seconds(TURN), allow_spectators, ..RoomSettings::default() })
+        Self::with(RoomSettings { turn_seconds: Seconds(TURN), allow_spectators, visibility: Visibility::Public, ..RoomSettings::default() })
     }
 
     fn with(settings: RoomSettings) -> Self {
@@ -113,8 +114,13 @@ impl TestRoom {
 
     /// Opens a socket for `player_id`, like `RoomHandle::attach`.
     fn attach(&self, player_id: PlayerId, conn: u64, username: &str) -> Client {
+        self.attach_with_key(player_id, conn, username, None)
+    }
+
+    /// Opens a socket from an invite link holding `key`.
+    fn attach_with_key(&self, player_id: PlayerId, conn: u64, username: &str, key: Option<String>) -> Client {
         let (sender, rx) = mpsc::channel(OUTBOX);
-        self.send(RoomCommand::Attach { player_id, username: username.into(), conn_id: ConnId(conn), sender });
+        self.send(RoomCommand::Attach { player_id, username: username.into(), key, conn_id: ConnId(conn), sender });
         Client { id: player_id, conn, rx, replies: vec![], closed: None }
     }
 
@@ -132,7 +138,7 @@ impl TestRoom {
 
     async fn check_join(&self, player_id: PlayerId) -> JoinStatus {
         let (reply, rx) = tokio::sync::oneshot::channel();
-        self.send(RoomCommand::Preview { player_id: Some(player_id), reply });
+        self.send(RoomCommand::Preview { player_id: Some(player_id), key: None, reply });
         rx.await.unwrap().join
     }
 
@@ -310,13 +316,13 @@ async fn the_invite_preview_shows_the_host_and_the_free_seat() {
     let alice = room.join(1, "Alice").await;
     let preview = || async {
         let (reply, rx) = tokio::sync::oneshot::channel();
-        room.send(RoomCommand::Preview { player_id: None, reply });
+        room.send(RoomCommand::Preview { player_id: None, key: None, reply });
         rx.await.unwrap()
     };
 
     let seen = preview().await;
     assert_eq!((seen.host_name.as_deref(), seen.host_online, seen.seats_free), (Some("Alice"), true, 1));
-    assert_eq!((seen.join, seen.settings), (JoinStatus::New, RoomSettings { turn_seconds: Seconds(TURN), ..RoomSettings::default() }));
+    assert_eq!((seen.join, seen.settings), (JoinStatus::New, RoomSettings { turn_seconds: Seconds(TURN), visibility: Visibility::Public, ..RoomSettings::default() }));
 
     room.disconnect(&alice);
     settle().await;
@@ -1004,7 +1010,7 @@ async fn a_request_ends_when_the_spectator_leaves() {
 
 #[tokio::test(start_paused = true)]
 async fn chat_can_be_turned_off() {
-    let room = TestRoom::with(RoomSettings { chat: false, ..RoomSettings::default() });
+    let room = TestRoom::with(RoomSettings { chat: false, ..public() });
     let mut alice = room.join(1, "Alice").await;
     let mut bob = room.join(2, "Bob").await;
     bob.events();
@@ -1243,4 +1249,82 @@ async fn private_rooms_and_games_are_never_listed() {
     room.leave(bob.id);
     settle().await;
     assert_eq!(listed(&room), None, "a seat is free, but not in the lobby");
+}
+
+// ── Knocking and the invite link ──
+
+/// A private lobby: Alice, who created it, is seated and holds the invite link's key.
+async fn private_lobby() -> (TestRoom, Client, String) {
+    let room = TestRoom::with(RoomSettings::default());
+    let mut alice = room.join(1, "Alice").await;
+    let (_, view) = welcome(&alice.events()).unwrap();
+    (room, alice, view.invite_key.expect("the host sees the link"))
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_visitor_with_only_the_code_knocks_and_the_host_lets_them_in() {
+    let (room, mut alice, _) = private_lobby().await;
+    let mut bob = room.join(2, "Bob").await;
+    assert_eq!(bob.events(), vec![ServerEvent::Knocking], "nothing of the room yet");
+    assert_eq!(alice.events(), vec![ServerEvent::SeatRequested { player_id: bob.id, name: "Bob".into() }]);
+    assert_eq!(room.check_join(id(3)).await, JoinStatus::Knock);
+
+    say(&room, &bob, "let me in");
+    settle().await;
+    assert_eq!(bob.rejection(), Some(ErrorCode::NotAPlayer));
+
+    answer(&room, &alice, &bob, true);
+    settle().await;
+    let (you, view) = welcome(&bob.events()).expect("welcomed as a player");
+    assert_eq!((you.seat, view.invite_key), (Some(PlayerIdx(1)), None), "only the host sees the link");
+    assert_eq!(alice.events(), vec![ServerEvent::PlayerJoined { seat: PlayerIdx(1), name: "Bob".into() }]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_visitor_the_host_turns_away_is_closed_out() {
+    let (mut room, alice, _) = private_lobby().await;
+    let mut bob = room.join(2, "Bob").await;
+    answer(&room, &alice, &bob, false);
+    settle().await;
+
+    assert_eq!(bob.events(), vec![ServerEvent::Knocking, ServerEvent::SeatRequestDeclined]);
+    assert_eq!(bob.closed, Some(close_code::TURNED_AWAY));
+    assert!(!room.is_shut_down().await, "a visitor leaving does not close the room");
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_invite_link_seats_once_and_the_host_gets_a_new_one() {
+    let (room, mut alice, key) = private_lobby().await;
+    let mut charlie = room.join(3, "Charlie").await; // knocks
+    let mut bob = room.attach_with_key(id(2), 2, "Bob", Some(key.clone()));
+    settle().await;
+
+    assert_eq!(welcome(&bob.events()).unwrap().0.seat, Some(PlayerIdx(1)));
+    let new_key = alice.events().into_iter().find_map(|e| match e {
+        ServerEvent::InviteLink { key } => Some(key),
+        _ => None,
+    });
+    assert!(new_key.is_some_and(|new_key| new_key != key), "the used link is replaced");
+    charlie.events();
+    assert_eq!(charlie.closed, Some(close_code::ROOM_FULL), "the room filled up");
+
+    room.leave(bob.id);
+    settle().await;
+    let mut bob = room.attach_with_key(id(2), 20, "Bob", Some(key));
+    settle().await;
+    assert_eq!(bob.events(), vec![ServerEvent::Knocking], "the old link no longer seats");
+}
+
+#[tokio::test(start_paused = true)]
+async fn only_the_host_makes_a_new_link() {
+    let (room, mut alice, key) = private_lobby().await;
+    let mut bob = room.attach_with_key(id(2), 2, "Bob", Some(key));
+    settle().await;
+    alice.events();
+
+    room.request(bob.id, None, Request::Lobby(LobbyAction::NewInviteLink));
+    room.request(alice.id, None, Request::Lobby(LobbyAction::NewInviteLink));
+    settle().await;
+    assert_eq!(bob.rejection(), Some(ErrorCode::NotHost));
+    assert!(has(&alice.events(), |e| matches!(e, ServerEvent::InviteLink { .. })));
 }

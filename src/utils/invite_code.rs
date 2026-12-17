@@ -11,17 +11,22 @@ pub struct InviteCode(pub String);
 // Ambiguous characters removed: 0/O, 1/l/I
 const ALPHABET: &[u8] = b"abcdefghjkmnpqrstuvwxyz23456789";
 const CODE_LENGTH: usize = 6; // 31^6 ≈ 887M possibilities
+/// The invite link's secret: 31^22, about 109 bits, far too many to guess.
+const KEY_LENGTH: usize = 22;
+
+fn random_string(len: usize) -> String {
+    let mut rng = rand::rng();
+    (0..len).map(|_| ALPHABET[rng.random_range(0..ALPHABET.len())] as char).collect()
+}
+
+/// A new secret for an invite link.
+pub fn invite_key() -> String {
+    random_string(KEY_LENGTH)
+}
 
 impl InviteCode {
     pub fn generate() -> Self {
-        let mut rng = rand::rng();
-        let code: String = (0..CODE_LENGTH)
-            .map(|_| {
-                let idx = rng.random_range(0..ALPHABET.len());
-                ALPHABET[idx] as char
-            })
-            .collect();
-        Self(code)
+        Self(random_string(CODE_LENGTH))
     }
 
     /// A code as a person typed it: case, spaces and dashes don't matter.

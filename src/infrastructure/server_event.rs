@@ -45,6 +45,11 @@ pub enum ServerEvent {
     SeatRequested { player_id: PlayerId, name: String },
     /// To the spectator who asked: the seated player said no.
     SeatRequestDeclined,
+    /// The first message to a visitor with only the code: the host was asked to let them in.
+    /// Next comes a `welcome` as a player, or the socket closes.
+    Knocking,
+    /// To the host: the invite link's new key. The old link no longer works.
+    InviteLink { key: String },
     /// A chat line. Spectators' lines reach only spectators.
     Chat(ChatLine),
     /// A quick reaction, under the same rules as chat.

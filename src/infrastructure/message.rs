@@ -20,6 +20,8 @@ pub mod close_code {
     pub const BAD_VERSION: u16 = 4004;
     /// No free seat and no room to watch.
     pub const ROOM_FULL: u16 = 4005;
+    /// The host did not let this visitor in: don't reconnect.
+    pub const TURNED_AWAY: u16 = 4006;
 }
 
 /// Identifies a client request. Chosen by the client and echoed in its reply.

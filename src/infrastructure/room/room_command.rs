@@ -23,6 +23,8 @@ pub enum LobbyAction {
     AnswerSeatRequest { player_id: PlayerId, accept: bool },
     /// The host changes the settings, between games only. Both players must get ready again.
     UpdateSettings { settings: RoomSettings },
+    /// The host replaces the invite link; the old one stops working.
+    NewInviteLink,
 }
 
 /// Anything a client may ask of its room. Each one gets exactly one reply.
@@ -45,6 +47,8 @@ pub enum RoomCommand {
     Attach {
         player_id: PlayerId,
         username: String,
+        /// The invite link's key, if the player came by the link.
+        key: Option<String>,
         conn_id: ConnId,
         sender: mpsc::Sender<ServerMsg>,
     },
@@ -68,6 +72,7 @@ pub enum RoomCommand {
     /// What the room looks like to someone holding its invite, and how they would join.
     Preview {
         player_id: Option<PlayerId>,
+        key: Option<String>,
         reply: oneshot::Sender<InvitePreview>,
     },
 

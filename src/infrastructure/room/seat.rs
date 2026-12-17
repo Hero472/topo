@@ -12,6 +12,8 @@ pub struct ConnId(pub u64);
 #[serde(rename_all = "snake_case")]
 pub enum JoinStatus {
     New,
+    /// The room is private and the caller has no valid link: they ask the host to let them in.
+    Knock,
     Returning,
     /// Both seats are taken, but the room lets this visitor watch.
     Spectator,

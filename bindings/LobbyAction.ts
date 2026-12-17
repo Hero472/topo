@@ -3,4 +3,4 @@ import type { PlayerId } from "./PlayerId";
 import type { Reaction } from "./Reaction";
 import type { RoomSettings } from "./RoomSettings";
 
-export type LobbyAction = { "type": "player_ready" } | { "type": "play_again" } | { "type": "leave" } | { "type": "resync" } | { "type": "request_seat" } | { "type": "chat", text: string, } | { "type": "react", reaction: Reaction, } | { "type": "answer_seat_request", player_id: PlayerId, accept: boolean, } | { "type": "update_settings", settings: RoomSettings, };
+export type LobbyAction = { "type": "player_ready" } | { "type": "play_again" } | { "type": "leave" } | { "type": "resync" } | { "type": "request_seat" } | { "type": "chat", text: string, } | { "type": "react", reaction: Reaction, } | { "type": "answer_seat_request", player_id: PlayerId, accept: boolean, } | { "type": "update_settings", settings: RoomSettings, } | { "type": "new_invite_link" };

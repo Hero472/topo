@@ -28,6 +28,8 @@ pub struct WsQuery {
     username: Option<String>,
     /// The client's protocol version; must be `PROTOCOL_VERSION`.
     v: Option<u32>,
+    /// The invite link's key (the `#k=` part of the link), to sit in a private room without knocking.
+    key: Option<String>,
 }
 
 pub async fn ws_handler(
@@ -65,7 +67,7 @@ pub async fn ws_handler(
     log::info!("ws_handler code={}, player={:?}, username={}", path.as_str(), player_id, username);
 
     // ── 1. Check there's a place for this player ──
-    match room.preview(Some(player_id)).await.map(|preview| preview.join) {
+    match room.preview(Some(player_id), query.key.clone()).await.map(|preview| preview.join) {
         None => return refuse(&req, body, close_code::ROOM_CLOSED, "Room not found"),
         Some(JoinStatus::Full) => return refuse(&req, body, close_code::ROOM_FULL, "Room is full"),
         Some(_) => {}
@@ -79,7 +81,7 @@ pub async fn ws_handler(
         })?;
 
     let mut msg_stream = msg_stream.max_frame_size(MAX_FRAME);
-    let (conn_id, mut event_rx) = room.attach(player_id, username);
+    let (conn_id, mut event_rx) = room.attach(player_id, username, query.key.clone());
     let room_clone = room.clone();
 
     // ── 3. Spawn the WebSocket handling task ──

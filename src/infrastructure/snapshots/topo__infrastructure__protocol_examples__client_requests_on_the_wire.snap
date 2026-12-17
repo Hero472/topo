@@ -51,38 +51,42 @@ expression: wire
   },
   {
     "req_id": 10,
+    "type": "new_invite_link"
+  },
+  {
+    "req_id": 11,
     "type": "draw"
   },
   {
     "hand_idx": 0,
-    "req_id": 11,
+    "req_id": 12,
     "type": "open_scale"
   },
   {
     "hand_idx": 1,
-    "req_id": 12,
+    "req_id": 13,
     "scale_idx": 2,
     "type": "play_hand"
   },
   {
-    "req_id": 13,
+    "req_id": 14,
     "scale_idx": 0,
     "type": "play_personal"
   },
   {
-    "req_id": 14,
+    "req_id": 15,
     "scale_idx": 1,
     "stack_idx": 3,
     "type": "play_side"
   },
   {
     "hand_idx": 4,
-    "req_id": 15,
+    "req_id": 16,
     "stack_idx": 0,
     "type": "move_to_side"
   },
   {
-    "req_id": 16,
+    "req_id": 17,
     "stack_idx": 2,
     "type": "move_personal_to_side"
   }

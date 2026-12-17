@@ -11,19 +11,29 @@ and [client requests](../src/infrastructure/snapshots/topo__infrastructure__prot
 ```
 POST /api/session                  → { token, player_id }
 POST /api/games   (Bearer token)   → { invite_code, ... }
-GET  /api/games/{invite_code}      → { host_name, host_online, seats_free, join, settings }
+GET  /api/games/{invite_code}?key=…  → { host_name, host_online, seats_free, join, settings }
 GET  /api/rooms                    → [ { invite_code, host_name, settings, created_at } ]
 POST /api/quick-match (Bearer token) → { invite_code, created }
-WS   /ws/{invite_code}?token=…&v=1&username=…
+WS   /ws/{invite_code}?token=…&v=1&username=…&key=…
 ```
 
 - `POST /api/games` takes `{ "settings": { "turn_seconds": 60, "allow_spectators": false, "chat": true, "visibility": "private" } }`.
   Any field left out (or the whole `settings`) keeps the default shown. `turn_seconds` is 30–300;
   a bad value gets a 400 that says which field is wrong.
 - `GET /api/games/{invite_code}` previews an invite before joining (`InvitePreview`).
-  `join` is how you would join right now: `new` (a free seat), `returning` (your own seat;
-  send your Bearer token to be recognised), `spectator` or `full`. 404 if no open room has
-  that code.
+  `join` is how you would join right now: `new` (a free seat), `knock` (a private room
+  without a valid link: the host must let you in), `returning` (your own seat; send your
+  Bearer token to be recognised), `spectator` or `full`. 404 if no open room has that code.
+- **Invite link:** the host's `welcome` has `room.invite_key`. Share it as
+  `/join/{invite_code}#k={invite_key}`: the part after `#` never reaches a server log or
+  another site. The client sends it as `key`. In a private lobby it seats its holder at once,
+  but only once: then the host gets `invite_link {key}` with a new one. The host can also
+  replace it with `new_invite_link`, for example after sharing it in the wrong place.
+- **Knocking:** in a private lobby, someone with only the code (or an old link) knocks.
+  Their first message is `knocking`, not a `welcome`; they see nothing of the room and can
+  only `leave`. The host gets `seat_requested` and answers with `answer_seat_request`: yes
+  sends them a `welcome` as a player, no closes them out with 4006. When the room fills
+  up, everyone still knocking is closed with 4005. Public rooms never knock.
 - Invite codes ignore case, spaces and dashes: `XK7 M2P` opens `xk7m2p`.
 - Wrong codes are limited per IP: 20, then one every 30 s. Past that, every code lookup
   from that IP is refused, right or wrong (429, or close 1008 on the WebSocket).
@@ -35,7 +45,7 @@ WS   /ws/{invite_code}?token=…&v=1&username=…
   On 4005 (someone else got there first), call it again.
 - `token` is secret; `player_id` is public. Keep the token to come back to the same seat.
 - `v` must be `1`. A client built for another version is closed with 4004.
-- The server speaks first: the first message on every socket is a `welcome`.
+- The server speaks first: the first message on every socket is a `welcome` (or `knocking`).
 - One socket per player: opening a second one (another tab) closes the first with 4003.
 
 ## Close codes
@@ -49,6 +59,7 @@ WS   /ws/{invite_code}?token=…&v=1&username=…
 | 4003 | Opened in another tab | stop; don't reconnect |
 | 4004 | Wrong protocol version | reload the page |
 | 4005 | The room is full | go back to the menu |
+| 4006 | The host did not let you in | go back to the menu; don't reconnect |
 | other | The connection dropped | reconnect with backoff |
 
 ## Server → client
@@ -73,7 +84,7 @@ clock, which may be wrong.
 `welcome { protocol, server_now, you: { player_id, seat }, room }` is the whole room as you
 may see it: settings, `host` (the seat that may change them), seats, spectator count, recent chat, and the phase (`lobby`,
 `countdown`, `playing` with the game, or `over`). A seated player also sees pending
-`seat_requests`.
+`seat_requests`, and the host sees `invite_key`.
 
 Hidden cards are hidden here and in every event: you see your own hand, everyone else
 sees card backs, `{ "deck": "red" }`. A face-up card is `{ "suit", "value", "deck" }`.
@@ -96,7 +107,9 @@ sees card backs, `{ "deck": "red" }`. A face-up card is `{ "suit", "value", "dec
 | `game_over {winner, reason}` | The game ended |
 | `rematch_requested {seat}` | A player wants to play again |
 | `settings_changed {settings}` | The host changed the settings; every ready flag and rematch request is cleared |
-| `seat_requested {player_id, name}` | To the seated player: a spectator asks for the free seat |
+| `seat_requested {player_id, name}` | To the seated player: a spectator, or someone knocking, asks for the free seat |
+| `knocking` | First to someone knocking: the host was asked |
+| `invite_link {key}` | To the host: the invite link changed; the old one no longer works |
 | `seat_request_declined` | To that spectator: the answer was no |
 | `chat {seat, name, text, at}` | A chat line (`seat` is null for a spectator) |
 | `reaction {seat, name, reaction}` | A quick reaction |
@@ -127,7 +140,8 @@ read is answered at once, possibly before an earlier request's reply.
 | `leave` | anyone | the socket closes with 1000 after the reply |
 | `resync` | anyone | sends the `welcome` again; use it if your state looks wrong |
 | `request_seat` | spectator | when a seat is free between games |
-| `answer_seat_request {player_id, accept}` | seated | |
+| `answer_seat_request {player_id, accept}` | seated | also answers someone knocking |
+| `new_invite_link` | the host | replaces the invite link |
 | `update_settings {settings}` | the host, in the lobby or after the game | send every field: one left out goes back to its default |
 | `chat {text}` | anyone | at most 200 characters; `chat_disabled` if the room has chat off |
 | `react {reaction}` | anyone | `hello`, `good_game`, `well_played`, `thanks`, `oops`, `wow`, `thinking`, `laugh` |
@@ -145,7 +159,8 @@ Error codes in a failed reply: `not_your_turn`, `invalid_move`, `card_not_found`
 - **Host:** the room's creator while seated; otherwise whoever is seated. Turning
   spectators off closes every spectator's socket with 4002.
 - **Seats:** a spectator takes a free seat only if the seated player accepts. With nobody
-  seated, the seat is theirs at once.
+  seated, the seat is theirs at once. In a private lobby, a newcomer needs the invite link,
+  or the host's yes after knocking; the room's creator never knocks.
 - **Disconnects:** a player who drops keeps the seat for the grace period (10 minutes in
   the lobby, 2 during a game, 5 after it). The turn clock does not stop for them.
 - **Limits:** 10 messages a second (20 at once), 4 KB per message. A socket that stops

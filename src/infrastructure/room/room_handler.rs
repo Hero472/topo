@@ -54,17 +54,17 @@ impl RoomHandle {
 
     /// Connects a socket to the room, which seats, reconnects or lets the player watch.
     /// The room's messages for this socket arrive on the returned receiver.
-    pub fn attach(&self, player_id: PlayerId, username: String) -> (ConnId, mpsc::Receiver<ServerMsg>) {
+    pub fn attach(&self, player_id: PlayerId, username: String, key: Option<String>) -> (ConnId, mpsc::Receiver<ServerMsg>) {
         let (sender, rx) = mpsc::channel(OUTBOX);
         let conn_id = ConnId(self.next_conn_id.fetch_add(1, Ordering::Relaxed));
-        let _ = self.cmd_tx.send(RoomCommand::Attach { player_id, username, conn_id, sender });
+        let _ = self.cmd_tx.send(RoomCommand::Attach { player_id, username, key, conn_id, sender });
         (conn_id, rx)
     }
 
     /// The room as `player_id` (or anyone, if `None`) would find it; `None` if it has closed.
-    pub async fn preview(&self, player_id: Option<PlayerId>) -> Option<InvitePreview> {
+    pub async fn preview(&self, player_id: Option<PlayerId>, key: Option<String>) -> Option<InvitePreview> {
         let (reply, rx) = oneshot::channel();
-        self.cmd_tx.send(RoomCommand::Preview { player_id, reply }).ok()?;
+        self.cmd_tx.send(RoomCommand::Preview { player_id, key, reply }).ok()?;
         rx.await.ok()
     }
 
@@ -118,8 +118,8 @@ mod unit_tests {
         let (cmd_tx, mut cmd_rx) = mpsc::unbounded_channel();
         let handle = RoomHandle::new_with_tx(cmd_tx);
 
-        let (first, _rx) = handle.attach(id(99), "Joe".into());
-        let (second, _rx) = handle.attach(id(99), "Joe".into());
+        let (first, _rx) = handle.attach(id(99), "Joe".into(), None);
+        let (second, _rx) = handle.attach(id(99), "Joe".into(), None);
         assert_ne!(first, second, "every socket gets its own id");
 
         match cmd_rx.recv().await.unwrap() {

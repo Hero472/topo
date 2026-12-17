@@ -1,11 +1,38 @@
-//! A spectator may take a free seat only if the seated player allows it.
+//! A spectator may take a free seat only if the seated player allows it. So may a visitor
+//! who has only the code of a private room: they knock, and wait outside until let in.
 
 use log::info;
 
 use crate::core::player::PlayerId;
-use crate::infrastructure::{error::ErrorCode, message::ReplyError, server_event::ServerEvent};
+use crate::infrastructure::{error::ErrorCode, message::{ReplyError, ServerMsg, close_code}, server_event::ServerEvent};
 
-use super::{room_phase::{Phase, lobby}, state::Room};
+use super::{room_phase::{Phase, lobby}, seat::{Conn, Watcher}, state::Room};
+
+/// Most visitors waiting at a room's door at once.
+const MAX_KNOCKING: usize = 20;
+
+/// A visitor with only the code asks the host to let them into a private lobby. They see
+/// nothing of the room until then. Returns the socket this one replaces, if any.
+pub fn knock(room: &mut Room, player_id: PlayerId, name: String, conn: Conn) -> Option<Conn> {
+    let old = room.remove_visitor(player_id).map(|watcher| watcher.conn);
+    if room.knocking.len() >= MAX_KNOCKING {
+        let _ = conn.tx.try_send(ServerMsg::Close { code: close_code::ROOM_FULL, reason: "Too many people are waiting" });
+        return old;
+    }
+    room.knocking.insert(player_id, Watcher { name: name.clone(), conn });
+    room.send_to(player_id, ServerEvent::Knocking);
+    ask(room, player_id, name);
+    old
+}
+
+/// Adds a seat request and tells the seated players.
+fn ask(room: &mut Room, player_id: PlayerId, name: String) {
+    room.seat_requests.push(player_id);
+    let event = ServerEvent::SeatRequested { player_id, name };
+    for seat in room.seats.iter().flatten() {
+        room.send_to(seat.player_id, event.clone());
+    }
+}
 
 /// A spectator asks for the free seat. With nobody seated to ask, they get it straight away.
 pub fn request(room: &mut Room, phase: &Phase, player_id: PlayerId) -> Result<Option<Phase>, ReplyError> {
@@ -23,11 +50,8 @@ pub fn request(room: &mut Room, phase: &Phase, player_id: PlayerId) -> Result<Op
         return Ok(None);
     }
     if !room.seat_requests.contains(&player_id) {
-        let event = ServerEvent::SeatRequested { player_id, name: watcher.name.clone() };
-        room.seat_requests.push(player_id);
-        for seat in room.seats.iter().flatten() {
-            room.send_to(seat.player_id, event.clone());
-        }
+        let name = watcher.name.clone();
+        ask(room, player_id, name);
     }
     Ok(None)
 }
@@ -49,6 +73,9 @@ pub fn answer(
     room.seat_requests.remove(pos);
     if !accept {
         room.send_to(requester, ServerEvent::SeatRequestDeclined);
+        if let Some(knocker) = room.knocking.remove(&requester) {
+            let _ = knocker.conn.tx.try_send(ServerMsg::Close { code: close_code::TURNED_AWAY, reason: "The host did not let you in" });
+        }
         return Ok(None);
     }
     if !seat_free(room, phase) {
@@ -63,10 +90,10 @@ fn seat_free(room: &Room, phase: &Phase) -> bool {
     matches!(phase, Phase::Lobby | Phase::Over(_)) && room.seated_count() < 2
 }
 
-/// Moves a spectator into the free seat; they get a new welcome as a player.
+/// Moves a spectator or knocking visitor into the free seat; they get a new welcome as a player.
 fn take_seat(room: &mut Room, phase: &Phase, player_id: PlayerId) {
-    let watcher = room.remove_spectator(player_id).expect("a spectator");
-    info!("Spectator {:?} takes the free seat", player_id);
+    let watcher = room.remove_visitor(player_id).expect("a visitor");
+    info!("Visitor {:?} takes the free seat", player_id);
     lobby::join(room, player_id, watcher.name, watcher.conn);
     room.welcome(phase, player_id);
 }

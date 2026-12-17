@@ -19,6 +19,10 @@ host: PlayerIdx | null, seats: [SeatView | null, SeatView | null], spectators: n
  */
 seat_requests: Array<SeatRequestView>, 
 /**
+ * The invite link's key, shown only to the host: `/join/{code}#k={key}` seats its holder.
+ */
+invite_key?: string, 
+/**
  * Recent chat lines this viewer may see, oldest first.
  */
 chat: Array<ChatLine>, } & ({ "phase": "lobby" } | { "phase": "countdown", starts_at: number, } | { "phase": "playing", game: GameView, } | { "phase": "over", winner: PlayerIdx, reason: string, rematch: [boolean, boolean], });

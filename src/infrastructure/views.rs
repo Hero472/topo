@@ -32,6 +32,10 @@ pub struct RoomView {
     pub spectators: usize,
     /// Spectators asking for the free seat. Only shown to seated players.
     pub seat_requests: Vec<SeatRequestView>,
+    /// The invite link's key, shown only to the host: `/join/{code}#k={key}` seats its holder.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub invite_key: Option<String>,
     /// Recent chat lines this viewer may see, oldest first.
     pub chat: Vec<ChatLine>,
     #[serde(flatten)]
