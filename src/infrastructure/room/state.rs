@@ -346,6 +346,10 @@ impl Room {
                 self.cancel_grace(player_id);
                 return self.leave(phase, player_id, LeaveReason::Left);
             }
+            Request::Lobby(LobbyAction::Resync) => {
+                self.welcome(phase, player_id);
+                Ok(None)
+            }
             Request::Lobby(LobbyAction::PlayerReady) => lobby::ready(self, phase, player_id),
             Request::Lobby(LobbyAction::PlayAgain) => match phase {
                 Phase::Over(over) => over::play_again(self, over, player_id),

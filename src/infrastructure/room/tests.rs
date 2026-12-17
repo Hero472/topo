@@ -17,7 +17,8 @@ use crate::infrastructure::room::room_actor::room_actor;
 use crate::infrastructure::room::room_command::{LobbyAction, Request, RoomCommand};
 use crate::infrastructure::room::seat::{ConnId, JoinStatus, OUTBOX};
 use crate::infrastructure::server_event::ServerEvent;
-use crate::infrastructure::views::{CardView, PhaseView, RoomView, You};
+use crate::infrastructure::clock::now_ms;
+use crate::infrastructure::views::{CardView, PhaseView, RoomView, You, Zone};
 
 const TURN: u64 = 60;
 /// Grace period while playing.
@@ -179,7 +180,7 @@ async fn playing(allow_spectators: bool) -> (TestRoom, Client, Client) {
     room.ready(&alice, &bob).await;
     sleep(Duration::from_secs(3)).await; // the start countdown
     settle().await;
-    assert!(alice.events().iter().any(|e| matches!(e, ServerEvent::GameStarted { game } if game.turn == PlayerIdx(0))));
+    assert!(alice.events().iter().any(|e| matches!(e, ServerEvent::GameStarted { game } if game.turn.seat == PlayerIdx(0))));
     bob.events();
     (room, alice, bob)
 }
@@ -188,11 +189,28 @@ fn has(events: &[ServerEvent], pred: impl Fn(&ServerEvent) -> bool) -> bool {
     events.iter().any(pred)
 }
 
-fn timed_out(events: &[ServerEvent]) -> Option<PlayerId> {
+/// The seat whose turn timed out, if one did.
+fn timed_out(events: &[ServerEvent]) -> Option<PlayerIdx> {
     events.iter().find_map(|e| match e {
-        ServerEvent::TurnEnded { timed_out_player_id, .. } => *timed_out_player_id,
+        ServerEvent::Turn { seat, timed_out: true, .. } => Some(PlayerIdx(1 - seat.as_usize())),
         _ => None,
     })
+}
+
+/// The seat whose turn started, if one did.
+fn turn_started(events: &[ServerEvent]) -> Option<PlayerIdx> {
+    events.iter().find_map(|e| match e {
+        ServerEvent::Turn { seat, .. } => Some(*seat),
+        _ => None,
+    })
+}
+
+/// The cards dealt into a hand, as this client saw them.
+fn dealt(events: &[ServerEvent]) -> Vec<CardView> {
+    events.iter().filter_map(|e| match e {
+        ServerEvent::CardMoved { from: Zone::Dealer, card, .. } => Some(*card),
+        _ => None,
+    }).collect()
 }
 
 fn game_over(events: &[ServerEvent]) -> Option<(PlayerIdx, String)> {
@@ -211,7 +229,8 @@ fn welcome(events: &[ServerEvent]) -> Option<(You, RoomView)> {
 
 fn turn_seconds_remaining(room: &RoomView) -> Option<Seconds> {
     match &room.phase {
-        PhaseView::Playing { game } => Some(game.turn_seconds_remaining),
+        // The paused test clock doesn't move the wall clock, so "now" is the welcome's time.
+        PhaseView::Playing { game } => Some(Seconds(game.turn.ends_at.saturating_sub(now_ms()).div_ceil(1000))),
         _ => None,
     }
 }
@@ -250,7 +269,7 @@ async fn a_second_tab_takes_over_the_seat() {
 
     alice.events();
     assert_eq!(alice.closed, Some(close_code::REPLACED), "the old tab is told to close");
-    assert!(has(&alice_tab.events(), |e| matches!(e, ServerEvent::Welcome { .. } | ServerEvent::Sync { .. })));
+    assert!(has(&alice_tab.events(), |e| matches!(e, ServerEvent::Welcome { .. })));
     assert_eq!(room.check_join(id(2)).await, JoinStatus::New, "the second seat is still free");
 }
 
@@ -373,7 +392,7 @@ async fn reconnect_during_countdown_gets_a_snapshot() {
     assert_eq!(room.check_join(alice.id).await, JoinStatus::Returning);
     let mut alice = room.reconnect(alice.id, 11).await;
 
-    assert!(has(&alice.events(), |e| matches!(e, ServerEvent::Welcome { .. } | ServerEvent::Sync { .. })));
+    assert!(has(&alice.events(), |e| matches!(e, ServerEvent::Welcome { .. })));
 }
 
 // ── Playing: moves ──
@@ -385,10 +404,12 @@ async fn draw_refills_only_the_drawers_hand() {
     room.act(&alice, Action::Draw);
     settle().await;
 
-    assert!(has(&alice.events(), |e| matches!(e, ServerEvent::HandRefill { .. })));
-    let bob_events = bob.events();
-    assert!(!has(&bob_events, |e| matches!(e, ServerEvent::HandRefill { .. })));
-    assert!(has(&bob_events, |e| matches!(e, ServerEvent::OpponentUpdate { .. })));
+    let alice_saw = dealt(&alice.events());
+    let bob_saw = dealt(&bob.events());
+    assert!(!alice_saw.is_empty());
+    assert!(alice_saw.iter().all(|c| !is_back(c)), "the drawer sees the cards");
+    assert_eq!(bob_saw.len(), alice_saw.len());
+    assert!(bob_saw.iter().all(is_back), "the opponent sees backs");
 }
 
 #[tokio::test(start_paused = true)]
@@ -410,7 +431,7 @@ async fn second_draw_in_a_turn_is_rejected() {
     settle().await;
 
     let events = alice.events();
-    assert_eq!(events.iter().filter(|e| matches!(e, ServerEvent::HandRefill { .. })).count(), 1);
+    assert_eq!(events.iter().filter(|e| matches!(e, ServerEvent::DealerUpdated { .. })).count(), 1);
     assert_eq!(alice.rejection(), Some(ErrorCode::InvalidMove));
 }
 
@@ -433,16 +454,20 @@ async fn turns_alternate_with_move_to_side() {
     room.act(&alice, Action::MoveToSide { hand_idx: HandIdx(0), stack_idx: StackIdx(3) });
     settle().await;
     for events in [alice.events(), bob.events()] {
-        assert!(has(&events, |e| matches!(e, ServerEvent::TurnEnded { next_player_idx: PlayerIdx(1), timed_out_player_id: None, .. })));
-        assert!(has(&events, |e| matches!(e, ServerEvent::CardPlacedOnSide { .. })));
-        assert!(has(&events, |e| matches!(e, ServerEvent::Welcome { .. } | ServerEvent::Sync { .. })));
+        assert!(has(&events, |e| matches!(e, ServerEvent::Turn { seat: PlayerIdx(1), number: 2, timed_out: false, .. })));
+        let to_side = |e: &ServerEvent| matches!(e, ServerEvent::CardMoved {
+            from: Zone::Hand { seat: PlayerIdx(0), index: 0 },
+            to: Zone::Side { seat: PlayerIdx(0), stack: StackIdx(3) },
+            card: CardView::Face(_),
+        });
+        assert!(has(&events, to_side));
     }
 
     room.act(&bob, Action::Draw);
     room.act(&bob, Action::MoveToSide { hand_idx: HandIdx(2), stack_idx: StackIdx(0) });
     settle().await;
     for events in [alice.events(), bob.events()] {
-        assert!(has(&events, |e| matches!(e, ServerEvent::TurnEnded { next_player_idx: PlayerIdx(0), .. })));
+        assert_eq!(turn_started(&events), Some(PlayerIdx(0)));
     }
 }
 
@@ -454,7 +479,7 @@ async fn a_closed_connection_does_not_break_the_room() {
     room.act(&alice, Action::Draw);
     settle().await;
 
-    assert!(has(&alice.events(), |e| matches!(e, ServerEvent::HandRefill { .. })));
+    assert!(!dealt(&alice.events()).is_empty());
 }
 
 // ── Playing: turn clock ──
@@ -468,15 +493,14 @@ async fn turn_times_out_and_passes_to_the_other_player() {
 
     sleep(Duration::from_secs(2)).await;
     for events in [alice.events(), bob.events()] {
-        assert!(has(&events, |e| matches!(e, ServerEvent::TurnEnded { next_player_idx: PlayerIdx(1), .. })));
-        assert_eq!(timed_out(&events), Some(alice.id));
-        assert!(has(&events, |e| matches!(e, ServerEvent::Welcome { .. } | ServerEvent::Sync { .. })));
+        assert_eq!(turn_started(&events), Some(PlayerIdx(1)));
+        assert_eq!(timed_out(&events), Some(PlayerIdx(0)));
     }
 
     sleep(Duration::from_secs(TURN)).await;
     let events = alice.events();
-    assert!(has(&events, |e| matches!(e, ServerEvent::TurnEnded { next_player_idx: PlayerIdx(0), .. })));
-    assert_eq!(timed_out(&events), Some(bob.id));
+    assert_eq!(turn_started(&events), Some(PlayerIdx(0)));
+    assert_eq!(timed_out(&events), Some(PlayerIdx(1)));
 }
 
 #[tokio::test(start_paused = true)]
@@ -488,7 +512,7 @@ async fn turn_still_times_out_after_a_move() {
     assert_eq!(timed_out(&alice.events()), None);
 
     sleep(Duration::from_secs(2)).await;
-    assert_eq!(timed_out(&alice.events()), Some(alice.id));
+    assert_eq!(timed_out(&alice.events()), Some(PlayerIdx(0)));
 }
 
 #[tokio::test(start_paused = true)]
@@ -505,7 +529,7 @@ async fn turn_clock_keeps_running_while_disconnected() {
 
     // 60 s after the turn started, not 60 s after the reconnect.
     sleep(Duration::from_secs(31)).await;
-    assert_eq!(timed_out(&bob.events()), Some(alice.id));
+    assert_eq!(timed_out(&bob.events()), Some(PlayerIdx(0)));
 }
 
 #[tokio::test(start_paused = true)]
@@ -652,7 +676,7 @@ async fn a_request_gets_one_reply_after_its_events() {
     settle().await;
 
     let msgs = alice.messages();
-    assert!(matches!(msgs.first(), Some(ServerMsg::Event { event: ServerEvent::HandRefill { .. } })));
+    assert!(matches!(msgs.first(), Some(ServerMsg::Event { event: ServerEvent::CardMoved { from: Zone::Dealer, .. } })));
     assert_eq!(replies(&msgs), vec![&Reply { req_id: Some(1), ok: true, error: None }]);
     assert!(matches!(msgs.last(), Some(ServerMsg::Reply(_))), "the reply comes last");
 }
@@ -773,7 +797,7 @@ async fn spectators_are_off_by_default() {
 
 #[tokio::test(start_paused = true)]
 async fn spectator_sees_public_events_but_cannot_play() {
-    let (room, _alice, _bob) = playing(true).await;
+    let (room, alice, _bob) = playing(true).await;
     assert_eq!(room.check_join(id(3)).await, JoinStatus::Spectator);
     let mut charlie = room.connect(id(3), 3);
 
@@ -781,10 +805,25 @@ async fn spectator_sees_public_events_but_cannot_play() {
     settle().await;
     assert_eq!(charlie.rejection(), Some(ErrorCode::NotAPlayer));
 
+    room.act(&alice, Action::Draw);
+    settle().await;
+    let seen = dealt(&charlie.events());
+    assert!(!seen.is_empty() && seen.iter().all(is_back), "a spectator sees dealt cards face down");
+
     sleep(Duration::from_secs(TURN + 1)).await;
-    let events = charlie.events();
-    assert!(timed_out(&events).is_some(), "public events reach spectators");
-    assert!(!has(&events, |e| matches!(e, ServerEvent::HandRefill { .. })), "private events don't");
+    assert!(timed_out(&charlie.events()).is_some(), "public events reach spectators");
+}
+
+#[tokio::test(start_paused = true)]
+async fn resync_sends_the_welcome_again() {
+    let (room, mut alice, _bob) = playing(false).await;
+
+    room.request(alice.id, Some(3), Request::Lobby(LobbyAction::Resync));
+    settle().await;
+
+    let msgs = alice.messages();
+    assert!(matches!(msgs.first(), Some(ServerMsg::Event { event: ServerEvent::Welcome { .. } })));
+    assert_eq!(replies(&msgs), vec![&Reply { req_id: Some(3), ok: true, error: None }]);
 }
 
 fn is_back(card: &CardView) -> bool {

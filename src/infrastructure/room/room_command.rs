@@ -9,7 +9,9 @@ use tokio::sync::oneshot;
 pub enum LobbyAction {
     PlayerReady,
     PlayAgain,
-    Leave
+    Leave,
+    /// Send me the whole room again (a new `welcome`), e.g. after the client got confused.
+    Resync,
 }
 
 /// Anything a client may ask of its room. Each one gets exactly one reply.

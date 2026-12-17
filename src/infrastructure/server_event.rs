@@ -1,14 +1,10 @@
 use serde::Serialize;
 
 use crate::{
-    core::{
-        game::{card::Card, state::Seconds},
-        game_index::{ScaleIdx, StackIdx},
-        player::{PlayerId, PlayerIdx},
-    },
+    core::{game_index::ScaleIdx, player::PlayerIdx},
     infrastructure::{
         clock::UnixMs,
-        views::{GameView, PersonalPileView, RoomView, You},
+        views::{CardView, DealerView, GameView, PersonalPileView, RoomView, You, Zone},
     },
 };
 
@@ -38,62 +34,23 @@ pub enum ServerEvent {
     /// Both players are ready; the game starts at `starts_at`.
     Countdown { starts_at: UnixMs },
     GameStarted { game: GameView },
-    /// The whole game again, as this viewer sees it, after every turn.
-    Sync { game: GameView },
     GameOver { winner: PlayerIdx, reason: String },
     RematchRequested { seat: PlayerIdx },
 
-    // ── Game moves ──
-    /// Private: the cards the player drew.
-    HandRefill {
-        player_id: PlayerId,
-        player_idx: PlayerIdx,
-        cards: Vec<Card>,
-        turn_seconds_remaining: Seconds,
-    },
-    /// Public: the personal pile changed and its next card shows.
-    PersonalPileUpdated {
-        player_id: PlayerId,
-        player_idx: PlayerIdx,
-        personal_view: PersonalPileView,
-    },
-    /// Public: a card was placed onto a scale.
-    CardPlayedOnScale {
-        player_id: PlayerId,
-        player_idx: PlayerIdx,
-        card: Card,
-        scale_idx: ScaleIdx,
-        completed: bool,
-        turn_seconds_remaining: Seconds,
-    },
-    /// Public: a card was placed onto a side stack.
-    CardPlacedOnSide {
-        player_id: PlayerId,
-        player_idx: PlayerIdx,
-        card: Card,
-        stack_idx: StackIdx,
-        turn_seconds_remaining: Seconds,
-    },
-    ScaleCompleted {
-        scale_idx: ScaleIdx,
-        by_player_id: PlayerId,
-        by_player_idx: PlayerIdx,
-    },
-    /// To the opponent: the acting player's visible state changed.
-    OpponentUpdate {
-        player_id: PlayerId,
-        player_idx: PlayerIdx,
-        personal_count: usize,
-        personal_top: Option<Card>,
-        hand: Vec<Card>,
-        side: [Vec<Card>; 4],
-        turn_seconds_remaining: Seconds,
-    },
-    TurnEnded {
-        next_player_id: PlayerId,
-        next_player_idx: PlayerIdx,
-        turn_seconds: Seconds,
-        timed_out_player_id: Option<PlayerId>,
-        timed_out_player_idx: Option<PlayerIdx>,
+    // ── Game ──
+    /// One card moved. A card dealt into a hand is face up only for that hand's owner.
+    CardMoved { from: Zone, to: Zone, card: CardView },
+    /// The scale took its last card and was cleared to the discard pile.
+    ScaleCompleted { scale: ScaleIdx },
+    /// A personal pile lost its top card: the next one shows.
+    PersonalPileUpdated { seat: PlayerIdx, pile: PersonalPileView },
+    /// Cards were drawn: the dealer's count and preview changed.
+    DealerUpdated { dealer: DealerView },
+    /// A new turn began, because the last one ended or `timed_out`.
+    Turn {
+        seat: PlayerIdx,
+        number: u32,
+        ends_at: UnixMs,
+        timed_out: bool,
     },
 }

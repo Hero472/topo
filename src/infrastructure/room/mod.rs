@@ -5,7 +5,7 @@ pub mod room_registry;
 pub mod room_phase;
 pub mod seat;
 pub mod state;
-pub mod utils;
+pub mod moves;
 
 #[cfg(test)]
 mod tests;

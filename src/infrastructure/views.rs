@@ -5,6 +5,7 @@ use serde::Serialize;
 
 use crate::core::{
     game::{board::PlayerBoard, card::Card, deck::DeckColor, scale::Scale, state::{GameState, Seconds}},
+    game_index::{ScaleIdx, StackIdx},
     player::{PlayerId, PlayerIdx},
 };
 use crate::infrastructure::clock::UnixMs;
@@ -60,8 +61,26 @@ pub struct GameView {
     pub boards: Vec<BoardView>,
     pub scales: Vec<Option<Scale>>,
     pub dealer: DealerView,
-    pub turn: PlayerIdx,
-    pub turn_seconds_remaining: Seconds,
+    pub turn: TurnView,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
+pub struct TurnView {
+    pub seat: PlayerIdx,
+    /// Counts up from 1, so an event for an older turn can be told apart.
+    pub number: u32,
+    pub ends_at: UnixMs,
+}
+
+/// Where a card is. Hand indexes are positions at the time of the move.
+#[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
+#[serde(tag = "zone", rename_all = "snake_case")]
+pub enum Zone {
+    Dealer,
+    Hand { seat: PlayerIdx, index: usize },
+    Personal { seat: PlayerIdx },
+    Side { seat: PlayerIdx, stack: StackIdx },
+    Scale { scale: ScaleIdx },
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -102,19 +121,16 @@ impl CardView {
 }
 
 /// The game as `viewer` sees it: `None` is a spectator.
-pub fn game_view(game: &GameState, viewer: Option<PlayerIdx>, turn_seconds_remaining: Seconds) -> GameView {
+pub fn game_view(game: &GameState, viewer: Option<PlayerIdx>, turn: TurnView) -> GameView {
     let mut boards: Vec<BoardView> = game.players().iter().map(|board| board_view(board, viewer)).collect();
     boards.sort_by_key(|b| b.seat.as_usize());
-    let draw_pile = &game.card_dealer().draw_pile;
-    GameView {
-        boards,
-        scales: game.scale_manager().scales.to_vec(),
-        dealer: DealerView {
-            count: game.card_dealer().remaining(),
-            preview: draw_pile.iter().rev().take(DEALER_PREVIEW_SIZE).map(|card| card.deck).collect(),
-        },
-        turn: game.current_turn(),
-        turn_seconds_remaining,
+    GameView { boards, scales: game.scale_manager().scales.to_vec(), dealer: dealer_view(game), turn }
+}
+
+pub fn dealer_view(game: &GameState) -> DealerView {
+    DealerView {
+        count: game.card_dealer().remaining(),
+        preview: game.card_dealer().draw_pile.iter().rev().take(DEALER_PREVIEW_SIZE).map(|card| card.deck).collect(),
     }
 }
 
@@ -142,6 +158,8 @@ mod tests {
 
     use super::*;
     use crate::core::game::{card::Suit, dealer::CardDealer, state::state_types::Seed};
+
+    const TURN: TurnView = TurnView { seat: PlayerIdx(0), number: 1, ends_at: 1_000 };
 
     fn card(deck: DeckColor, value: u8) -> Card {
         Card { deck, suit: Suit::Clubs, value }
@@ -173,7 +191,7 @@ mod tests {
 
     #[test]
     fn a_player_sees_their_own_hand_and_the_backs_of_the_other() {
-        let view = game_view(&game(), Some(PlayerIdx(0)), Seconds(30));
+        let view = game_view(&game(), Some(PlayerIdx(0)), TURN);
         assert_eq!(hands(&view), vec![
             vec![CardView::Face(card(DeckColor::Red, 5))],
             vec![CardView::Back { deck: DeckColor::Blue }],
@@ -182,7 +200,7 @@ mod tests {
 
     #[test]
     fn a_spectator_sees_only_backs() {
-        let view = game_view(&game(), None, Seconds(30));
+        let view = game_view(&game(), None, TURN);
         assert_eq!(hands(&view), vec![
             vec![CardView::Back { deck: DeckColor::Red }],
             vec![CardView::Back { deck: DeckColor::Blue }],
@@ -191,7 +209,7 @@ mod tests {
 
     #[test]
     fn boards_are_in_seat_order_with_public_piles() {
-        let view = game_view(&game(), None, Seconds(12));
+        let view = game_view(&game(), None, TURN);
         assert_eq!(view.boards.iter().map(|b| b.seat).collect::<Vec<_>>(), vec![PlayerIdx(0), PlayerIdx(1)]);
 
         let personal = &view.boards[0].personal;
@@ -202,7 +220,14 @@ mod tests {
         assert_eq!(view.dealer.count, 10);
         assert_eq!(view.dealer.preview[0], DeckColor::Red);
         assert_eq!(view.dealer.preview.len(), DEALER_PREVIEW_SIZE);
-        assert_eq!((view.turn, view.turn_seconds_remaining), (PlayerIdx(0), Seconds(12)));
+        assert_eq!(view.turn, TURN);
+    }
+
+    #[test]
+    fn zones_are_tagged() {
+        let zone = Zone::Hand { seat: PlayerIdx(1), index: 2 };
+        assert_eq!(serde_json::to_value(zone).unwrap(), json!({ "zone": "hand", "seat": 1, "index": 2 }));
+        assert_eq!(serde_json::to_value(Zone::Dealer).unwrap(), json!({ "zone": "dealer" }));
     }
 
     #[test]
