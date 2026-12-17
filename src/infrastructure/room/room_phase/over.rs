@@ -98,20 +98,11 @@ impl OverPhase {
         fresh_state.start_game();
 
         for (&player_id, &player_idx) in &self.participants {
-            if let Some(board) = fresh_state
-                .players
-                .iter_mut()
-                .find(|board| board.player_idx == player_idx)
-            {
-                board.player_id = Some(player_id);
-
-                if let Some(pinfo) = players.get(&player_id) {
-                    board.username = pinfo.username.clone();
-                }
-            }
+            let username = players.get(&player_id).map(|p| p.username.clone()).unwrap_or_default();
+            fresh_state.assign_player(player_idx, player_id, username);
         }
 
-        let starter_idx = fresh_state.current_turn;
+        let starter_idx = fresh_state.current_turn();
 
         let starter_id = self
             .participants

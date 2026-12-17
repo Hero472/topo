@@ -88,17 +88,10 @@ impl LobbyPhase {
         new_state.start_game(); // Starter idx can be either 0 or 1
  
         for (&pid, pinfo) in players.iter() {
-            if let Some(board) = new_state
-                .players
-                .iter_mut()
-                .find(|b| b.player_idx == pinfo.player_idx)
-            {
-                board.player_id = Some(pid);
-                board.username = pinfo.username.clone();
-            }
+            new_state.assign_player(pinfo.player_idx, pid, pinfo.username.clone());
         }
  
-        let starter_idx = new_state.current_turn;
+        let starter_idx = new_state.current_turn();
         let starter_id = players
             .iter()
             .find(|(_, pinfo)| pinfo.player_idx == starter_idx)

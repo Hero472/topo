@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 use crate::core::{
     game::{
         actions::{Action, IndexKind, MoveError, MoveSuccess, TurnPhase, move_result::MoveResult}, board::PlayerBoard, card::Card, dealer::CardDealer, scale::ScaleManager, state::{Seconds, state_types::Seed},
-    }, game_id::GameId, game_index::ScaleIdx, player::PlayerIdx
+    }, game_id::GameId, game_index::ScaleIdx, player::{PlayerId, PlayerIdx}
 };
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -16,16 +16,15 @@ pub enum GamePhase {
 
 #[derive(Debug)]
 pub struct GameState {
-    pub game_id: GameId,
-    pub phase: GamePhase,
-    pub players: Vec<PlayerBoard>,
-    pub card_dealer: CardDealer,
-    pub scale_manager: ScaleManager,
-    pub current_turn: PlayerIdx,
-    pub turn_phase: TurnPhase,
-    pub turn_seconds: Seconds,
-    pub play_time: Seconds,
-    pub seed: Seed,
+    game_id: GameId,
+    phase: GamePhase,
+    players: Vec<PlayerBoard>,
+    card_dealer: CardDealer,
+    scale_manager: ScaleManager,
+    current_turn: PlayerIdx,
+    turn_phase: TurnPhase,
+    turn_seconds: Seconds,
+    seed: Seed,
 }
 
 
@@ -64,7 +63,6 @@ impl GameState {
             current_turn: PlayerIdx(0),
             turn_phase: TurnPhase::Draw,
             turn_seconds,
-            play_time: Seconds(0),
             seed,
         }
     }
@@ -85,12 +83,45 @@ impl GameState {
             current_turn,
             turn_phase: TurnPhase::Draw,
             turn_seconds,
-            play_time: Seconds(0),
             seed: Seed(0),
         }
     }
 
     // ── Player management ─────────────────────────────────────
+
+    // ── Read access ───────────────────────────────────────────
+
+    pub fn game_id(&self) -> &GameId {
+        &self.game_id
+    }
+
+    pub fn players(&self) -> &[PlayerBoard] {
+        &self.players
+    }
+
+    pub fn current_turn(&self) -> PlayerIdx {
+        self.current_turn
+    }
+
+    pub fn turn_seconds(&self) -> Seconds {
+        self.turn_seconds
+    }
+
+    pub fn card_dealer(&self) -> &CardDealer {
+        &self.card_dealer
+    }
+
+    pub fn scale_manager(&self) -> &ScaleManager {
+        &self.scale_manager
+    }
+
+    /// Links a connected player to the board at `player_idx`.
+    pub fn assign_player(&mut self, player_idx: PlayerIdx, player_id: PlayerId, username: String) {
+        if let Some(board) = self.players.iter_mut().find(|b| b.player_idx == player_idx) {
+            board.player_id = Some(player_id);
+            board.username = username;
+        }
+    }
 
     pub fn player(&self, idx: PlayerIdx) -> Option<&PlayerBoard> {
         self.players.iter().find(|p| p.player_idx == idx)

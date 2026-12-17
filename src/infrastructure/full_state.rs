@@ -43,7 +43,7 @@ pub fn build_full_state(
 ) -> Option<ServerEvent> {
 
     let your_board_state = game_state
-        .players
+        .players()
         .iter()
         .find(|p| p.player_idx == player_idx)?;
 
@@ -68,7 +68,7 @@ pub fn build_full_state(
     };
 
     let opponent = game_state
-        .players
+        .players()
         .iter()
         .find(|p| p.player_idx != player_idx)
         .map(|opp| OpponentView {
@@ -89,7 +89,7 @@ pub fn build_full_state(
         });
 
     let dealer_preview = game_state
-        .card_dealer
+        .card_dealer()
         .draw_pile
         .iter()
         .rev()
@@ -98,15 +98,15 @@ pub fn build_full_state(
         .collect();
 
     let scales = game_state
-        .scale_manager
+        .scale_manager()
         .scales
         .iter()
         .cloned()
         .collect();
 
     let is_your_turn = game_state
-        .players
-        .get(game_state.current_turn.as_usize())
+        .players()
+        .get(game_state.current_turn().as_usize())
         .map(|p| p.player_idx)
         .unwrap_or(PlayerIdx(0))
         == player_idx;
@@ -121,8 +121,8 @@ pub fn build_full_state(
                 opponent,
                 scales,
                 dealer_preview,
-                dealer_count: game_state.card_dealer.draw_pile.remaining(),
-                turn_seconds_remaining: game_state.turn_seconds,
+                dealer_count: game_state.card_dealer().remaining(),
+                turn_seconds_remaining: game_state.turn_seconds(),
             },
         },
     })
