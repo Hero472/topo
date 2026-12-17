@@ -182,10 +182,10 @@ pub async fn ws_handler(
                                         Some((req_id, ReplyError::new(ErrorCode::BadMessage, e.to_string())))
                                     }
                                 };
-                                if let Some((req_id, error)) = reply {
-                                    if !send(&mut session, &mut seq, &ServerMsg::reply(req_id, Err(error))).await {
-                                        break;
-                                    }
+                                if let Some((req_id, error)) = reply
+                                    && !send(&mut session, &mut seq, &ServerMsg::reply(req_id, Err(error))).await
+                                {
+                                    break;
                                 }
                             }
                             Message::Ping(bytes) => {

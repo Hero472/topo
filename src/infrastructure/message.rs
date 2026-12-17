@@ -12,6 +12,7 @@ pub type ReqId = u64;
 /// What the server sends on a socket: something happened, or the answer to a request.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
+#[allow(clippy::large_enum_variant)] // Nearly every message is an event; boxing them would cost more.
 pub enum ServerMsg {
     Event { event: ServerEvent },
     Reply(Reply),
