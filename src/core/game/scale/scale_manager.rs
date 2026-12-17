@@ -30,6 +30,11 @@ impl ScaleManager {
             None => false,
         }
     }
+    /// Whether `card` can go on any scale, or open one if it is an Ace.
+    pub fn fits_anywhere(&self, card: &Card) -> bool {
+        (0..MAX_SCALES).any(|idx| self.can_place_on_scale(ScaleIdx(idx), card))
+    }
+
     /// Player wants to place a card on an existing scale.
     pub fn place_on_scale(
         &mut self,

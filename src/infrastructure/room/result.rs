@@ -33,6 +33,8 @@ pub enum EndReason {
     OpponentGone,
     /// The loser let 3 of their turns in a row run out.
     MissedTurns,
+    /// Neither player could do anything: a draw.
+    NoMovesLeft,
 }
 
 #[cfg_attr(test, derive(ts_rs::TS), ts(export))]

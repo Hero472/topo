@@ -50,6 +50,11 @@ impl CardDealer {
         self.discard_pile.extend(cards);
     }
 
+    /// Nothing left to draw: the draw pile is empty and there is no discard to refill it.
+    pub fn is_out(&self) -> bool {
+        self.draw_pile.remaining() == 0 && self.discard_pile.is_empty()
+    }
+
     /// Number of cards still in the draw pile.
     pub fn remaining(&self) -> usize {
         self.draw_pile.remaining()

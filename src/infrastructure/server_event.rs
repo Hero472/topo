@@ -67,11 +67,24 @@ pub enum ServerEvent {
     PersonalPileUpdated { seat: PlayerIdx, pile: PersonalPileView },
     /// Cards were drawn: the dealer's count and preview changed.
     DealerUpdated { dealer: DealerView },
-    /// A new turn began, because the last one ended or `timed_out`.
+    /// A new turn began. `ended_by` says how the last one ended.
     Turn {
         seat: PlayerIdx,
         number: u32,
         ends_at: UnixMs,
-        timed_out: bool,
+        ended_by: TurnEnd,
     },
+}
+
+/// How a turn ended.
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+#[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum TurnEnd {
+    /// The player moved a card to a side stack.
+    Move,
+    /// The turn's time ran out.
+    Timeout,
+    /// The player could do nothing at all, so the turn was skipped.
+    Stuck,
 }

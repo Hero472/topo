@@ -20,7 +20,7 @@ use crate::infrastructure::{
     error::ErrorCode,
     message::{ClientMsg, Envelope, ReplyError, ServerMsg},
     room::{chat::Reaction, result::{EndReason, GameResult, PlayerStats, Score}, room_command::{LobbyAction, Request}, settings::RoomSettings},
-    server_event::ServerEvent,
+    server_event::{ServerEvent, TurnEnd},
     views::{
         CardView, ChatLine, PersonalPileView, PhaseView, RoomView, SeatView, TurnView, You, Zone,
         dealer_view, final_view, game_view,
@@ -122,7 +122,7 @@ fn server_messages() -> Vec<(&'static str, ServerMsg)> {
         }),
         event("scale_completed", ServerEvent::ScaleCompleted { scale: ScaleIdx(2) }),
         event("dealer_updated", ServerEvent::DealerUpdated { dealer: dealer_view(&game) }),
-        event("turn", ServerEvent::Turn { seat: BOB, number: 2, ends_at: NOW + 60_000, timed_out: false }),
+        event("turn", ServerEvent::Turn { seat: BOB, number: 2, ends_at: NOW + 60_000, ended_by: TurnEnd::Move }),
         event("game_over", ServerEvent::GameOver { result: GameResult {
             winner: Some(ALICE),
             reason: EndReason::Cleared,

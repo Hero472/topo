@@ -12,7 +12,7 @@ use crate::infrastructure::message::ReplyError;
 use crate::infrastructure::room::moves;
 use crate::infrastructure::room::result::{EndReason, GameResult, PlayerStats};
 use crate::infrastructure::room::state::{LeaveReason, Room};
-use crate::infrastructure::server_event::ServerEvent;
+use crate::infrastructure::server_event::{ServerEvent, TurnEnd};
 use crate::infrastructure::views::{GameView, TurnView, final_view, game_view};
 
 use super::Phase;
@@ -84,10 +84,10 @@ impl PlayingState {
     }
 
     /// Starts the next turn, which `game` has already moved to, and announces it.
-    fn next_turn(&mut self, room: &Room, timed_out: bool) {
+    fn next_turn(&mut self, room: &Room, ended_by: TurnEnd) {
         self.start_turn(room.settings.turn_seconds);
         let TurnView { seat, number, ends_at } = self.turn();
-        room.broadcast(&ServerEvent::Turn { seat, number, ends_at, timed_out });
+        room.broadcast(&ServerEvent::Turn { seat, number, ends_at, ended_by });
     }
 }
 
@@ -169,10 +169,10 @@ pub fn action(
     }
 
     if result.success.turn_ended() {
-        playing.next_turn(room, false);
+        playing.next_turn(room, TurnEnd::Move);
     }
 
-    Ok(None)
+    Ok(pass_if_stuck(room, playing))
 }
 
 /// The current turn's deadline passed: the turn goes to the other player, unless this
@@ -185,7 +185,21 @@ pub fn timeout(room: &mut Room, playing: &mut PlayingState) -> Option<Phase> {
         return Some(playing.end(room, Some(PlayerIdx(1 - idle.as_usize())), EndReason::MissedTurns));
     }
     playing.game.advance_turn();
-    playing.next_turn(room, true);
+    playing.next_turn(room, TurnEnd::Timeout);
+    pass_if_stuck(room, playing)
+}
+
+/// A player who can do nothing at all has their turn skipped, without it counting as
+/// missed. If the next player can't do anything either, nothing can ever change: a draw.
+fn pass_if_stuck(room: &mut Room, playing: &mut PlayingState) -> Option<Phase> {
+    if !playing.game.is_stuck(playing.game.current_turn()) {
+        return None;
+    }
+    playing.game.advance_turn();
+    if playing.game.is_stuck(playing.game.current_turn()) {
+        return Some(playing.end(room, None, EndReason::NoMovesLeft));
+    }
+    playing.next_turn(room, TurnEnd::Stuck);
     None
 }
 
@@ -212,4 +226,51 @@ pub fn on_leave(
     };
 
     Some(playing.end(room, Some(winner_idx), reason))
+}
+
+#[cfg(test)]
+mod tests {
+    use tokio::sync::mpsc;
+
+    use super::*;
+    use crate::core::game::{board::PlayerBoard, card::{Card, Suit}, dealer::CardDealer, deck::DeckColor};
+    use crate::core::game_id::GameId;
+    use crate::infrastructure::room::settings::RoomSettings;
+
+    fn card(value: u8) -> Card {
+        Card { suit: Suit::Hearts, value, deck: DeckColor::Red }
+    }
+
+    /// Seat 0 to play. Nothing left to draw, no scale open. Seat 0 has only a 5 on its
+    /// personal pile, so it can do nothing; seat 1 holds `seat_1_hand`.
+    fn stuck(seat_1_hand: Vec<Card>) -> (Room, PlayingState) {
+        let (cmd_tx, _) = mpsc::unbounded_channel();
+        let room = Room::new(GameId("test".into()), RoomSettings::default(), None, cmd_tx);
+        let mut seat_0 = PlayerBoard::new(PlayerIdx(0), "Alice".into());
+        seat_0.set_personal(vec![card(5)]);
+        let mut seat_1 = PlayerBoard::new(PlayerIdx(1), "Bob".into());
+        seat_1.hand = seat_1_hand;
+        let mut dealer = CardDealer::new(Seed(0));
+        dealer.draw_pile.cards.clear();
+        let game = GameState::test_new(vec![seat_0, seat_1], PlayerIdx(0), dealer, Seconds(60));
+        let playing = PlayingState { game, turn_deadline: Instant::now(), turn_number: 1, missed: [0, 0], played: [0, 0], started_at: Instant::now() };
+        (room, playing)
+    }
+
+    #[tokio::test]
+    async fn a_stuck_player_is_skipped_without_it_counting_as_missed() {
+        let (mut room, mut playing) = stuck(vec![card(7)]);
+        assert!(pass_if_stuck(&mut room, &mut playing).is_none());
+        assert_eq!((playing.game.current_turn(), playing.turn_number), (PlayerIdx(1), 2));
+        assert_eq!(playing.missed, [0, 0]);
+    }
+
+    #[tokio::test]
+    async fn when_neither_player_can_do_anything_it_is_a_draw() {
+        let (mut room, mut playing) = stuck(vec![]);
+        assert!(matches!(pass_if_stuck(&mut room, &mut playing), Some(Phase::Lobby)));
+        let result = room.last_result.expect("a result");
+        assert_eq!((result.winner, result.reason), (None, EndReason::NoMovesLeft));
+        assert_eq!(room.score.draws, 1);
+    }
 }

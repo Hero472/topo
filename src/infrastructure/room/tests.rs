@@ -19,7 +19,7 @@ use crate::infrastructure::room::seat::{ConnId, JoinStatus, OUTBOX};
 use crate::infrastructure::room::listing::{Listed, SharedListing};
 use crate::infrastructure::room::result::{EndReason, GameResult, Score};
 use crate::infrastructure::room::settings::{RoomSettings, Visibility};
-use crate::infrastructure::server_event::ServerEvent;
+use crate::infrastructure::server_event::{ServerEvent, TurnEnd};
 use crate::infrastructure::clock::now_ms;
 use crate::infrastructure::views::{CardView, PhaseView, RoomView, You, Zone};
 
@@ -208,7 +208,7 @@ fn has(events: &[ServerEvent], pred: impl Fn(&ServerEvent) -> bool) -> bool {
 /// The seat whose turn timed out, if one did.
 fn timed_out(events: &[ServerEvent]) -> Option<PlayerIdx> {
     events.iter().find_map(|e| match e {
-        ServerEvent::Turn { seat, timed_out: true, .. } => Some(PlayerIdx(1 - seat.as_usize())),
+        ServerEvent::Turn { seat, ended_by: TurnEnd::Timeout, .. } => Some(PlayerIdx(1 - seat.as_usize())),
         _ => None,
     })
 }
@@ -494,7 +494,7 @@ async fn turns_alternate_with_move_to_side() {
     room.act(&alice, Action::MoveToSide { hand_idx: HandIdx(0), stack_idx: StackIdx(3) });
     settle().await;
     for events in [alice.events(), bob.events()] {
-        assert!(has(&events, |e| matches!(e, ServerEvent::Turn { seat: PlayerIdx(1), number: 2, timed_out: false, .. })));
+        assert!(has(&events, |e| matches!(e, ServerEvent::Turn { seat: PlayerIdx(1), number: 2, ended_by: TurnEnd::Move, .. })));
         let to_side = |e: &ServerEvent| matches!(e, ServerEvent::CardMoved {
             from: Zone::Hand { seat: PlayerIdx(0), index: 0 },
             to: Zone::Side { seat: PlayerIdx(0), stack: StackIdx(3) },

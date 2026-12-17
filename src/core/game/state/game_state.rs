@@ -67,6 +67,7 @@ impl GameState {
         }
     }
 
+    /// A game in progress with exactly these boards and dealer, for tests.
     #[cfg(test)]
     pub fn test_new(
         players: Vec<PlayerBoard>,
@@ -76,7 +77,7 @@ impl GameState {
     ) -> Self {
         Self {
             game_id: GameId("test_room".to_string()),
-            phase: GamePhase::Waiting,
+            phase: GamePhase::Playing,
             players,
             card_dealer,
             scale_manager: ScaleManager::new(),
@@ -147,6 +148,24 @@ impl GameState {
         self.turn_phase = TurnPhase::Draw;
         // Even seed: player 0 starts. Odd seed: player 1 starts.
         self.current_turn = PlayerIdx((self.seed.0 & 1) as usize);
+    }
+
+    /// Whether `seat` can do nothing at all: an empty hand that can't be refilled, and no
+    /// card on top of their personal pile or side stacks that fits a scale (or, for a King
+    /// on the personal pile, could go to a side stack). Only a hand card ends a turn, so a
+    /// stuck player could never end theirs. The rules are unchanged; this only reads them.
+    pub fn is_stuck(&self, seat: PlayerIdx) -> bool {
+        let Some(board) = self.players.iter().find(|board| board.player_idx == seat) else {
+            return false;
+        };
+        if !board.hand.is_empty() || !self.card_dealer.is_out() {
+            return false;
+        }
+        if board.personal_top().is_some_and(|card| card.value == 13) {
+            return false;
+        }
+        let mut tops = board.personal_top().into_iter().chain(board.side.iter().filter_map(|stack| stack.last()));
+        !tops.any(|card| self.scale_manager.fits_anywhere(card))
     }
 
     /// Chooses who plays first, instead of the seed. Call it right after `start_game`.
@@ -447,6 +466,38 @@ mod tests {
         assert_eq!(gs.phase, GamePhase::Playing);
         assert_eq!(gs.turn_phase, TurnPhase::Draw);
         assert_eq!(current_turn_player(&gs), PlayerIdx(0));
+    }
+
+    /// Seat 0 with an empty hand, nothing to draw, no scale open, and a 5 on its personal pile.
+    fn stuck_game() -> GameState {
+        let mut gs = make_game();
+        gs.card_dealer.draw_pile.cards.clear();
+        gs.card_dealer.discard_pile.clear();
+        gs.players[0].hand.clear();
+        gs.players[0].set_personal(vec![card(5)]);
+        gs
+    }
+
+    #[test]
+    fn a_player_with_nothing_to_do_is_stuck() {
+        let gs = stuck_game();
+        assert!(gs.is_stuck(PlayerIdx(0)));
+        assert!(!gs.is_stuck(PlayerIdx(1)), "seat 1 still has a hand");
+    }
+
+    #[test]
+    fn a_card_that_still_fits_somewhere_means_not_stuck() {
+        let mut gs = stuck_game();
+        gs.players[0].side[2].push(card(1)); // an Ace opens a scale
+        assert!(!gs.is_stuck(PlayerIdx(0)));
+
+        let mut gs = stuck_game();
+        gs.players[0].set_personal(vec![card(13)]); // a King can go to a side stack
+        assert!(!gs.is_stuck(PlayerIdx(0)));
+
+        let mut gs = stuck_game();
+        gs.card_dealer.discard_pile.push(card(9)); // the discard refills the draw pile
+        assert!(!gs.is_stuck(PlayerIdx(0)));
     }
 
     #[test]

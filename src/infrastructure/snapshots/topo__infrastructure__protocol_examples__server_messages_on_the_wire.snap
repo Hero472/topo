@@ -611,10 +611,10 @@ expression: wire
     "example": "turn",
     "json": {
       "event": {
+        "ended_by": "move",
         "ends_at": 1800000060000,
         "number": 2,
         "seat": 1,
-        "timed_out": false,
         "type": "turn"
       },
       "kind": "event",

@@ -3,4 +3,4 @@
 /**
  * Why the game ended. A code, so the client can word it in any language.
  */
-export type EndReason = "cleared" | "opponent_left" | "opponent_gone" | "missed_turns";
+export type EndReason = "cleared" | "opponent_left" | "opponent_gone" | "missed_turns" | "no_moves_left";

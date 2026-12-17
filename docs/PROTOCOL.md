@@ -116,7 +116,7 @@ sees card backs, `{ "deck": "red" }`. A face-up card is `{ "suit", "value", "dec
 | `personal_pile_updated {seat, pile}` | A personal pile lost its top card; the next one shows |
 | `scale_completed {scale}` | A scale took its last card and was cleared |
 | `dealer_updated {dealer}` | Cards were drawn; the dealer's count and preview changed |
-| `turn {seat, number, ends_at, timed_out}` | A new turn began. `number` counts from 1 |
+| `turn {seat, number, ends_at, ended_by}` | A new turn began. `number` counts from 1; `ended_by` says how the last turn ended: `move`, `timeout` or `stuck` |
 | `game_over {result, score}` | The game ended (see below); the room is back in the lobby |
 | `settings_changed {settings}` | The host changed the settings; every ready flag is cleared |
 | `seat_requested {player_id, name}` | To the seated player: a spectator, or someone knocking, asks for the free seat |
@@ -140,6 +140,7 @@ it as `last_result`:
 ```
 { winner,          // seat, or null for a draw
   reason,          // "cleared" | "opponent_left" | "opponent_gone" | "missed_turns"
+                   // | "no_moves_left" (a draw)
   turns, duration_ms,
   players: [ { cards_played, cards_left }, … ],   // by seat
   board }          // the final board, every hand face up
@@ -198,6 +199,12 @@ Error codes in a failed reply: `not_your_turn`, `invalid_move`, `card_not_found`
   with the same countdown as the first game. Seats free up and fill like any lobby seat.
   The score counts wins and draws while the same two play; it starts over when someone new
   sits down. The seed picks who starts the first game; after that, the players take turns.
+- **Stuck:** a player is stuck when their hand is empty, there is nothing left to draw
+  (draw pile and discard both empty), and no card on top of their personal pile or side
+  stacks fits a scale (a King on the personal pile can still go to a side stack). With an
+  empty hand they may still play whatever fits; once nothing does, their turn is skipped
+  (`turn` with `ended_by: "stuck"`), and it doesn't count as a missed turn. If the next
+  player is stuck too, nothing can change any more: the game is a draw (`no_moves_left`).
 - **Missed turns:** a player who lets 3 of their turns in a row run out loses the game
   (`game_over` reason `missed_turns`). Any move resets the count.
 - **Disconnects:** a player who drops keeps the seat for the grace period (10 minutes in
