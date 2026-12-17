@@ -1,0 +1,630 @@
+//! Room tests. They drive a real room actor through `RoomCommand`s, like the WebSocket
+//! handler does, and run on tokio's paused clock: `sleep` advances time instantly and
+//! exactly, so turn, countdown and grace deadlines are tested without real waiting.
+
+use tokio::sync::mpsc;
+use tokio::time::{Duration, sleep};
+use uuid::Uuid;
+
+use crate::core::game::actions::Action;
+use crate::core::game::state::{Seconds, state_types::Seed};
+use crate::core::game_id::GameId;
+use crate::core::game_index::{HandIdx, StackIdx};
+use crate::core::player::{PlayerId, PlayerIdx};
+use crate::infrastructure::error::ErrorCode;
+use crate::infrastructure::message::GameMessage;
+use crate::infrastructure::room::room_actor::room_actor;
+use crate::infrastructure::room::room_command::RoomCommand;
+use crate::infrastructure::room::seat::{ConnId, JoinStatus};
+use crate::infrastructure::server_event::{RoomSnapshot, ServerEvent};
+
+const TURN: u64 = 60;
+/// Grace period while playing.
+const GRACE: u64 = 120;
+
+fn id(n: u128) -> PlayerId {
+    PlayerId(Uuid::from_u128(n))
+}
+
+/// Lets the room actor process everything sent so far.
+async fn settle() {
+    sleep(Duration::from_millis(10)).await;
+}
+
+// ── Harness ──
+
+struct TestRoom {
+    cmd_tx: mpsc::UnboundedSender<RoomCommand>,
+    shutdown_rx: mpsc::UnboundedReceiver<GameId>,
+}
+
+/// One WebSocket connection, seen from the client side.
+struct Client {
+    id: PlayerId,
+    conn: u64,
+    rx: mpsc::UnboundedReceiver<GameMessage>,
+}
+
+impl Client {
+    /// Everything received since the last call.
+    fn events(&mut self) -> Vec<ServerEvent> {
+        let mut events = vec![];
+        while let Ok(msg) = self.rx.try_recv() {
+            events.push(msg.event);
+        }
+        events
+    }
+}
+
+impl TestRoom {
+    fn new(allow_spectators: bool) -> Self {
+        let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
+        let (shutdown_tx, shutdown_rx) = mpsc::unbounded_channel();
+        tokio::spawn(room_actor(
+            GameId("test_room".into()),
+            Seconds(TURN),
+            allow_spectators,
+            cmd_rx,
+            cmd_tx.clone(),
+            shutdown_tx,
+        ));
+        // Seed 42 is even, so seat 0 (the first player to join) has the first turn.
+        cmd_tx.send(RoomCommand::SetSeed(Seed(42))).unwrap();
+        Self { cmd_tx, shutdown_rx }
+    }
+
+    fn send(&self, cmd: RoomCommand) {
+        self.cmd_tx.send(cmd).unwrap();
+    }
+
+    /// Opens a socket for `player_id`, like `RoomHandle::subscribe_player`.
+    fn connect(&self, player_id: PlayerId, conn: u64) -> Client {
+        let (sender, rx) = mpsc::unbounded_channel();
+        self.send(RoomCommand::SubscribePlayer { player_id, conn_id: ConnId(conn), sender });
+        Client { id: player_id, conn, rx }
+    }
+
+    /// Connects and takes a seat.
+    async fn join(&self, n: u128, name: &str) -> Client {
+        let client = self.connect(id(n), n as u64);
+        self.send(RoomCommand::PlayerJoined { player_id: id(n), username: name.into() });
+        settle().await;
+        client
+    }
+
+    async fn check_join(&self, player_id: PlayerId) -> JoinStatus {
+        let (reply, rx) = tokio::sync::oneshot::channel();
+        self.send(RoomCommand::CheckJoin { player_id, reply });
+        rx.await.unwrap()
+    }
+
+    fn act(&self, client: &Client, action: Action) {
+        self.send(RoomCommand::PlayerAction { player_id: client.id, action });
+    }
+
+    fn disconnect(&self, client: &Client) {
+        self.send(RoomCommand::NetworkDisconnect { player_id: client.id, conn_id: ConnId(client.conn) });
+    }
+
+    /// Opens a new socket for a seated player and reconnects, like the WebSocket handler.
+    async fn reconnect(&self, player_id: PlayerId, conn: u64) -> Client {
+        let client = self.connect(player_id, conn);
+        self.send(RoomCommand::PlayerReconnected { player_id });
+        settle().await;
+        client
+    }
+
+    async fn ready(&self, a: &Client, b: &Client) {
+        self.send(RoomCommand::PlayerReady { player_id: a.id });
+        self.send(RoomCommand::PlayerReady { player_id: b.id });
+        settle().await;
+    }
+
+    async fn is_shut_down(&mut self) -> bool {
+        settle().await;
+        self.shutdown_rx.try_recv().is_ok()
+    }
+}
+
+/// A lobby with two seated players: Alice (seat 0) and Bob (seat 1).
+async fn lobby(allow_spectators: bool) -> (TestRoom, Client, Client) {
+    let room = TestRoom::new(allow_spectators);
+    let alice = room.join(1, "Alice").await;
+    let bob = room.join(2, "Bob").await;
+    (room, alice, bob)
+}
+
+/// A started game. Alice has the first turn. Both inboxes are emptied.
+async fn playing(allow_spectators: bool) -> (TestRoom, Client, Client) {
+    let (room, mut alice, mut bob) = lobby(allow_spectators).await;
+    room.ready(&alice, &bob).await;
+    sleep(Duration::from_secs(3)).await; // the start countdown
+    settle().await;
+    assert!(alice.events().iter().any(|e| matches!(e, ServerEvent::GameStarted { current_player_id, .. } if *current_player_id == alice.id)));
+    bob.events();
+    (room, alice, bob)
+}
+
+fn has(events: &[ServerEvent], pred: impl Fn(&ServerEvent) -> bool) -> bool {
+    events.iter().any(pred)
+}
+
+fn timed_out(events: &[ServerEvent]) -> Option<PlayerId> {
+    events.iter().find_map(|e| match e {
+        ServerEvent::TurnEnded { timed_out_player_id, .. } => *timed_out_player_id,
+        _ => None,
+    })
+}
+
+fn error_code(events: &[ServerEvent]) -> Option<ErrorCode> {
+    events.iter().find_map(|e| match e {
+        ServerEvent::Error { code, .. } => Some(code.clone()),
+        _ => None,
+    })
+}
+
+fn game_over(events: &[ServerEvent]) -> Option<(PlayerId, String)> {
+    events.iter().find_map(|e| match e {
+        ServerEvent::GameOver { winner_id, reason, .. } => Some((*winner_id, reason.clone())),
+        _ => None,
+    })
+}
+
+// ── Lobby ──
+
+#[tokio::test(start_paused = true)]
+async fn joining_announces_players_and_waits_for_the_second() {
+    let room = TestRoom::new(false);
+    let mut alice = room.join(1, "Alice").await;
+    let events = alice.events();
+    assert!(has(&events, |e| matches!(e, ServerEvent::PlayerJoined { player_idx: PlayerIdx(0), .. })));
+    assert!(has(&events, |e| matches!(e, ServerEvent::WaitingForPlayer { .. })));
+
+    let mut bob = room.join(2, "Bob").await;
+    // The newcomer learns who is already seated, then sees their own arrival.
+    let joined: Vec<PlayerIdx> = bob.events().iter().filter_map(|e| match e {
+        ServerEvent::PlayerJoined { player_idx, .. } => Some(*player_idx),
+        _ => None,
+    }).collect();
+    assert_eq!(joined, vec![PlayerIdx(0), PlayerIdx(1)]);
+    assert!(has(&alice.events(), |e| matches!(e, ServerEvent::PlayerJoined { player_idx: PlayerIdx(1), .. })));
+
+    // Two players alone don't start a game: both must be ready.
+    sleep(Duration::from_secs(10)).await;
+    assert!(!has(&alice.events(), |e| matches!(e, ServerEvent::GameStarting { .. } | ServerEvent::GameStarted { .. })));
+}
+
+#[tokio::test(start_paused = true)]
+async fn join_without_subscription_is_ignored() {
+    let room = TestRoom::new(false);
+    let mut alice = room.join(1, "Alice").await;
+    alice.events();
+
+    room.send(RoomCommand::PlayerJoined { player_id: id(999), username: "Stranger".into() });
+    settle().await;
+
+    assert!(alice.events().is_empty());
+    assert_eq!(room.check_join(id(999)).await, JoinStatus::New);
+}
+
+#[tokio::test(start_paused = true)]
+async fn duplicate_join_is_ignored() {
+    let room = TestRoom::new(false);
+    let mut alice = room.join(1, "Alice").await;
+    alice.events();
+
+    room.send(RoomCommand::PlayerJoined { player_id: alice.id, username: "AliceAgain".into() });
+    settle().await;
+
+    assert!(alice.events().is_empty());
+    assert_eq!(room.check_join(id(2)).await, JoinStatus::New, "the second seat is still free");
+}
+
+#[tokio::test(start_paused = true)]
+async fn check_join_reports_new_returning_and_full() {
+    let room = TestRoom::new(false);
+    assert_eq!(room.check_join(id(1)).await, JoinStatus::New);
+    let alice = room.join(1, "Alice").await;
+    let _bob = room.join(2, "Bob").await;
+
+    assert_eq!(room.check_join(alice.id).await, JoinStatus::Returning);
+    assert_eq!(room.check_join(id(3)).await, JoinStatus::Full);
+}
+
+#[tokio::test(start_paused = true)]
+async fn third_visitor_does_not_block_the_game_start() {
+    let (room, mut alice, bob) = lobby(false).await;
+    let _charlie = room.join(3, "Charlie").await; // refused: the lobby is full
+
+    room.ready(&alice, &bob).await;
+    sleep(Duration::from_secs(3)).await;
+    settle().await;
+
+    assert!(has(&alice.events(), |e| matches!(e, ServerEvent::GameStarted { .. })));
+}
+
+#[tokio::test(start_paused = true)]
+async fn leaving_the_lobby_frees_the_seat() {
+    let (room, mut alice, bob) = lobby(false).await;
+    alice.events();
+
+    room.send(RoomCommand::PlayerLeft { player_id: bob.id });
+    settle().await;
+
+    assert!(has(&alice.events(), |e| matches!(e, ServerEvent::PlayerLeft { player_id, .. } if *player_id == bob.id)));
+    assert_eq!(room.check_join(id(3)).await, JoinStatus::New);
+}
+
+#[tokio::test(start_paused = true)]
+async fn leave_for_unknown_player_is_ignored() {
+    let (room, mut alice, _bob) = lobby(false).await;
+    alice.events();
+
+    room.send(RoomCommand::PlayerLeft { player_id: id(3) });
+    settle().await;
+
+    assert!(alice.events().is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn empty_lobby_shuts_the_room_down() {
+    let (mut room, alice, bob) = lobby(false).await;
+    room.send(RoomCommand::PlayerLeft { player_id: alice.id });
+    assert!(!room.is_shut_down().await);
+
+    room.send(RoomCommand::PlayerLeft { player_id: bob.id });
+    assert!(room.is_shut_down().await);
+}
+
+// ── Countdown ──
+
+#[tokio::test(start_paused = true)]
+async fn game_starts_after_both_are_ready_and_the_countdown() {
+    let (room, mut alice, mut bob) = lobby(false).await;
+    alice.events();
+    bob.events();
+
+    room.send(RoomCommand::PlayerReady { player_id: alice.id });
+    sleep(Duration::from_secs(5)).await;
+    assert!(!has(&alice.events(), |e| matches!(e, ServerEvent::GameStarting { .. })), "one ready player is not enough");
+
+    room.send(RoomCommand::PlayerReady { player_id: bob.id });
+    sleep(Duration::from_millis(3500)).await;
+
+    for events in [alice.events(), bob.events()] {
+        let ticks: Vec<u8> = events.iter().filter_map(|e| match e {
+            ServerEvent::GameStarting { seconds_remaining } => Some(*seconds_remaining),
+            _ => None,
+        }).collect();
+        assert_eq!(ticks, vec![3, 2, 1]);
+        assert!(has(&events, |e| matches!(e, ServerEvent::FullState { .. })));
+        assert!(has(&events, |e| matches!(e, ServerEvent::GameStarted { .. })));
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn leave_during_countdown_cancels_the_start() {
+    let (room, mut alice, bob) = lobby(false).await;
+    room.ready(&alice, &bob).await;
+    alice.events();
+
+    room.send(RoomCommand::PlayerLeft { player_id: bob.id });
+    sleep(Duration::from_secs(5)).await;
+
+    let events = alice.events();
+    assert!(has(&events, |e| matches!(e, ServerEvent::PlayerLeft { .. })));
+    assert!(!has(&events, |e| matches!(e, ServerEvent::GameStarted { .. })));
+}
+
+#[tokio::test(start_paused = true)]
+async fn reconnect_during_countdown_gets_a_snapshot() {
+    let (room, alice, bob) = lobby(false).await;
+    room.ready(&alice, &bob).await;
+
+    room.disconnect(&alice);
+    assert_eq!(room.check_join(alice.id).await, JoinStatus::Returning);
+    let mut alice = room.reconnect(alice.id, 11).await;
+
+    assert!(has(&alice.events(), |e| matches!(e, ServerEvent::FullState { .. })));
+}
+
+// ── Playing: moves ──
+
+#[tokio::test(start_paused = true)]
+async fn draw_refills_only_the_drawers_hand() {
+    let (room, mut alice, mut bob) = playing(false).await;
+
+    room.act(&alice, Action::Draw);
+    settle().await;
+
+    assert!(has(&alice.events(), |e| matches!(e, ServerEvent::HandRefill { .. })));
+    let bob_events = bob.events();
+    assert!(!has(&bob_events, |e| matches!(e, ServerEvent::HandRefill { .. })));
+    assert!(has(&bob_events, |e| matches!(e, ServerEvent::OpponentUpdate { .. })));
+}
+
+#[tokio::test(start_paused = true)]
+async fn action_out_of_turn_is_rejected() {
+    let (room, _alice, mut bob) = playing(false).await;
+
+    room.act(&bob, Action::Draw);
+    settle().await;
+
+    assert_eq!(error_code(&bob.events()), Some(ErrorCode::NotYourTurn));
+}
+
+#[tokio::test(start_paused = true)]
+async fn second_draw_in_a_turn_is_rejected() {
+    let (room, mut alice, _bob) = playing(false).await;
+
+    room.act(&alice, Action::Draw);
+    room.act(&alice, Action::Draw);
+    settle().await;
+
+    let events = alice.events();
+    assert_eq!(events.iter().filter(|e| matches!(e, ServerEvent::HandRefill { .. })).count(), 1);
+    assert_eq!(error_code(&events), Some(ErrorCode::InvalidMove));
+}
+
+#[tokio::test(start_paused = true)]
+async fn move_with_a_bad_index_is_rejected() {
+    let (room, mut alice, _bob) = playing(false).await;
+
+    room.act(&alice, Action::Draw);
+    room.act(&alice, Action::MoveToSide { hand_idx: HandIdx(0), stack_idx: StackIdx(10) });
+    settle().await;
+
+    assert_eq!(error_code(&alice.events()), Some(ErrorCode::CardNotFound));
+}
+
+#[tokio::test(start_paused = true)]
+async fn turns_alternate_with_move_to_side() {
+    let (room, mut alice, mut bob) = playing(false).await;
+
+    room.act(&alice, Action::Draw);
+    room.act(&alice, Action::MoveToSide { hand_idx: HandIdx(0), stack_idx: StackIdx(3) });
+    settle().await;
+    for events in [alice.events(), bob.events()] {
+        assert!(has(&events, |e| matches!(e, ServerEvent::TurnEnded { next_player_idx: PlayerIdx(1), timed_out_player_id: None, .. })));
+        assert!(has(&events, |e| matches!(e, ServerEvent::CardPlacedOnSide { .. })));
+        assert!(has(&events, |e| matches!(e, ServerEvent::FullState { .. })));
+    }
+
+    room.act(&bob, Action::Draw);
+    room.act(&bob, Action::MoveToSide { hand_idx: HandIdx(2), stack_idx: StackIdx(0) });
+    settle().await;
+    for events in [alice.events(), bob.events()] {
+        assert!(has(&events, |e| matches!(e, ServerEvent::TurnEnded { next_player_idx: PlayerIdx(0), .. })));
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_closed_connection_does_not_break_the_room() {
+    let (room, mut alice, bob) = playing(false).await;
+    drop(bob); // Bob's socket is gone, but the room has not heard about it yet
+
+    room.act(&alice, Action::Draw);
+    settle().await;
+
+    assert!(has(&alice.events(), |e| matches!(e, ServerEvent::HandRefill { .. })));
+}
+
+// ── Playing: turn clock ──
+
+#[tokio::test(start_paused = true)]
+async fn turn_times_out_and_passes_to_the_other_player() {
+    let (_room, mut alice, mut bob) = playing(false).await;
+
+    sleep(Duration::from_secs(TURN - 1)).await;
+    assert_eq!(timed_out(&alice.events()), None);
+
+    sleep(Duration::from_secs(2)).await;
+    for events in [alice.events(), bob.events()] {
+        assert!(has(&events, |e| matches!(e, ServerEvent::TurnEnded { next_player_idx: PlayerIdx(1), .. })));
+        assert_eq!(timed_out(&events), Some(alice.id));
+        assert!(has(&events, |e| matches!(e, ServerEvent::FullState { .. })));
+    }
+
+    sleep(Duration::from_secs(TURN)).await;
+    let events = alice.events();
+    assert!(has(&events, |e| matches!(e, ServerEvent::TurnEnded { next_player_idx: PlayerIdx(0), .. })));
+    assert_eq!(timed_out(&events), Some(bob.id));
+}
+
+#[tokio::test(start_paused = true)]
+async fn turn_still_times_out_after_a_move() {
+    let (room, mut alice, _bob) = playing(false).await;
+
+    room.act(&alice, Action::Draw);
+    sleep(Duration::from_secs(TURN - 1)).await;
+    assert_eq!(timed_out(&alice.events()), None);
+
+    sleep(Duration::from_secs(2)).await;
+    assert_eq!(timed_out(&alice.events()), Some(alice.id));
+}
+
+#[tokio::test(start_paused = true)]
+async fn turn_clock_keeps_running_while_disconnected() {
+    let (room, alice, mut bob) = playing(false).await;
+
+    room.disconnect(&alice);
+    sleep(Duration::from_secs(30)).await;
+    let _alice = room.reconnect(alice.id, 50).await;
+
+    let remaining = bob.events().iter().find_map(|e| match e {
+        ServerEvent::PlayerReconnected { turn_seconds_remaining, .. } => Some(*turn_seconds_remaining),
+        _ => None,
+    });
+    assert_eq!(remaining, Some(Seconds(30)));
+
+    // 60 s after the turn started, not 60 s after the reconnect.
+    sleep(Duration::from_secs(31)).await;
+    assert_eq!(timed_out(&bob.events()), Some(alice.id));
+}
+
+#[tokio::test(start_paused = true)]
+async fn clock_resets_for_the_turn_after_a_timeout() {
+    let (room, alice, _bob) = playing(false).await;
+
+    sleep(Duration::from_secs(TURN + 10)).await; // 10 s into the second turn
+    let mut alice = room.reconnect(alice.id, 60).await;
+
+    let remaining = alice.events().iter().find_map(|e| match e {
+        ServerEvent::FullState { state } => match &state.snapshot {
+            RoomSnapshot::Playing { turn_seconds_remaining, .. } => Some(*turn_seconds_remaining),
+            _ => None,
+        },
+        _ => None,
+    });
+    assert_eq!(remaining, Some(Seconds(TURN - 10)));
+}
+
+// ── Playing: disconnects and leaving ──
+
+#[tokio::test(start_paused = true)]
+async fn disconnect_from_an_old_connection_is_ignored() {
+    let (room, alice, mut bob) = lobby(false).await;
+    let _alice_new = room.connect(alice.id, 10);
+    room.send(RoomCommand::PlayerReconnected { player_id: alice.id });
+    room.disconnect(&alice); // the old socket (conn 1) closes after the new one opened
+    settle().await;
+    assert!(!has(&bob.events(), |e| matches!(e, ServerEvent::PlayerDisconnected { .. })));
+
+    room.send(RoomCommand::NetworkDisconnect { player_id: alice.id, conn_id: ConnId(10) });
+    settle().await;
+    assert!(has(&bob.events(), |e| matches!(e, ServerEvent::PlayerDisconnected { .. })));
+}
+
+#[tokio::test(start_paused = true)]
+async fn reconnecting_within_the_grace_period_keeps_the_seat() {
+    let (room, mut alice, bob) = playing(false).await;
+
+    room.disconnect(&bob);
+    sleep(Duration::from_secs(GRACE / 2)).await;
+    let _bob = room.reconnect(bob.id, 20).await;
+    sleep(Duration::from_secs(GRACE)).await;
+
+    assert_eq!(game_over(&alice.events()), None);
+}
+
+#[tokio::test(start_paused = true)]
+async fn grace_period_running_out_forfeits_the_game() {
+    let (room, mut alice, bob) = playing(false).await;
+
+    room.disconnect(&bob);
+    sleep(Duration::from_secs(GRACE - 1)).await;
+    let events = alice.events();
+    assert!(has(&events, |e| matches!(e, ServerEvent::PlayerDisconnected { grace_period_seconds: GRACE, .. })));
+    assert_eq!(game_over(&events), None);
+
+    sleep(Duration::from_secs(2)).await;
+    assert_eq!(game_over(&alice.events()), Some((alice.id, "Opponent did not reconnect in time".into())));
+}
+
+#[tokio::test(start_paused = true)]
+async fn leaving_mid_game_gives_the_opponent_the_win() {
+    let (room, alice, mut bob) = playing(false).await;
+
+    room.send(RoomCommand::PlayerLeft { player_id: alice.id });
+    settle().await;
+
+    let events = bob.events();
+    assert!(has(&events, |e| matches!(e, ServerEvent::PlayerLeft { player_id, .. } if *player_id == alice.id)));
+    assert_eq!(game_over(&events), Some((bob.id, "Opponent left the game".into())));
+}
+
+// ── Game over ──
+
+#[tokio::test(start_paused = true)]
+async fn action_after_game_over_is_rejected() {
+    let (room, mut alice, bob) = playing(false).await;
+    room.send(RoomCommand::PlayerLeft { player_id: bob.id });
+    settle().await;
+    alice.events();
+
+    room.act(&alice, Action::Draw);
+    settle().await;
+
+    assert_eq!(error_code(&alice.events()), Some(ErrorCode::GameOver));
+}
+
+#[tokio::test(start_paused = true)]
+async fn game_over_and_reconnect_are_announced_once() {
+    let (room, mut alice, bob) = playing(false).await;
+    room.send(RoomCommand::PlayerLeft { player_id: bob.id });
+    settle().await;
+    let events = alice.events();
+    assert_eq!(events.iter().filter(|e| matches!(e, ServerEvent::GameOver { .. })).count(), 1);
+
+    room.disconnect(&alice);
+    let mut alice = room.reconnect(alice.id, 12).await;
+
+    let events = alice.events();
+    assert_eq!(events.iter().filter(|e| matches!(e, ServerEvent::PlayerReconnected { .. })).count(), 1);
+    assert!(has(&events, |e| matches!(e, ServerEvent::FullState { .. })));
+}
+
+#[tokio::test(start_paused = true)]
+async fn room_shuts_down_when_both_players_are_gone() {
+    let (mut room, alice, bob) = playing(false).await;
+
+    room.send(RoomCommand::PlayerLeft { player_id: alice.id });
+    assert!(!room.is_shut_down().await, "Bob is still on the game-over screen");
+
+    room.send(RoomCommand::PlayerLeft { player_id: bob.id });
+    assert!(room.is_shut_down().await);
+}
+
+// ── Spectators ──
+
+#[tokio::test(start_paused = true)]
+async fn spectators_are_off_by_default() {
+    let (room, mut alice, _bob) = playing(false).await;
+    assert_eq!(room.check_join(id(3)).await, JoinStatus::Full);
+
+    // Even a socket that subscribes anyway gets nothing.
+    let mut charlie = room.connect(id(3), 3);
+    sleep(Duration::from_secs(TURN + 1)).await;
+    assert!(timed_out(&alice.events()).is_some());
+    assert!(charlie.events().is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn spectator_sees_public_events_but_cannot_play() {
+    let (room, _alice, _bob) = playing(true).await;
+    assert_eq!(room.check_join(id(3)).await, JoinStatus::Spectator);
+    let mut charlie = room.connect(id(3), 3);
+
+    room.act(&charlie, Action::Draw);
+    settle().await;
+    assert_eq!(error_code(&charlie.events()), Some(ErrorCode::NotAPlayer));
+
+    sleep(Duration::from_secs(TURN + 1)).await;
+    let events = charlie.events();
+    assert!(timed_out(&events).is_some(), "public events reach spectators");
+    assert!(!has(&events, |e| matches!(e, ServerEvent::FullState { .. } | ServerEvent::HandRefill { .. })),
+        "private events don't");
+}
+
+#[tokio::test(start_paused = true)]
+async fn spectator_leaving_does_not_affect_the_game() {
+    let (room, mut alice, _bob) = playing(true).await;
+    let charlie = room.connect(id(3), 3);
+    settle().await;
+
+    room.disconnect(&charlie);
+    room.send(RoomCommand::PlayerLeft { player_id: charlie.id });
+    settle().await;
+
+    assert!(alice.events().is_empty(), "players don't hear about spectators");
+}
+
+#[tokio::test(start_paused = true)]
+async fn spectators_are_capped_at_twenty() {
+    let (room, _alice, _bob) = lobby(true).await;
+
+    let _watching: Vec<Client> = (100..120).map(|n| room.connect(id(n), n as u64)).collect();
+    assert_eq!(room.check_join(id(200)).await, JoinStatus::Full);
+    // Someone already watching can still come back.
+    assert_eq!(room.check_join(id(100)).await, JoinStatus::Spectator);
+}

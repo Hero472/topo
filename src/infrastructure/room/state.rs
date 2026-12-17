@@ -233,18 +233,11 @@ impl Room {
                 self.cancel_grace(player_id);
                 self.leave(phase, player_id, LeaveReason::Left)
             }
-            #[cfg(test)]
-            RoomCommand::DisconnectTimeout { player_id } => self.grace_expired(phase, player_id),
             RoomCommand::SetSeed(seed) => {
                 self.seed = Some(seed);
                 None
             }
             RoomCommand::PlayerReady { player_id } => lobby::ready(self, phase, player_id),
-            #[cfg(test)]
-            RoomCommand::StartGame => match phase {
-                Phase::Countdown(_) => lobby::start(self),
-                _ => None,
-            },
             RoomCommand::PlayerAction { player_id, action } => match phase {
                 Phase::Playing(playing) => playing::action(self, playing, player_id, action),
                 Phase::Over(_) => {
@@ -254,13 +247,6 @@ impl Room {
                         details: None,
                     });
                     None
-                }
-                _ => None,
-            },
-            #[cfg(test)]
-            RoomCommand::TurnTimeout { player_id } => match phase {
-                Phase::Playing(playing) if self.player_at(playing.game.current_turn()) == Some(player_id) => {
-                    playing::timeout(self, playing)
                 }
                 _ => None,
             },

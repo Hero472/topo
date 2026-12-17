@@ -267,7 +267,8 @@ mod tests {
                 assert_eq!(your_board.personal.count, 3);
                 assert_eq!(your_board.personal.top, personal_cards.last().cloned());
 
-                let expected_colors = vec![DeckColor::Red, DeckColor::Blue, DeckColor::Red];
+                // The preview shows the colors under the top card, which is shown face up.
+                let expected_colors = vec![DeckColor::Blue, DeckColor::Red];
                 assert_eq!(your_board.personal.colors, expected_colors);
                 assert_eq!(your_board.hand, hand_cards);
 
@@ -279,7 +280,8 @@ mod tests {
                 assert_eq!(opponent.personal_count, 0);
                 assert_eq!(opponent.personal_top, None);
 
-                assert_eq!(dealer_preview, vec![DeckColor::Blue]);
+                // The colors of the top 7 cards of the 15-card draw pile.
+                assert_eq!(dealer_preview, vec![DeckColor::Blue; 7]);
                 assert_eq!(dealer_count, 15);
                 assert_eq!(turn_seconds_remaining, Seconds(42));
             } else {

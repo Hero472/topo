@@ -35,7 +35,7 @@ impl RoomHandle {
         handle
     }
 
-    #[cfg(any(test, feature = "test-utils"))]
+    #[cfg(test)]
     pub fn new_with_tx(cmd_tx: mpsc::UnboundedSender<RoomCommand>) -> Self {
         Self { cmd_tx, next_conn_id: AtomicU64::new(0) }
     }
