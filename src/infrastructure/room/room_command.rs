@@ -21,7 +21,7 @@ pub enum RoomCommand {
     SubscribePlayer {
         player_id: PlayerId,
         conn_id: ConnId,
-        sender: mpsc::UnboundedSender<GameMessage>,
+        sender: mpsc::Sender<GameMessage>,
     },
 
     /// Pure cleanup: removes the subscription placeholder if a join fails.

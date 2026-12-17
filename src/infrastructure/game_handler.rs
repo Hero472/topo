@@ -1,4 +1,4 @@
-use actix_web::{web, HttpResponse};
+use actix_web::{web, HttpRequest, HttpResponse};
 use serde::{Deserialize, Serialize};
 
 use crate::{
@@ -21,9 +21,13 @@ pub struct CreateGameResponse {
 }
 
 pub async fn create_game(
+    req: HttpRequest,
     state: web::Data<AppState>,
     request: web::Json<CreateGameRequest>,
 ) -> HttpResponse {
+    if !state.may_create(&req) {
+        return HttpResponse::TooManyRequests().json(serde_json::json!({ "error": "Too many games, try again later" }));
+    }
     let duration = request.duration_seconds;
 
     if !(30..=300).contains(&duration) {

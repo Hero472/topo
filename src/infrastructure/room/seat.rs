@@ -16,11 +16,15 @@ pub enum JoinStatus {
     Full,
 }
 
+/// Events a socket may have waiting to be sent. A client that falls this far behind
+/// is disconnected (and can reconnect for a fresh snapshot) instead of piling up memory.
+pub const OUTBOX: usize = 64;
+
 /// One open WebSocket.
 #[derive(Debug)]
 pub struct Conn {
     pub id: ConnId,
-    pub tx: mpsc::UnboundedSender<GameMessage>,
+    pub tx: mpsc::Sender<GameMessage>,
 }
 
 /// A player sitting in one of the room's two seats. The seat's position is the player's `PlayerIdx`.

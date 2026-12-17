@@ -15,7 +15,7 @@ use crate::infrastructure::error::ErrorCode;
 use crate::infrastructure::message::GameMessage;
 use crate::infrastructure::room::room_actor::room_actor;
 use crate::infrastructure::room::room_command::RoomCommand;
-use crate::infrastructure::room::seat::{ConnId, JoinStatus};
+use crate::infrastructure::room::seat::{ConnId, JoinStatus, OUTBOX};
 use crate::infrastructure::server_event::{RoomSnapshot, ServerEvent};
 
 const TURN: u64 = 60;
@@ -42,7 +42,7 @@ struct TestRoom {
 struct Client {
     id: PlayerId,
     conn: u64,
-    rx: mpsc::UnboundedReceiver<GameMessage>,
+    rx: mpsc::Receiver<GameMessage>,
 }
 
 impl Client {
@@ -79,7 +79,7 @@ impl TestRoom {
 
     /// Opens a socket for `player_id`, like `RoomHandle::subscribe_player`.
     fn connect(&self, player_id: PlayerId, conn: u64) -> Client {
-        let (sender, rx) = mpsc::unbounded_channel();
+        let (sender, rx) = mpsc::channel(OUTBOX);
         self.send(RoomCommand::SubscribePlayer { player_id, conn_id: ConnId(conn), sender });
         Client { id: player_id, conn, rx }
     }
@@ -575,6 +575,20 @@ async fn room_shuts_down_when_both_players_are_gone() {
     assert!(room.is_shut_down().await);
 }
 
+#[tokio::test(start_paused = true)]
+async fn a_socket_that_stops_reading_is_disconnected() {
+    let (room, alice, mut bob) = playing(false).await;
+    // Bob reads; Alice never does. Each rejected move queues an error for her.
+    for _ in 0..OUTBOX + 1 {
+        room.act(&alice, Action::Draw);
+        room.act(&alice, Action::Draw);
+    }
+    settle().await;
+
+    let alice_disconnected = |e: &ServerEvent| matches!(e, ServerEvent::PlayerDisconnected { player_id, .. } if *player_id == alice.id);
+    assert!(has(&bob.events(), alice_disconnected));
+}
+
 // ── Expiry ──
 
 #[tokio::test(start_paused = true)]
@@ -595,13 +609,14 @@ async fn a_lobby_whose_players_never_get_ready_expires() {
 
 #[tokio::test(start_paused = true)]
 async fn a_game_in_progress_does_not_expire() {
-    let (mut room, alice, bob) = playing(false).await;
-    // Keep both players' turns moving well past the lobby TTL.
+    let (mut room, mut alice, mut bob) = playing(false).await;
+    // Turns time out one after another, well past the lobby TTL.
     for _ in 0..40 {
         sleep(Duration::from_secs(TURN)).await;
+        alice.events();
+        bob.events();
     }
     assert!(!room.is_shut_down().await);
-    drop((alice, bob));
 }
 
 #[tokio::test(start_paused = true)]

@@ -5,7 +5,7 @@ use tokio::sync::mpsc::error::SendError;
 use crate::core::game::state::Seconds;
 use crate::core::game_id::GameId;
 use crate::core::player::PlayerId;
-use crate::infrastructure::room::seat::{ConnId, JoinStatus};
+use crate::infrastructure::room::seat::{ConnId, JoinStatus, OUTBOX};
 use crate::infrastructure::room::room_command::{LobbyAction, RoomCommand};
 use crate::{
     core::game::actions::Action,
@@ -40,8 +40,8 @@ impl RoomHandle {
         Self { cmd_tx, next_conn_id: AtomicU64::new(0) }
     }
 
-    pub fn subscribe_player(&self, player_id: PlayerId) -> (ConnId, mpsc::UnboundedReceiver<GameMessage>) {
-        let (tx, rx) = mpsc::unbounded_channel();
+    pub fn subscribe_player(&self, player_id: PlayerId) -> (ConnId, mpsc::Receiver<GameMessage>) {
+        let (tx, rx) = mpsc::channel(OUTBOX);
         let conn_id = ConnId(self.next_conn_id.fetch_add(1, Ordering::Relaxed));
         let _ = self.cmd_tx.send(RoomCommand::SubscribePlayer { player_id, conn_id, sender: tx });
         (conn_id, rx)
@@ -174,7 +174,7 @@ mod unit_tests {
                         username: "Joe".to_string(),
                     },
                 };
-                assert!(sender.send(msg).is_ok());
+                assert!(sender.try_send(msg).is_ok());
             }
             other => panic!("Expected SubscribePlayer, got {:?}", other),
         }

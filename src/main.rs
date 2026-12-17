@@ -12,6 +12,7 @@ use topo::infrastructure::invite_code_store::InviteCodeStore;
 use topo::infrastructure::session_handler::create_session;
 use topo::infrastructure::session_store::SessionStore;
 use topo::infrastructure::allowed_origins::AllowedOrigins;
+use topo::infrastructure::rate_limit::{CREATE_BURST, CREATES_PER_SECOND, KeyedLimiter};
 use std::sync::{Arc, Mutex};
 use std::collections::HashMap;
 
@@ -44,12 +45,15 @@ async fn main() -> std::io::Result<()> {
     log::info!("Allowed origins: {:?}", allowed_origins);
 
     let sessions = Arc::new(Mutex::new(SessionStore::new()));
-    let sessions_clone = Arc::clone(&sessions);
+    let create_limiter = Arc::new(Mutex::new(KeyedLimiter::new(CREATES_PER_SECOND, CREATE_BURST)));
+    let (sessions_clone, limiter_clone) = (Arc::clone(&sessions), Arc::clone(&create_limiter));
     tokio::spawn(async move {
         let mut every = tokio::time::interval(std::time::Duration::from_secs(10 * 60));
         loop {
             every.tick().await;
-            sessions_clone.lock().unwrap().prune(std::time::Instant::now());
+            let now = std::time::Instant::now();
+            sessions_clone.lock().unwrap().prune(now);
+            limiter_clone.lock().unwrap().prune(now);
         }
     });
 
@@ -59,6 +63,7 @@ async fn main() -> std::io::Result<()> {
         invite_codes: invite_codes_map,
         sessions,
         allowed_origins: allowed_origins.clone(),
+        create_limiter,
     });
 
     log::info!("Server running at http://localhost:8080");

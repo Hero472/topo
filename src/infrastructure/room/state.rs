@@ -123,9 +123,7 @@ impl Room {
             .filter_map(|s| s.conn.as_ref().map(|conn| (s.player_id, conn)));
         let watching = self.spectators.iter().map(|(&id, conn)| (id, conn));
         for (player_id, conn) in seated.chain(watching) {
-            if let Err(e) = conn.tx.send(GameMessage { to: None, event: event.clone() }) {
-                warn!("Failed to broadcast to player {:?}: {}", player_id, e);
-            }
+            self.deliver(player_id, conn, GameMessage { to: None, event: event.clone() });
         }
     }
 
@@ -136,12 +134,21 @@ impl Room {
             .and_then(|s| s.conn.as_ref())
             .or_else(|| self.spectators.get(&player_id));
         match conn {
-            Some(conn) => {
-                if let Err(e) = conn.tx.send(GameMessage { to: Some(player_id), event }) {
-                    warn!("Failed to send to player {:?}: {}", player_id, e);
-                }
-            }
+            Some(conn) => self.deliver(player_id, conn, GameMessage { to: Some(player_id), event }),
             None => warn!("Cannot send to {:?}: not connected", player_id),
+        }
+    }
+
+    /// Queues a message on a socket. A socket whose outbox is full is too slow to keep up:
+    /// it is disconnected like a dropped network, so its player gets the usual grace period.
+    fn deliver(&self, player_id: PlayerId, conn: &Conn, msg: GameMessage) {
+        match conn.tx.try_send(msg) {
+            Ok(()) => {}
+            Err(mpsc::error::TrySendError::Full(_)) => {
+                warn!("Outbox full for {:?}, disconnecting the slow socket", player_id);
+                let _ = self.cmd_tx.send(RoomCommand::NetworkDisconnect { player_id, conn_id: conn.id });
+            }
+            Err(mpsc::error::TrySendError::Closed(_)) => warn!("Socket of {:?} is closed", player_id),
         }
     }
 

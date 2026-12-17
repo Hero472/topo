@@ -47,7 +47,7 @@ pub fn join(room: &mut Room, player_id: PlayerId, username: String) {
     // Tell the newcomer who is already seated.
     for (i, seat) in room.seats.iter().enumerate() {
         if let Some(seat) = seat {
-            let _ = conn.tx.send(GameMessage {
+            let _ = conn.tx.try_send(GameMessage {
                 to: None,
                 event: ServerEvent::PlayerJoined {
                     player_id: seat.player_id,

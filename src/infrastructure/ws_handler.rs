@@ -1,4 +1,4 @@
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use actix_web::{web, HttpRequest, HttpResponse};
 use actix_ws::Message;
@@ -7,9 +7,19 @@ use serde::{Deserialize, Serialize};
 
 use crate::app_state::AppState;
 use crate::core::game::actions::Action;
+use crate::infrastructure::rate_limit::TokenBucket;
 use crate::infrastructure::room::seat::JoinStatus;
 use crate::infrastructure::room::room_command::LobbyAction;
 use crate::utils::invite_code::InviteCode;
+
+/// How often the server pings, and how long a silent client is kept.
+const PING_EVERY: Duration = Duration::from_secs(30);
+const SILENCE_LIMIT: Duration = Duration::from_secs(75);
+/// Largest message a client may send. Every valid message is far smaller.
+const MAX_FRAME: usize = 4 * 1024;
+/// Messages per second a client may send, and how many at once.
+const MSGS_PER_SECOND: f64 = 10.0;
+const MSG_BURST: f64 = 20.0;
 
 // ── Router enum for incoming WebSocket messages ──
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -92,19 +102,22 @@ pub async fn ws_handler(
     }
 
     // ── 4. Upgrade to WebSocket ──
-    let (response, mut session, mut msg_stream) = actix_ws::handle(&req, body)
+    let (response, mut session, msg_stream) = actix_ws::handle(&req, body)
         .map_err(|e| {
             log::error!("WebSocket upgrade failed: {}", e);
             actix_web::error::ErrorInternalServerError(e)
         })?;
 
+    let mut msg_stream = msg_stream.max_frame_size(MAX_FRAME);
     let room_clone = room.clone();
 
     // ── 5. Spawn the WebSocket handling task ──
     actix_rt::spawn(async move {
         log::debug!("Spawned WebSocket task for player {:?}", player_id);
 
-        let mut heartbeat = tokio::time::interval(Duration::from_secs(30));
+        let mut heartbeat = tokio::time::interval(PING_EVERY);
+        let mut last_heard = Instant::now();
+        let mut rate = TokenBucket::new(MSGS_PER_SECOND, MSG_BURST, Instant::now());
 
         loop {
             tokio::select! {
@@ -138,6 +151,14 @@ pub async fn ws_handler(
 
                 // ── Heartbeat ──
                 _ = heartbeat.tick() => {
+                    if last_heard.elapsed() > SILENCE_LIMIT {
+                        log::info!("No pong from player {:?}, closing", player_id);
+                        let _ = session.close(Some(actix_ws::CloseReason {
+                            code: actix_ws::CloseCode::Away,
+                            description: Some("No response to ping".into()),
+                        })).await;
+                        break;
+                    }
                     if session.ping(b"").await.is_err() {
                         log::debug!("Heartbeat ping failed for player {:?}", player_id);
                         break;
@@ -146,8 +167,19 @@ pub async fn ws_handler(
 
                 // ── Incoming Client Messages ──
                 maybe_msg = msg_stream.next() => {
+                    if matches!(maybe_msg, Some(Ok(_))) {
+                        last_heard = Instant::now();
+                    }
                     match maybe_msg {
                         Some(Ok(msg)) => match msg {
+                            Message::Text(_) if !rate.try_take(Instant::now()) => {
+                                log::warn!("Player {:?} sends too fast, closing", player_id);
+                                let _ = session.close(Some(actix_ws::CloseReason {
+                                    code: actix_ws::CloseCode::Policy,
+                                    description: Some("Too many messages".into()),
+                                })).await;
+                                break;
+                            }
                             Message::Text(text) => {
                                 match serde_json::from_str::<ClientMessage>(&text) {
                                     Ok(ClientMessage::Lobby(lobby_action)) => {
