@@ -16,6 +16,8 @@ use crate::{
 };
 
 pub struct RoomHandle {
+    /// Who created the room; rooms are limited per creator.
+    pub creator: Option<PlayerId>,
     cmd_tx: mpsc::UnboundedSender<RoomCommand>,
     next_conn_id: AtomicU64,
 }
@@ -25,11 +27,12 @@ impl RoomHandle {
         game_id: GameId,
         turn_seconds: Seconds,
         allow_spectators: bool,
+        creator: PlayerId,
         shutdown_tx: mpsc::UnboundedSender<GameId>,
     ) -> Arc<Self> {
         let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
         let actor_tx = cmd_tx.clone();
-        let handle = Arc::new(Self { cmd_tx: cmd_tx.clone(), next_conn_id: AtomicU64::new(0) });
+        let handle = Arc::new(Self { creator: Some(creator), cmd_tx: cmd_tx.clone(), next_conn_id: AtomicU64::new(0) });
 
         tokio::spawn(room_actor(game_id, turn_seconds, allow_spectators, cmd_rx, actor_tx, shutdown_tx));
         handle
@@ -37,7 +40,7 @@ impl RoomHandle {
 
     #[cfg(test)]
     pub fn new_with_tx(cmd_tx: mpsc::UnboundedSender<RoomCommand>) -> Self {
-        Self { cmd_tx, next_conn_id: AtomicU64::new(0) }
+        Self { creator: None, cmd_tx, next_conn_id: AtomicU64::new(0) }
     }
 
     pub fn subscribe_player(&self, player_id: PlayerId) -> (ConnId, mpsc::Receiver<GameMessage>) {

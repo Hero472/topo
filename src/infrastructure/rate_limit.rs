@@ -5,9 +5,11 @@ use std::time::Instant;
 
 use actix_web::HttpRequest;
 
-/// Sessions and games one IP may create: 10 at once, then one every 6 seconds.
-pub const CREATES_PER_SECOND: f64 = 10.0 / 60.0;
-pub const CREATE_BURST: f64 = 10.0;
+/// Sessions one IP may create: 50 at once, then one a second. Loose on purpose: many
+/// players can share an IP (a school, an office), and a session costs almost nothing.
+/// Rooms are limited per session instead.
+pub const SESSIONS_PER_SECOND: f64 = 1.0;
+pub const SESSION_BURST: f64 = 50.0;
 
 /// The caller's IP. Behind Fly's proxy that's the `Fly-Client-IP` header, which Fly
 /// sets itself; `X-Forwarded-For` is not used, since a client can write its first entry.

@@ -43,6 +43,10 @@ impl SessionStore {
         Some(session.player_id)
     }
 
+    pub fn len(&self) -> usize {
+        self.sessions.len()
+    }
+
     /// Forgets the sessions unused for `SESSION_IDLE_TTL`.
     pub fn prune(&mut self, now: Instant) {
         self.sessions.retain(|_, s| now.duration_since(s.last_used) < SESSION_IDLE_TTL);

@@ -1,14 +1,17 @@
 use std::net::IpAddr;
 use std::sync::{Arc, Mutex};
+use std::time::Instant;
 
+use actix_web::HttpRequest;
 use tokio::sync::mpsc;
 
 use crate::core::game_id::GameId;
+use crate::core::player::PlayerId;
+use crate::infrastructure::allowed_origins::AllowedOrigins;
 use crate::infrastructure::invite_code_store::InviteCodeStore;
+use crate::infrastructure::rate_limit::{KeyedLimiter, client_ip};
 use crate::infrastructure::room::room_registry::RoomRegistry;
 use crate::infrastructure::session_store::SessionStore;
-use crate::infrastructure::allowed_origins::AllowedOrigins;
-use crate::infrastructure::rate_limit::{KeyedLimiter, client_ip};
 
 pub struct AppState {
     pub rooms: RoomRegistry,
@@ -16,14 +19,38 @@ pub struct AppState {
     pub invite_codes: Arc<Mutex<InviteCodeStore>>,
     pub sessions: Arc<Mutex<SessionStore>>,
     pub allowed_origins: AllowedOrigins,
-    /// Limits how many sessions and games each IP creates.
-    pub create_limiter: Arc<Mutex<KeyedLimiter<IpAddr>>>,
+    /// Limits how many sessions each IP creates.
+    pub session_limiter: Arc<Mutex<KeyedLimiter<IpAddr>>>,
 }
 
 impl AppState {
-    /// Whether this caller may create one more session or game right now.
-    pub fn may_create(&self, req: &actix_web::HttpRequest) -> bool {
+    /// Whether this caller's IP may create one more session right now.
+    pub fn may_create_session(&self, req: &HttpRequest) -> bool {
         let Some(ip) = client_ip(req) else { return true };
-        self.create_limiter.lock().unwrap().allow(ip, std::time::Instant::now())
+        self.session_limiter.lock().unwrap().allow(ip, Instant::now())
+    }
+
+    /// The player whose session token is in the `Authorization: Bearer` header.
+    pub fn session_player(&self, req: &HttpRequest) -> Option<PlayerId> {
+        let token = req
+            .headers()
+            .get(actix_web::http::header::AUTHORIZATION)?
+            .to_str()
+            .ok()?
+            .strip_prefix("Bearer ")?;
+        self.sessions.lock().unwrap().resolve(token, Instant::now())
+    }
+
+    #[cfg(test)]
+    pub fn for_tests(session_limiter: KeyedLimiter<IpAddr>) -> Self {
+        let (room_shutdown_tx, _) = mpsc::unbounded_channel();
+        Self {
+            rooms: Arc::new(Mutex::new(std::collections::HashMap::new())),
+            room_shutdown_tx,
+            invite_codes: Arc::new(Mutex::new(InviteCodeStore::new())),
+            sessions: Arc::new(Mutex::new(SessionStore::new())),
+            allowed_origins: AllowedOrigins::from_env(),
+            session_limiter: Arc::new(Mutex::new(session_limiter)),
+        }
     }
 }

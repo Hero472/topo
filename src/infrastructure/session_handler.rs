@@ -5,6 +5,9 @@ use serde::Serialize;
 
 use crate::{app_state::AppState, core::player::PlayerId};
 
+/// Most sessions the server keeps, whatever their IPs: the last guard for memory.
+const MAX_SESSIONS: usize = 200_000;
+
 #[derive(Serialize)]
 pub struct CreateSessionResponse {
     /// Secret: the client keeps it and sends it to open a WebSocket.
@@ -15,37 +18,27 @@ pub struct CreateSessionResponse {
 
 /// `POST /api/session`: starts a guest session.
 pub async fn create_session(req: HttpRequest, state: web::Data<AppState>) -> HttpResponse {
-    if !state.may_create(&req) {
+    if !state.may_create_session(&req) {
         return HttpResponse::TooManyRequests().json(serde_json::json!({ "error": "Too many sessions, try again later" }));
     }
-    let (token, player_id) = state.sessions.lock().unwrap().create(Instant::now());
+    let mut sessions = state.sessions.lock().unwrap();
+    if sessions.len() >= MAX_SESSIONS {
+        return HttpResponse::ServiceUnavailable().json(serde_json::json!({ "error": "Server busy, try again later" }));
+    }
+    let (token, player_id) = sessions.create(Instant::now());
     HttpResponse::Ok().json(CreateSessionResponse { token, player_id })
 }
 
 #[cfg(test)]
 mod tests {
-    use std::{collections::HashMap, sync::{Arc, Mutex}};
-
     use actix_web::{test, App};
-    use tokio::sync::mpsc;
 
     use super::*;
-    use crate::infrastructure::{
-        allowed_origins::AllowedOrigins, invite_code_store::InviteCodeStore, rate_limit::KeyedLimiter,
-        session_store::SessionStore,
-    };
+    use crate::infrastructure::rate_limit::KeyedLimiter;
 
     #[actix_web::test]
     async fn post_session_returns_a_token_the_server_knows() {
-        let (room_shutdown_tx, _rx) = mpsc::unbounded_channel();
-        let state = web::Data::new(AppState {
-            rooms: Arc::new(Mutex::new(HashMap::new())),
-            room_shutdown_tx,
-            invite_codes: Arc::new(Mutex::new(InviteCodeStore::new())),
-            sessions: Arc::new(Mutex::new(SessionStore::new())),
-            allowed_origins: AllowedOrigins::from_env(),
-            create_limiter: Arc::new(Mutex::new(KeyedLimiter::new(0.0, 2.0))),
-        });
+        let state = web::Data::new(AppState::for_tests(KeyedLimiter::new(0.0, 2.0)));
         let app = test::init_service(
             App::new().app_data(state.clone()).route("/api/session", web::post().to(create_session)),
         ).await;
