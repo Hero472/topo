@@ -17,3 +17,5 @@ target/
 #.idea/
 
 *.env
+# insta: snapshots waiting for review
+*.snap.new
