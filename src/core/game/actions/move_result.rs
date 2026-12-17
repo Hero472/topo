@@ -168,7 +168,7 @@ mod tests {
         let json = serde_json::to_string(&original).unwrap();
         let deserialized: MoveError = serde_json::from_str(&json).unwrap();
         assert_eq!(original, deserialized);
-        assert_eq!(json, r#"{"type":"does_not_fit"}"#);
+        assert_eq!(json, r#"{"type":"does_not_fit","card_id":null}"#);
     }
 
     #[test]

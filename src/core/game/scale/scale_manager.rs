@@ -181,7 +181,7 @@ mod tests {
     #[test]
     fn place_on_nonexistent_scale_fails() {
         let mut mgr = ScaleManager::new();
-        assert_eq!(mgr.place_on_scale(ScaleIdx(0), card(2)), Err(MoveError::DoesNotFit { card_id: Some(card(5).key()) }));
+        assert_eq!(mgr.place_on_scale(ScaleIdx(0), card(2)), Err(MoveError::DoesNotFit { card_id: Some(card(2).key()) }));
     }
 
     #[test]
@@ -266,7 +266,7 @@ mod tests {
         let _ = mgr.open_scale(card(1));
         let _ = mgr.place_on_scale(ScaleIdx(0), card(13)); // ace -> king
         let result = mgr.place_on_scale(ScaleIdx(0), card(13)); // king after king
-        assert_eq!(result, Err(MoveError::DoesNotFit { card_id: Some(card(5).key()) }));
+        assert_eq!(result, Err(MoveError::DoesNotFit { card_id: Some(card(13).key()) }));
     }
 
     #[test]

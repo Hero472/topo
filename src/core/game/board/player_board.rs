@@ -108,7 +108,7 @@ mod tests {
 
     #[test]
     fn new_board_is_empty() {
-        let board = PlayerBoard::new(PlayerIdx(usize::MAX), String::new());
+        let board = PlayerBoard::new(PlayerIdx(0), String::new());
         assert_eq!(board.player_idx, PlayerIdx(0));
         assert!(board.personal.is_empty());
         assert!(board.side.iter().all(|s| s.is_empty()));

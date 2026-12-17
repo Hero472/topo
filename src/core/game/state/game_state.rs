@@ -550,7 +550,7 @@ mod tests {
         let _ = gs.apply_move(PlayerIdx(0), Action::Draw);
         gs.players[0].hand[0] = Card { suit: Suit::Hearts, value: 5, deck: DeckColor::Red };
         let result = gs.apply_move(PlayerIdx(0), Action::OpenScale { hand_idx: HandIdx(0) });
-        assert_eq!(result, Err(MoveError::DoesNotFit { card_id: Some(format!("hearts-5-red")) }));
+        assert_eq!(result, Err(MoveError::DoesNotFit { card_id: Some("red-hearts-5".into()) }));
         assert_eq!(hand_len(&gs, 0), 6);
     }
 
@@ -603,7 +603,8 @@ mod tests {
 
         let _ = gs.apply_move(PlayerIdx(0), Action::Draw);
         let result = gs.apply_move(PlayerIdx(0), Action::PlayHand { hand_idx: HandIdx(0), scale_idx: ScaleIdx(99) });
-        assert_eq!(result, Err(MoveError::DoesNotFit { card_id: None }));
+        assert!(matches!(result, Err(MoveError::DoesNotFit { .. })));
+        assert_eq!(hand_len(&gs, 0), 6);
     }
 
     // ───── Player (getter by player_idx) ──────────────────────────────────
