@@ -1,14 +1,10 @@
-use std::time::Duration;
-
 use log::{debug, warn};
-use tokio::{sync::mpsc, time::sleep};
-use tokio_util::sync::CancellationToken;
 
 use crate::{
     core::{
         game::{actions::{Action, MoveSuccess}, board::PlayerBoard, state::{GameState, Seconds}}, player::{PlayerId, PlayerIdx}
     }, infrastructure::{
-        full_state::build_full_state, room::{room_command::RoomCommand, state::Room}, server_event::ServerEvent, views::PersonalPileView
+        full_state::build_full_state, room::{room_phase::PlayingState, state::Room}, server_event::ServerEvent, views::PersonalPileView
     }
 };
 
@@ -30,10 +26,11 @@ fn personal_pile_view(board: &PlayerBoard) -> PersonalPileView {
     }
 }
 
-pub fn send_full_state(room: &Room, state: &GameState) {
+pub fn send_full_state(room: &Room, playing: &PlayingState) {
     for (i, seat) in room.seats.iter().enumerate() {
         let Some(seat) = seat else { continue };
-        if let Some(event) = build_full_state(state, seat.player_id, PlayerIdx(i)) {
+        let snapshot = build_full_state(&playing.game, seat.player_id, PlayerIdx(i), playing.turn_seconds_remaining());
+        if let Some(event) = snapshot {
             room.send_to(seat.player_id, event);
         } else {
             warn!("build_full_state returned None for player {:?}", seat.player_id);
@@ -237,28 +234,4 @@ fn opponent_update(
         side: acting_board.side.clone(),
         turn_seconds_remaining
     })
-}
-
-pub fn start_timer(
-    player_id: PlayerId,
-    seconds: Seconds,
-    current_cancel: &mut Option<CancellationToken>,
-    tx: &mpsc::UnboundedSender<RoomCommand>,
-) {
-    if let Some(token) = current_cancel.take() {
-        token.cancel();
-    }
-    let token = CancellationToken::new();
-    let cancel = token.clone();
-    *current_cancel = Some(cancel);
-
-    let tx = tx.clone();
-    tokio::spawn(async move {
-        tokio::select! {
-            _ = sleep(Duration::from_secs(seconds.0)) => {
-                let _ = tx.send(RoomCommand::TurnTimeout { player_id });
-            }
-            _ = token.cancelled() => {}
-        }
-    });
 }

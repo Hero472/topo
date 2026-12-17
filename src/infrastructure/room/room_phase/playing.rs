@@ -1,6 +1,7 @@
 use log::{info, warn};
 use rand::RngExt;
-use std::time::Instant;
+use std::time::Duration;
+use tokio::time::Instant;
 
 use crate::core::game::actions::move_result::MoveResult;
 use crate::core::game::actions::{Action, MoveError, MoveSuccess};
@@ -8,7 +9,7 @@ use crate::core::game::state::{GameState, Seconds, state_types::Seed};
 use crate::core::player::{PlayerId, PlayerIdx};
 use crate::infrastructure::error::{ErrorCode, ErrorDetails};
 use crate::infrastructure::room::state::{LeaveReason, Room};
-use crate::infrastructure::room::utils::{process_action, send_full_state, start_timer};
+use crate::infrastructure::room::utils::{process_action, send_full_state};
 use crate::infrastructure::server_event::ServerEvent;
 
 use super::{OverState, Phase};
@@ -18,13 +19,20 @@ const HAND_SIZE: usize = 5;
 
 pub struct PlayingState {
     pub game: GameState,
-    pub turn_started_at: Instant,
+    /// When the current turn times out. Only a new turn moves it; moves, disconnects
+    /// and reconnects never pause or restart the clock.
+    pub turn_deadline: Instant,
 }
 
 impl PlayingState {
-    pub fn turn_seconds_remaining(&self, turn_seconds: Seconds) -> Seconds {
-        let elapsed = Seconds::from(self.turn_started_at.elapsed().as_secs());
-        turn_seconds.saturating_sub(elapsed)
+    /// Whole seconds left in the current turn, rounded up.
+    pub fn turn_seconds_remaining(&self) -> Seconds {
+        let left = self.turn_deadline.saturating_duration_since(Instant::now());
+        Seconds((left.as_millis() as u64).div_ceil(1000))
+    }
+
+    fn start_turn(&mut self, turn_seconds: Seconds) {
+        self.turn_deadline = Instant::now() + Duration::from_secs(turn_seconds.0);
     }
 }
 
@@ -45,15 +53,17 @@ pub fn start(room: &mut Room) -> PlayingState {
     let starter_idx = game.current_turn();
     let starter_id = room.player_at(starter_idx).expect("Starter not found in seats");
 
-    send_full_state(room, &game);
+    let mut playing = PlayingState { game, turn_deadline: Instant::now() };
+    playing.start_turn(room.turn_seconds);
+
+    send_full_state(room, &playing);
     room.broadcast(&ServerEvent::GameStarted {
         current_player_id: starter_id,
         current_player_idx: starter_idx,
         turn_seconds: room.turn_seconds,
     });
-    start_timer(starter_id, room.turn_seconds, &mut room.timer, &room.cmd_tx);
 
-    PlayingState { game, turn_started_at: Instant::now() }
+    playing
 }
 
 pub fn action(room: &mut Room, playing: &mut PlayingState, player_id: PlayerId, action: Action) -> Option<Phase> {
@@ -134,8 +144,6 @@ pub fn action(room: &mut Room, playing: &mut PlayingState, player_id: PlayerId, 
         }
     };
 
-    room.cancel_timer();
-
     if let Some(drawn) = drawn_cards {
         room.send_to(
             player_id,
@@ -143,7 +151,7 @@ pub fn action(room: &mut Room, playing: &mut PlayingState, player_id: PlayerId, 
                 player_id,
                 player_idx,
                 cards: drawn,
-                turn_seconds_remaining: playing.turn_seconds_remaining(room.turn_seconds),
+                turn_seconds_remaining: playing.turn_seconds_remaining(),
             },
         );
     }
@@ -154,7 +162,7 @@ pub fn action(room: &mut Room, playing: &mut PlayingState, player_id: PlayerId, 
         &action,
         &success,
         player_id,
-        playing.turn_seconds_remaining(room.turn_seconds),
+        playing.turn_seconds_remaining(),
     );
 
     if let MoveSuccess::GameWon { winner_idx } = success {
@@ -169,7 +177,7 @@ pub fn action(room: &mut Room, playing: &mut PlayingState, player_id: PlayerId, 
 
         info!("Turn ended. Next player: {:?} ({:?})", next_id, next_idx);
 
-        playing.turn_started_at = Instant::now();
+        playing.start_turn(room.turn_seconds);
 
         room.broadcast(&ServerEvent::TurnEnded {
             next_player_id: next_id,
@@ -178,25 +186,23 @@ pub fn action(room: &mut Room, playing: &mut PlayingState, player_id: PlayerId, 
             timed_out_player_id: None,
             timed_out_player_idx: None,
         });
-        send_full_state(room, &playing.game);
-
-        start_timer(next_id, room.turn_seconds, &mut room.timer, &room.cmd_tx);
+        send_full_state(room, playing);
     }
 
     None
 }
 
-pub fn timeout(room: &mut Room, playing: &mut PlayingState, player_id: PlayerId) -> Option<Phase> {
+/// The current turn's deadline passed: the turn goes to the other player.
+pub fn timeout(room: &mut Room, playing: &mut PlayingState) -> Option<Phase> {
     let timed_out_idx = playing.game.current_turn();
-    if Some(player_id) != room.player_at(timed_out_idx) {
-        warn!("TurnTimeout for {:?}, but current player is {:?}", player_id, timed_out_idx);
+    let Some(player_id) = room.player_at(timed_out_idx) else {
+        warn!("Turn timed out for empty seat {:?}", timed_out_idx);
         return None;
-    }
-
-    room.cancel_timer();
+    };
 
     let next_idx = playing.game.advance_turn();
     let next_id = room.player_at(next_idx).expect("Next player not found in seats");
+    playing.start_turn(room.turn_seconds);
 
     room.broadcast(&ServerEvent::TurnEnded {
         next_player_id: next_id,
@@ -206,8 +212,7 @@ pub fn timeout(room: &mut Room, playing: &mut PlayingState, player_id: PlayerId)
         timed_out_player_idx: Some(timed_out_idx),
     });
 
-    send_full_state(room, &playing.game);
-    start_timer(next_id, room.turn_seconds, &mut room.timer, &room.cmd_tx);
+    send_full_state(room, playing);
 
     None
 }
@@ -219,8 +224,6 @@ pub fn on_leave(
     leaving_idx: PlayerIdx,
     reason: LeaveReason,
 ) -> Option<Phase> {
-    room.cancel_timer();
-
     let winner_idx = PlayerIdx(1 - leaving_idx.as_usize());
     let Some(winner_id) = room.player_at(winner_idx) else {
         warn!("Player {:?} left but no opponent exists", player_id);

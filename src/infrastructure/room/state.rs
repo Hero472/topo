@@ -2,8 +2,7 @@ use std::collections::HashMap;
 use std::time::Duration;
 
 use log::{debug, warn};
-use tokio::{sync::mpsc, task::JoinHandle};
-use tokio_util::sync::CancellationToken;
+use tokio::{sync::mpsc, time::Instant};
 
 use crate::core::{
     game::state::{Seconds, state_types::Seed},
@@ -21,7 +20,6 @@ use super::{
     room_command::RoomCommand,
     room_phase::{Phase, lobby, over, playing},
     seat::{Conn, ConnId, JoinStatus, Seat},
-    utils::start_timer,
 };
 
 /// Most connections without a seat a room accepts.
@@ -48,9 +46,9 @@ pub struct Room {
     pub spectators: HashMap<PlayerId, Conn>,
     /// Seed for the next game, if one was set (tests). Otherwise a random seed is used.
     pub seed: Option<Seed>,
-    pub timer: Option<CancellationToken>,
     pub cmd_tx: mpsc::UnboundedSender<RoomCommand>,
-    pending_disconnects: HashMap<PlayerId, JoinHandle<()>>,
+    /// When each disconnected player loses their seat.
+    grace_deadlines: HashMap<PlayerId, Instant>,
 }
 
 impl Room {
@@ -67,9 +65,8 @@ impl Room {
             seats: [None, None],
             spectators: HashMap::new(),
             seed: None,
-            timer: None,
             cmd_tx,
-            pending_disconnects: HashMap::new(),
+            grace_deadlines: HashMap::new(),
         }
     }
 
@@ -141,28 +138,58 @@ impl Room {
         }
     }
 
-    // ── Timers ──
+    // ── Deadlines ──
+    // Nothing is scheduled with spawned tasks: the actor loop sleeps until `next_deadline`
+    // and then calls `on_deadline`, so a timeout can never arrive late or for an old turn.
 
-    pub fn cancel_timer(&mut self) {
-        if let Some(token) = self.timer.take() {
-            token.cancel();
+    /// The earliest moment something has to happen without a command.
+    pub fn next_deadline(&self, phase: &Phase) -> Option<Instant> {
+        let phase_deadline = match phase {
+            Phase::Countdown(countdown) => Some(countdown.next_tick),
+            Phase::Playing(playing) => Some(playing.turn_deadline),
+            Phase::Lobby | Phase::Over(_) => None,
+        };
+        self.grace_deadlines.values().copied().chain(phase_deadline).min()
+    }
+
+    /// Handles every deadline that has passed by `now`.
+    pub fn on_deadline(&mut self, phase: &mut Phase, now: Instant) {
+        let expired: Vec<PlayerId> = self
+            .grace_deadlines
+            .iter()
+            .filter(|(_, deadline)| **deadline <= now)
+            .map(|(&player_id, _)| player_id)
+            .collect();
+        for player_id in expired {
+            if let Some(next) = self.grace_expired(phase, player_id) {
+                *phase = next;
+            }
+        }
+
+        let next = match phase {
+            Phase::Countdown(countdown) if countdown.next_tick <= now => lobby::tick(self, countdown),
+            Phase::Playing(playing) if playing.turn_deadline <= now => playing::timeout(self, playing),
+            _ => None,
+        };
+        if let Some(next) = next {
+            *phase = next;
         }
     }
 
     fn start_grace(&mut self, player_id: PlayerId, seconds: u64) {
-        let tx = self.cmd_tx.clone();
-        let handle = tokio::spawn(async move {
-            tokio::time::sleep(Duration::from_secs(seconds)).await;
-            let _ = tx.send(RoomCommand::DisconnectTimeout { player_id });
-        });
-        if let Some(old) = self.pending_disconnects.insert(player_id, handle) {
-            old.abort();
-        }
+        self.grace_deadlines.insert(player_id, Instant::now() + Duration::from_secs(seconds));
     }
 
     fn cancel_grace(&mut self, player_id: PlayerId) {
-        if let Some(handle) = self.pending_disconnects.remove(&player_id) {
-            handle.abort();
+        self.grace_deadlines.remove(&player_id);
+    }
+
+    /// A disconnected player's grace period ran out: they lose their seat.
+    fn grace_expired(&mut self, phase: &mut Phase, player_id: PlayerId) -> Option<Phase> {
+        self.grace_deadlines.remove(&player_id);
+        match self.seat(player_id) {
+            Some(seat) if seat.conn.is_none() => self.leave(phase, player_id, LeaveReason::TimedOut),
+            _ => None, // Reconnected in time, or already gone
         }
     }
 
@@ -189,7 +216,7 @@ impl Room {
                 None
             }
             RoomCommand::PlayerJoined { player_id, username } => {
-                if matches!(phase, Phase::Lobby | Phase::Countdown) {
+                if matches!(phase, Phase::Lobby | Phase::Countdown(_)) {
                     lobby::join(self, player_id, username);
                 }
                 None
@@ -206,25 +233,18 @@ impl Room {
                 self.cancel_grace(player_id);
                 self.leave(phase, player_id, LeaveReason::Left)
             }
-            RoomCommand::DisconnectTimeout { player_id } => {
-                self.pending_disconnects.remove(&player_id);
-                match self.seat(player_id) {
-                    Some(seat) if seat.conn.is_none() => self.leave(phase, player_id, LeaveReason::TimedOut),
-                    _ => None, // Reconnected in time, or already gone
-                }
-            }
+            #[cfg(test)]
+            RoomCommand::DisconnectTimeout { player_id } => self.grace_expired(phase, player_id),
             RoomCommand::SetSeed(seed) => {
                 self.seed = Some(seed);
                 None
             }
             RoomCommand::PlayerReady { player_id } => lobby::ready(self, phase, player_id),
-            RoomCommand::GameStartingTick { seconds_remaining } => {
-                if matches!(phase, Phase::Countdown) {
-                    self.broadcast(&ServerEvent::GameStarting { seconds_remaining });
-                }
-                None
-            }
-            RoomCommand::StartGame => lobby::start(self, phase),
+            #[cfg(test)]
+            RoomCommand::StartGame => match phase {
+                Phase::Countdown(_) => lobby::start(self),
+                _ => None,
+            },
             RoomCommand::PlayerAction { player_id, action } => match phase {
                 Phase::Playing(playing) => playing::action(self, playing, player_id, action),
                 Phase::Over(_) => {
@@ -237,8 +257,11 @@ impl Room {
                 }
                 _ => None,
             },
+            #[cfg(test)]
             RoomCommand::TurnTimeout { player_id } => match phase {
-                Phase::Playing(playing) => playing::timeout(self, playing, player_id),
+                Phase::Playing(playing) if self.player_at(playing.game.current_turn()) == Some(player_id) => {
+                    playing::timeout(self, playing)
+                }
                 _ => None,
             },
             RoomCommand::PlayAgain { player_id } => match phase {
@@ -293,12 +316,7 @@ impl Room {
             return;
         }
         seat.conn = None;
-
-        if let Phase::Playing(playing) = phase {
-            if idx == playing.game.current_turn() {
-                self.cancel_timer();
-            }
-        }
+        // The turn clock keeps running: a disconnected player's turns time out as usual.
 
         let grace = grace_seconds(phase);
         self.broadcast(&ServerEvent::PlayerDisconnected {
@@ -318,13 +336,13 @@ impl Room {
         };
 
         let (snapshot, turn_seconds_remaining) = match phase {
-            Phase::Lobby | Phase::Countdown => (
+            Phase::Lobby | Phase::Countdown(_) => (
                 Some(build_lobby_full_state(self.game_id.clone(), player_id, idx, &self.seats)),
                 Seconds(0),
             ),
             Phase::Playing(playing) => (
-                build_full_state(&playing.game, player_id, idx),
-                playing.turn_seconds_remaining(self.turn_seconds),
+                build_full_state(&playing.game, player_id, idx, playing.turn_seconds_remaining()),
+                playing.turn_seconds_remaining(),
             ),
             Phase::Over(over) => (
                 Some(build_game_over_full_state(player_id, idx, over.winner_id, over.winner_idx, over.reason.clone())),
@@ -336,12 +354,6 @@ impl Room {
             self.send_to(player_id, event);
         }
         self.broadcast(&ServerEvent::PlayerReconnected { player_id, player_idx: idx, turn_seconds_remaining });
-
-        if let Phase::Playing(playing) = phase {
-            if idx == playing.game.current_turn() {
-                start_timer(player_id, self.turn_seconds, &mut self.timer, &self.cmd_tx);
-            }
-        }
     }
 
     fn leave(&mut self, phase: &mut Phase, player_id: PlayerId, reason: LeaveReason) -> Option<Phase> {
@@ -359,13 +371,13 @@ impl Room {
         self.seats[idx.as_usize()] = None;
 
         match phase {
-            Phase::Lobby | Phase::Countdown => {
+            Phase::Lobby | Phase::Countdown(_) => {
                 self.broadcast(&ServerEvent::PlayerLeft { player_id, player_idx: idx });
                 if self.is_empty() {
                     self.shutdown();
                 }
                 // A countdown can't go on with an empty seat.
-                matches!(phase, Phase::Countdown).then_some(Phase::Lobby)
+                matches!(phase, Phase::Countdown(_)).then_some(Phase::Lobby)
             }
             Phase::Playing(_) => playing::on_leave(self, player_id, idx, reason),
             Phase::Over(over) => {
@@ -379,7 +391,7 @@ impl Room {
 /// How long a disconnected player keeps their seat.
 fn grace_seconds(phase: &Phase) -> u64 {
     match phase {
-        Phase::Lobby | Phase::Countdown => 600,
+        Phase::Lobby | Phase::Countdown(_) => 600,
         Phase::Playing(_) => 120,
         Phase::Over(_) => 300,
     }

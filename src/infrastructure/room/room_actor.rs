@@ -1,4 +1,5 @@
 use tokio::sync::mpsc;
+use tokio::time::{Instant, sleep_until};
 
 use crate::core::game::state::Seconds;
 use crate::core::game_id::GameId;
@@ -17,15 +18,27 @@ pub async fn room_actor(
     let mut room = Room::new(game_id.clone(), turn_seconds, allow_spectators, cmd_tx);
     let mut phase = Phase::Lobby;
 
-    while let Some(cmd) = cmd_rx.recv().await {
-        if matches!(cmd, RoomCommand::Shutdown) {
-            break;
+    loop {
+        let deadline = room.next_deadline(&phase);
+        tokio::select! {
+            cmd = cmd_rx.recv() => match cmd {
+                None | Some(RoomCommand::Shutdown) => break,
+                Some(cmd) => room.handle(&mut phase, cmd),
+            },
+            _ = sleep_until_some(deadline) => room.on_deadline(&mut phase, Instant::now()),
         }
-        room.handle(&mut phase, cmd);
     }
 
     let _ = shutdown_tx.send(game_id);
     log::info!("Room actor shut down");
+}
+
+/// Sleeps until `deadline`, or forever if there is none.
+async fn sleep_until_some(deadline: Option<Instant>) {
+    match deadline {
+        Some(deadline) => sleep_until(deadline).await,
+        None => std::future::pending().await,
+    }
 }
 
 #[cfg(test)]
@@ -1283,5 +1296,128 @@ use crate::infrastructure::error::ErrorCode;
         assert_eq!(check_join(&cmd_tx, id(200)).await, JoinStatus::Full);
         // Someone already watching can still come back.
         assert_eq!(check_join(&cmd_tx, id(100)).await, JoinStatus::Spectator);
+    }
+
+
+    // ── Deadlines (paused clock: sleeps advance time instantly and exactly) ──
+
+    /// Readies both players, skips the countdown and returns who has the first turn.
+    async fn start_playing(
+        cmd_tx: &mpsc::UnboundedSender<RoomCommand>,
+        player1: PlayerId,
+        player2: PlayerId,
+        rx1: &mut mpsc::UnboundedReceiver<GameMessage>,
+    ) -> PlayerId {
+        ready_both(cmd_tx, player1, player2).await;
+        cmd_tx.send(RoomCommand::StartGame).unwrap();
+        sleep(Duration::from_millis(10)).await;
+        drain(rx1).await.iter().find_map(|m| match m.event {
+            ServerEvent::GameStarted { current_player_id, .. } => Some(current_player_id),
+            _ => None,
+        }).expect("game should have started")
+    }
+
+    fn timed_out(msgs: &[GameMessage]) -> Option<PlayerId> {
+        msgs.iter().find_map(|m| match m.event {
+            ServerEvent::TurnEnded { timed_out_player_id, .. } => timed_out_player_id,
+            _ => None,
+        })
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn countdown_announces_three_two_one_then_starts() {
+        let (player1, player2) = (id(1), id(2));
+        let (cmd_tx, mut rx1, _rx2) = setup_actor("test_room", Seconds(60), player1, player2).await;
+        ready_both(&cmd_tx, player1, player2).await;
+        sleep(Duration::from_millis(3500)).await;
+
+        let msgs = drain(&mut rx1).await;
+        let ticks: Vec<u8> = msgs.iter().filter_map(|m| match m.event {
+            ServerEvent::GameStarting { seconds_remaining } => Some(seconds_remaining),
+            _ => None,
+        }).collect();
+        assert_eq!(ticks, vec![3, 2, 1]);
+        assert!(msgs.iter().any(|m| matches!(m.event, ServerEvent::GameStarted { .. })));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn turn_still_times_out_after_a_move() {
+        let (player1, player2) = (id(1), id(2));
+        let (cmd_tx, mut rx1, _rx2) = setup_actor("test_room", Seconds(60), player1, player2).await;
+        let current = start_playing(&cmd_tx, player1, player2, &mut rx1).await;
+
+        cmd_tx.send(RoomCommand::PlayerAction { player_id: current, action: Action::Draw }).unwrap();
+        sleep(Duration::from_secs(59)).await;
+        assert_eq!(timed_out(&drain(&mut rx1).await), None);
+
+        sleep(Duration::from_secs(2)).await;
+        assert_eq!(timed_out(&drain(&mut rx1).await), Some(current));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn turn_clock_keeps_running_while_disconnected() {
+        let (player1, player2) = (id(1), id(2));
+        let (cmd_tx, mut rx1, mut rx2) = setup_actor("test_room", Seconds(60), player1, player2).await;
+        let current = start_playing(&cmd_tx, player1, player2, &mut rx1).await;
+        let (current_conn, other_rx) = if current == player1 { (1, &mut rx2) } else { (2, &mut rx1) };
+
+        cmd_tx.send(RoomCommand::NetworkDisconnect { player_id: current, conn_id: ConnId(current_conn) }).unwrap();
+        sleep(Duration::from_secs(30)).await;
+        let _back = subscribe(&cmd_tx, current, 50);
+        cmd_tx.send(RoomCommand::PlayerReconnected { player_id: current }).unwrap();
+        sleep(Duration::from_millis(10)).await;
+
+        let msgs = drain(other_rx).await;
+        let remaining = msgs.iter().find_map(|m| match m.event {
+            ServerEvent::PlayerReconnected { turn_seconds_remaining, .. } => Some(turn_seconds_remaining),
+            _ => None,
+        });
+        assert_eq!(remaining, Some(Seconds(30)));
+
+        // 60 s after the turn started, not 60 s after the reconnect.
+        sleep(Duration::from_secs(31)).await;
+        assert_eq!(timed_out(&drain(other_rx).await), Some(current));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn clock_resets_for_the_turn_after_a_timeout() {
+        let (player1, player2) = (id(1), id(2));
+        let (cmd_tx, mut rx1, _rx2) = setup_actor("test_room", Seconds(60), player1, player2).await;
+        start_playing(&cmd_tx, player1, player2, &mut rx1).await;
+
+        sleep(Duration::from_secs(61)).await; // first turn times out at 60 s
+        sleep(Duration::from_secs(9)).await; // 10 s into the second turn
+        let mut rx1b = subscribe(&cmd_tx, player1, 60);
+        cmd_tx.send(RoomCommand::PlayerReconnected { player_id: player1 }).unwrap();
+        sleep(Duration::from_millis(10)).await;
+
+        let snapshot_remaining = drain(&mut rx1b).await.iter().find_map(|m| match &m.event {
+            ServerEvent::FullState { state } => match &state.snapshot {
+                crate::infrastructure::server_event::RoomSnapshot::Playing { turn_seconds_remaining, .. } => {
+                    Some(*turn_seconds_remaining)
+                }
+                _ => None,
+            },
+            _ => None,
+        });
+        assert_eq!(snapshot_remaining, Some(Seconds(50)));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn grace_period_running_out_forfeits_the_game() {
+        let (player1, player2) = (id(1), id(2));
+        let (cmd_tx, mut rx1, _rx2) = setup_actor("test_room", Seconds(60), player1, player2).await;
+        start_playing(&cmd_tx, player1, player2, &mut rx1).await;
+
+        cmd_tx.send(RoomCommand::NetworkDisconnect { player_id: player2, conn_id: ConnId(2) }).unwrap();
+        sleep(Duration::from_secs(119)).await;
+        let msgs = drain(&mut rx1).await;
+        assert!(!msgs.iter().any(|m| matches!(m.event, ServerEvent::GameOver { .. })));
+
+        sleep(Duration::from_secs(2)).await;
+        let msgs = drain(&mut rx1).await;
+        assert!(msgs.iter().any(|m| matches!(&m.event,
+            ServerEvent::GameOver { winner_id, reason, .. }
+                if *winner_id == player1 && reason == "Opponent did not reconnect in time")));
     }
 }

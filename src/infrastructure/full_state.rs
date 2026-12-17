@@ -1,5 +1,5 @@
 use crate::{
-    core::{game::state::GameState, game_id::GameId, player::{PlayerId, PlayerIdx}}, infrastructure::{
+    core::{game::state::{GameState, Seconds}, game_id::GameId, player::{PlayerId, PlayerIdx}}, infrastructure::{
         room::seat::Seat, server_event::{FullState, LobbyPlayerView, OpponentView, RoomSnapshot, ServerEvent}, views::{PersonalPileView, PlayerBoardView}
     }
 };
@@ -41,7 +41,8 @@ pub fn build_lobby_full_state(
 pub fn build_full_state(
     game_state: &GameState,
     player_id: PlayerId,
-    player_idx: PlayerIdx
+    player_idx: PlayerIdx,
+    turn_seconds_remaining: Seconds,
 ) -> Option<ServerEvent> {
 
     let your_board_state = game_state
@@ -124,7 +125,7 @@ pub fn build_full_state(
                 scales,
                 dealer_preview,
                 dealer_count: game_state.card_dealer().remaining(),
-                turn_seconds_remaining: game_state.turn_seconds(),
+                turn_seconds_remaining,
             },
         },
     })
@@ -224,7 +225,7 @@ mod tests {
             Seconds(30),
         );
         // Pass PlayerIdx(42) – no such player in state
-        let result = build_full_state(&state, PlayerId(Uuid::nil()), PlayerIdx(42));
+        let result = build_full_state(&state, PlayerId(Uuid::nil()), PlayerIdx(42), state.turn_seconds());
         assert!(result.is_none());
     }
 
@@ -248,7 +249,7 @@ mod tests {
             Seconds(42),
         );
 
-        let result = build_full_state(&state, PlayerId(Uuid::nil()), PlayerIdx(1));
+        let result = build_full_state(&state, PlayerId(Uuid::nil()), PlayerIdx(1), state.turn_seconds());
         assert!(result.is_some());
 
         if let Some(ServerEvent::FullState { state: full_state }) = result {
@@ -300,7 +301,7 @@ mod tests {
             0,
             Seconds(30),
         );
-        let result = build_full_state(&state, PlayerId(Uuid::nil()), PlayerIdx(1));
+        let result = build_full_state(&state, PlayerId(Uuid::nil()), PlayerIdx(1), state.turn_seconds());
         
         if let Some(ServerEvent::FullState { state: full_state }) = result {
             if let RoomSnapshot::Playing { your_turn, .. } = full_state.snapshot {
@@ -324,7 +325,7 @@ mod tests {
             10,
             Seconds(5),
         );
-        let result = build_full_state(&state, PlayerId(Uuid::nil()), PlayerIdx(1));
+        let result = build_full_state(&state, PlayerId(Uuid::nil()), PlayerIdx(1), state.turn_seconds());
         
         if let Some(ServerEvent::FullState { state: full_state }) = result {
             if let RoomSnapshot::Playing { your_board, .. } = full_state.snapshot {
@@ -350,7 +351,7 @@ mod tests {
             0,
             Seconds(10),
         );
-        let result = build_full_state(&state, PlayerId(Uuid::nil()), PlayerIdx(1));
+        let result = build_full_state(&state, PlayerId(Uuid::nil()), PlayerIdx(1), state.turn_seconds());
         
         if let Some(ServerEvent::FullState { state: full_state }) = result {
             if let RoomSnapshot::Playing { dealer_preview, .. } = full_state.snapshot {
@@ -368,7 +369,7 @@ mod tests {
         let your_board = make_player_board(PlayerIdx(1), "You", vec![], vec![]);
         let state = make_test_game_state(vec![your_board], PlayerIdx(1), None, 5, Seconds(20));
         
-        let result = build_full_state(&state, PlayerId(Uuid::nil()), PlayerIdx(1));
+        let result = build_full_state(&state, PlayerId(Uuid::nil()), PlayerIdx(1), state.turn_seconds());
         
         if let Some(ServerEvent::FullState { state: full_state }) = result {
             if let RoomSnapshot::Playing { opponent, .. } = full_state.snapshot {

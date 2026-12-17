@@ -43,8 +43,8 @@ pub enum RoomCommand {
     /// Cancels the timer and marks them as connected.
     PlayerReconnected { player_id: PlayerId },
 
-    /// Internal: The grace period timer expired. 
-    /// Now the player is officially removed from the room.
+    /// Test hook: end the player's grace period now. The room does this itself at the deadline.
+    #[cfg(test)]
     DisconnectTimeout { player_id: PlayerId },
 
     // ── Intentional Player Actions ──
@@ -74,8 +74,11 @@ pub enum RoomCommand {
     },
 
     // ── Game Lifecycle ──
+    /// Test hook: finish the start countdown now.
+    #[cfg(test)]
     StartGame,
-    GameStartingTick { seconds_remaining: u8 },
+    /// Test hook: time out the current turn now, if it is this player's.
+    #[cfg(test)]
     TurnTimeout { player_id: PlayerId },
     SetSeed(Seed),
     Shutdown,

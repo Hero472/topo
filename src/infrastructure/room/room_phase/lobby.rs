@@ -1,12 +1,13 @@
 use std::time::Duration;
 
 use log::warn;
+use tokio::time::Instant;
 
 use crate::{
     core::player::{PlayerId, PlayerIdx},
     infrastructure::{
         message::GameMessage,
-        room::{room_command::RoomCommand, seat::Seat, state::Room},
+        room::{seat::Seat, state::Room},
         server_event::ServerEvent,
     },
 };
@@ -14,6 +15,13 @@ use crate::{
 use super::{Phase, playing};
 
 const START_COUNTDOWN_SECONDS: u8 = 3;
+
+/// The start countdown: "starting in 3, 2, 1", one second apart, then the game starts.
+pub struct Countdown {
+    /// Seconds still to announce; at 0 the game starts.
+    pub remaining: u8,
+    pub next_tick: Instant,
+}
 
 /// Seats a player who subscribed but has no seat yet.
 pub fn join(room: &mut Room, player_id: PlayerId, username: String) {
@@ -79,26 +87,27 @@ pub fn ready(room: &mut Room, phase: &Phase, player_id: PlayerId) -> Option<Phas
         return None;
     }
 
-    let tx = room.cmd_tx.clone();
-    tokio::spawn(async move {
-        for seconds in (1..=START_COUNTDOWN_SECONDS).rev() {
-            if let Err(e) = tx.send(RoomCommand::GameStartingTick { seconds_remaining: seconds }) {
-                warn!("Countdown aborted: failed to send GameStartingTick. Channel likely closed. Error: {:?}", e);
-                break; // Stop wasting resources if the room is gone
-            }
-            tokio::time::sleep(Duration::from_secs(1)).await;
-        }
-        let _ = tx.send(RoomCommand::StartGame);
-    });
+    // Announce "3" straight away; the rest follow one second apart.
+    room.broadcast(&ServerEvent::GameStarting { seconds_remaining: START_COUNTDOWN_SECONDS });
+    Some(Phase::Countdown(Countdown {
+        remaining: START_COUNTDOWN_SECONDS - 1,
+        next_tick: Instant::now() + Duration::from_secs(1),
+    }))
+}
 
-    Some(Phase::Countdown)
+/// A countdown second has passed: announce it, or start the game after the last one.
+pub fn tick(room: &mut Room, countdown: &mut Countdown) -> Option<Phase> {
+    if countdown.remaining == 0 {
+        return start(room);
+    }
+    room.broadcast(&ServerEvent::GameStarting { seconds_remaining: countdown.remaining });
+    countdown.remaining -= 1;
+    countdown.next_tick += Duration::from_secs(1);
+    None
 }
 
 /// The countdown finished: start the game if both players are still seated and ready.
-pub fn start(room: &mut Room, phase: &Phase) -> Option<Phase> {
-    if !matches!(phase, Phase::Countdown) {
-        return None;
-    }
+pub fn start(room: &mut Room) -> Option<Phase> {
     if !all_ready(room) {
         return Some(Phase::Lobby);
     }
