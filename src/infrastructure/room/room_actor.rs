@@ -46,6 +46,7 @@ use crate::core::game_index::{HandIdx, StackIdx};
 use crate::infrastructure::error::ErrorCode;
     use crate::core::player::{PlayerId, PlayerIdx};
     use crate::infrastructure::message::GameMessage;
+    use crate::infrastructure::room::player_info::{ConnId, JoinStatus};
     use crate::infrastructure::server_event::ServerEvent;
     use tokio::sync::mpsc;
     use tokio::time::{sleep, Duration};
@@ -83,6 +84,7 @@ use crate::infrastructure::error::ErrorCode;
         cmd_tx
             .send(RoomCommand::SubscribePlayer {
                 player_id: player1,
+                conn_id: ConnId(1),
                 sender: tx1,
             })
             .unwrap();
@@ -90,6 +92,7 @@ use crate::infrastructure::error::ErrorCode;
         cmd_tx
             .send(RoomCommand::SubscribePlayer {
                 player_id: player2,
+                conn_id: ConnId(2),
                 sender: tx2,
             })
             .unwrap();
@@ -522,7 +525,7 @@ use crate::infrastructure::error::ErrorCode;
 
         let player3 = id(3);
         let (tx3, mut rx3) = mpsc::unbounded_channel();
-        cmd_tx.send(RoomCommand::SubscribePlayer { player_id: player3, sender: tx3 }).unwrap();
+        cmd_tx.send(RoomCommand::SubscribePlayer { player_id: player3, conn_id: ConnId(3), sender: tx3 }).unwrap();
         sleep(Duration::from_millis(10)).await;
 
         cmd_tx.send(RoomCommand::PlayerJoined { player_id: player3, username: "Charlie".into() }).unwrap();
@@ -755,7 +758,7 @@ use crate::infrastructure::error::ErrorCode;
         // A third player tries to subscribe and join
         let player3 = id(3);
         let (tx3, mut rx3) = mpsc::unbounded_channel();
-        cmd_tx.send(RoomCommand::SubscribePlayer { player_id: player3, sender: tx3 }).unwrap();
+        cmd_tx.send(RoomCommand::SubscribePlayer { player_id: player3, conn_id: ConnId(3), sender: tx3 }).unwrap();
         sleep(Duration::from_millis(10)).await;
         cmd_tx.send(RoomCommand::PlayerJoined { player_id: player3, username: "Charlie".into() }).unwrap();
         sleep(Duration::from_millis(10)).await;
@@ -1046,4 +1049,85 @@ use crate::infrastructure::error::ErrorCode;
         }).expect("Expected a FullState event at end turn 2");
     }
 
+    // ── Stale connections and full rooms ──
+
+    async fn check_join(cmd_tx: &mpsc::UnboundedSender<RoomCommand>, player_id: PlayerId) -> JoinStatus {
+        let (reply, rx) = tokio::sync::oneshot::channel();
+        cmd_tx.send(RoomCommand::CheckJoin { player_id, reply }).unwrap();
+        rx.await.unwrap()
+    }
+
+    async fn join_both(cmd_tx: &mpsc::UnboundedSender<RoomCommand>, player1: PlayerId, player2: PlayerId) {
+        cmd_tx.send(RoomCommand::PlayerJoined { player_id: player1, username: "Alice".into() }).unwrap();
+        cmd_tx.send(RoomCommand::PlayerJoined { player_id: player2, username: "Bob".into() }).unwrap();
+        sleep(Duration::from_millis(10)).await;
+    }
+
+    #[tokio::test]
+    async fn disconnect_from_old_connection_is_ignored() {
+        let (player1, player2) = (id(1), id(2));
+        let (cmd_tx, _rx1, mut rx2) = setup_actor("test_room", Seconds(60), player1, player2).await;
+        join_both(&cmd_tx, player1, player2).await;
+
+        // Player 1 opens a new socket; the old socket (ConnId 1) closes afterwards.
+        let (tx1b, _rx1b) = mpsc::unbounded_channel();
+        cmd_tx.send(RoomCommand::SubscribePlayer { player_id: player1, conn_id: ConnId(10), sender: tx1b }).unwrap();
+        cmd_tx.send(RoomCommand::PlayerReconnected { player_id: player1 }).unwrap();
+        cmd_tx.send(RoomCommand::NetworkDisconnect { player_id: player1, conn_id: ConnId(1) }).unwrap();
+        sleep(Duration::from_millis(10)).await;
+
+        let msgs = drain(&mut rx2).await;
+        assert!(!msgs.iter().any(|m| matches!(m.event, ServerEvent::PlayerDisconnected { .. })));
+
+        // A disconnect from the current socket still counts.
+        cmd_tx.send(RoomCommand::NetworkDisconnect { player_id: player1, conn_id: ConnId(10) }).unwrap();
+        sleep(Duration::from_millis(10)).await;
+        let msgs = drain(&mut rx2).await;
+        assert!(msgs.iter().any(|m| matches!(m.event, ServerEvent::PlayerDisconnected { .. })));
+    }
+
+    #[tokio::test]
+    async fn disconnect_timeout_ignores_reconnected_player() {
+        let (player1, player2) = (id(1), id(2));
+        let (cmd_tx, _rx1, mut rx2) = setup_actor("test_room", Seconds(60), player1, player2).await;
+        join_both(&cmd_tx, player1, player2).await;
+        drain(&mut rx2).await;
+
+        // A timeout that was already queued when player 1 came back must not remove them.
+        cmd_tx.send(RoomCommand::DisconnectTimeout { player_id: player1 }).unwrap();
+        sleep(Duration::from_millis(10)).await;
+
+        let msgs = drain(&mut rx2).await;
+        assert!(!msgs.iter().any(|m| matches!(m.event, ServerEvent::PlayerLeft { .. })));
+        assert_eq!(check_join(&cmd_tx, player1).await, JoinStatus::Returning);
+    }
+
+    #[tokio::test]
+    async fn check_join_reports_new_returning_and_full() {
+        let (player1, player2) = (id(1), id(2));
+        let (cmd_tx, _rx1, _rx2) = setup_actor("test_room", Seconds(60), player1, player2).await;
+
+        assert_eq!(check_join(&cmd_tx, player1).await, JoinStatus::New);
+        join_both(&cmd_tx, player1, player2).await;
+
+        assert_eq!(check_join(&cmd_tx, player1).await, JoinStatus::Returning);
+        assert_eq!(check_join(&cmd_tx, id(3)).await, JoinStatus::Full);
+    }
+
+    #[tokio::test]
+    async fn third_visitor_does_not_block_the_game_start() {
+        let (player1, player2) = (id(1), id(2));
+        let (cmd_tx, mut rx1, _rx2) = setup_actor("test_room", Seconds(60), player1, player2).await;
+        join_both(&cmd_tx, player1, player2).await;
+
+        let (tx3, _rx3) = mpsc::unbounded_channel();
+        cmd_tx.send(RoomCommand::SubscribePlayer { player_id: id(3), conn_id: ConnId(3), sender: tx3 }).unwrap();
+        cmd_tx.send(RoomCommand::PlayerJoined { player_id: id(3), username: "Charlie".into() }).unwrap();
+        cmd_tx.send(RoomCommand::PlayerReady { player_id: player1 }).unwrap();
+        cmd_tx.send(RoomCommand::PlayerReady { player_id: player2 }).unwrap();
+        sleep(Duration::from_millis(10)).await;
+
+        let msgs = drain(&mut rx1).await;
+        assert!(msgs.iter().any(|m| matches!(m.event, ServerEvent::GameStarting { .. })));
+    }
 }

@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 use tokio::sync::mpsc;
 
-use crate::{core::{game::{actions::Action, state::state_types::Seed}, player::PlayerId}, infrastructure::message::GameMessage};
+use crate::{core::{game::{actions::Action, state::state_types::Seed}, player::PlayerId}, infrastructure::{message::GameMessage, room::player_info::{ConnId, JoinStatus}}};
 use tokio::sync::oneshot;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -20,6 +20,7 @@ pub enum RoomCommand {
     /// WebSocket opened. Register the sender so the actor can push events to this player.
     SubscribePlayer {
         player_id: PlayerId,
+        conn_id: ConnId,
         sender: mpsc::UnboundedSender<GameMessage>,
     },
 
@@ -35,7 +36,8 @@ pub enum RoomCommand {
 
     /// Player's WebSocket dropped unexpectedly (network loss, browser crash, etc.).
     /// Starts a grace period timer. Does NOT remove the player yet.
-    NetworkDisconnect { player_id: PlayerId },
+    /// Ignored if `conn_id` is not the player's current connection.
+    NetworkDisconnect { player_id: PlayerId, conn_id: ConnId },
 
     /// Player's WebSocket reconnected before the grace period expired.
     /// Cancels the timer and marks them as connected.
@@ -65,10 +67,10 @@ pub enum RoomCommand {
         action: Action,
     },
 
-    /// Check if a player is known to this room (used during reconnect).
-    IsPlayerKnown {
+    /// Ask whether a player is new, returning, or the room is full.
+    CheckJoin {
         player_id: PlayerId,
-        reply: oneshot::Sender<bool>,
+        reply: oneshot::Sender<JoinStatus>,
     },
 
     // ── Game Lifecycle ──

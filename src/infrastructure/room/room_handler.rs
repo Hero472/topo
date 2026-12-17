@@ -1,9 +1,11 @@
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use tokio::sync::{mpsc, oneshot};
 use tokio::sync::mpsc::error::SendError;
 use crate::core::game::state::Seconds;
 use crate::core::game_id::GameId;
 use crate::core::player::PlayerId;
+use crate::infrastructure::room::player_info::{ConnId, JoinStatus};
 use crate::infrastructure::room::room_command::{LobbyAction, RoomCommand};
 use crate::{
     core::game::actions::Action,
@@ -14,7 +16,8 @@ use crate::{
 };
 
 pub struct RoomHandle {
-    cmd_tx: mpsc::UnboundedSender<RoomCommand>
+    cmd_tx: mpsc::UnboundedSender<RoomCommand>,
+    next_conn_id: AtomicU64,
 }
 
 impl RoomHandle {
@@ -25,7 +28,7 @@ impl RoomHandle {
     ) -> Arc<Self> {
         let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
         let actor_tx = cmd_tx.clone();
-        let handle = Arc::new(Self { cmd_tx: cmd_tx.clone() });
+        let handle = Arc::new(Self { cmd_tx: cmd_tx.clone(), next_conn_id: AtomicU64::new(0) });
 
         tokio::spawn(room_actor(game_id, turn_seconds, cmd_rx, actor_tx, shutdown_tx));
         handle
@@ -33,23 +36,24 @@ impl RoomHandle {
 
     #[cfg(any(test, feature = "test-utils"))]
     pub fn new_with_tx(cmd_tx: mpsc::UnboundedSender<RoomCommand>) -> Self {
-        Self { cmd_tx }
+        Self { cmd_tx, next_conn_id: AtomicU64::new(0) }
     }
 
-    pub fn subscribe_player(&self, player_id: PlayerId) -> mpsc::UnboundedReceiver<GameMessage> {
+    pub fn subscribe_player(&self, player_id: PlayerId) -> (ConnId, mpsc::UnboundedReceiver<GameMessage>) {
         let (tx, rx) = mpsc::unbounded_channel();
-        let _ = self.cmd_tx.send(RoomCommand::SubscribePlayer { player_id, sender: tx });
-        rx
+        let conn_id = ConnId(self.next_conn_id.fetch_add(1, Ordering::Relaxed));
+        let _ = self.cmd_tx.send(RoomCommand::SubscribePlayer { player_id, conn_id, sender: tx });
+        (conn_id, rx)
     }
 
     pub fn unsubscribe_player(&self, player_id: PlayerId) -> Result<(), SendError<RoomCommand>> {
         self.cmd_tx.send(RoomCommand::UnsubscribePlayer { player_id })
     }
 
-    pub async fn is_player_known(&self, player_id: PlayerId) -> bool {
+    pub async fn check_join(&self, player_id: PlayerId) -> JoinStatus {
         let (tx, rx) = oneshot::channel();
-        let _ = self.cmd_tx.send(RoomCommand::IsPlayerKnown { player_id, reply: tx });
-        rx.await.unwrap_or(false)
+        let _ = self.cmd_tx.send(RoomCommand::CheckJoin { player_id, reply: tx });
+        rx.await.unwrap_or(JoinStatus::New)
     }
 
     pub fn reconnect_player(&self, player_id: PlayerId) -> Result<(), SendError<RoomCommand>> {
@@ -60,8 +64,8 @@ impl RoomHandle {
         self.cmd_tx.send(RoomCommand::PlayerJoined { player_id, username })
     }
 
-    pub fn network_disconnect(&self, player_id: PlayerId) -> Result<(), SendError<RoomCommand>> {
-        self.cmd_tx.send(RoomCommand::NetworkDisconnect { player_id })
+    pub fn network_disconnect(&self, player_id: PlayerId, conn_id: ConnId) -> Result<(), SendError<RoomCommand>> {
+        self.cmd_tx.send(RoomCommand::NetworkDisconnect { player_id, conn_id })
     }
 
     pub fn remove_player(&self, player_id: PlayerId) -> Result<(), SendError<RoomCommand>> {
@@ -155,10 +159,10 @@ mod unit_tests {
         let (cmd_tx, mut cmd_rx) = mpsc::unbounded_channel();
         let handle = RoomHandle::new_with_tx(cmd_tx);
 
-        let mut _player_rx = handle.subscribe_player(id(99));
+        let (_conn_id, _player_rx) = handle.subscribe_player(id(99));
 
         match cmd_rx.recv().await.unwrap() {
-            RoomCommand::SubscribePlayer { player_id, sender } => {
+            RoomCommand::SubscribePlayer { player_id, sender, .. } => {
                 assert_eq!(player_id, id(99));
                 // Send a dummy event to verify the sender works
                 let msg = GameMessage {

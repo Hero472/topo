@@ -66,7 +66,11 @@ impl LobbyPhase {
     }
  
     fn all_players_ready(&self, players: &HashMap<PlayerId, PlayerInfo>) -> bool {
-        Self::joined_count(players) == 2 && players.keys().all(|pid| self.ready.contains(pid))
+        Self::joined_count(players) == 2
+            && players
+                .values()
+                .filter(|info| info.player_idx != PlayerIdx(usize::MAX))
+                .all(|info| self.ready.contains(&info.player_id))
     }
  
     fn start_game(
@@ -154,12 +158,16 @@ impl RoomPhase for LobbyPhase {
 
         match cmd {
 
-            RoomCommand::SubscribePlayer { player_id, sender } => {
+            RoomCommand::SubscribePlayer { player_id, conn_id, sender } => {
                 players.entry(player_id)
-                    .and_modify(|info| info.tx = sender.clone())
+                    .and_modify(|info| {
+                        info.tx = sender.clone();
+                        info.conn_id = conn_id;
+                    })
                     .or_insert(PlayerInfo {
                         username: String::new(),
                         tx: sender,
+                        conn_id,
                         player_id,
                         player_idx: PlayerIdx(usize::MAX),
                         connected: false,
@@ -184,6 +192,10 @@ impl RoomPhase for LobbyPhase {
 
                 if joined_before >= 2 {
                     warn!("PlayerJoined for {:?} but lobby is already full - ignored", player_id);
+                    // Drop a visitor who only subscribed, so they don't linger in the room.
+                    if players.get(&player_id).is_some_and(|i| i.player_idx == PlayerIdx(usize::MAX)) {
+                        players.remove(&player_id);
+                    }
                     return None;
                 }
 
@@ -300,8 +312,9 @@ impl RoomPhase for LobbyPhase {
                 Some(self.start_game(players, state, timer, cmd_tx))
             }
 
-            RoomCommand::NetworkDisconnect { player_id } => {
-                let player_idx = if let Some(info) = players.get_mut(&player_id) {
+            RoomCommand::NetworkDisconnect { player_id, conn_id } => {
+                // A disconnect from an older socket must not touch the current one.
+                let player_idx = if let Some(info) = players.get_mut(&player_id).filter(|i| i.conn_id == conn_id) {
                     info.connected = false;
                     Some(info.player_idx)
                 } else {
@@ -324,7 +337,9 @@ impl RoomPhase for LobbyPhase {
                         let _ = tx.send(RoomCommand::DisconnectTimeout { player_id });
                     });
 
-                    self.pending_disconnects.insert(player_id, handle);
+                    if let Some(old) = self.pending_disconnects.insert(player_id, handle) {
+                        old.abort();
+                    }
                 }
                 None
             }
@@ -391,6 +406,9 @@ impl RoomPhase for LobbyPhase {
 
             RoomCommand::DisconnectTimeout { player_id } => {
                 self.pending_disconnects.remove(&player_id);
+                if players.get(&player_id).is_some_and(|i| i.connected) {
+                    return None; // Reconnected in time
+                }
                 if let Some(info) = players.remove(&player_id) {
                     self.ready.remove(&player_id);
                     broadcast(
@@ -422,9 +440,18 @@ impl RoomPhase for LobbyPhase {
                 None
             }
 
-            RoomCommand::IsPlayerKnown { player_id, reply } => {
-                let known = players.contains_key(&player_id);
-                let _ = reply.send(known);
+            RoomCommand::CheckJoin { player_id, reply } => {
+                let joined = players
+                    .get(&player_id)
+                    .is_some_and(|i| i.player_idx != PlayerIdx(usize::MAX));
+                let status = if joined {
+                    JoinStatus::Returning
+                } else if Self::joined_count(players) >= 2 {
+                    JoinStatus::Full
+                } else {
+                    JoinStatus::New
+                };
+                let _ = reply.send(status);
                 None
             }
 

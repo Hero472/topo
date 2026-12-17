@@ -53,9 +53,10 @@ impl RoomPhase for PlayingPhase {
         debug!("HANDLE_PLAYING_CMD: {:?}", cmd);
 
         match cmd {
-            RoomCommand::SubscribePlayer { player_id, sender } => {
+            RoomCommand::SubscribePlayer { player_id, conn_id, sender } => {
                 if let Some(info) = players.get_mut(&player_id) {
                     info.tx = sender;
+                    info.conn_id = conn_id;
                 } else {
                     warn!("SubscribePlayer for unknown player {:?}", player_id);
                 }
@@ -257,8 +258,9 @@ impl RoomPhase for PlayingPhase {
             }
 
             // Network drop (starts grace period, pauses turn if needed)
-            RoomCommand::NetworkDisconnect { player_id } => {
-                let player_idx = if let Some(info) = players.get_mut(&player_id) {
+            RoomCommand::NetworkDisconnect { player_id, conn_id } => {
+                // A disconnect from an older socket must not touch the current one.
+                let player_idx = if let Some(info) = players.get_mut(&player_id).filter(|i| i.conn_id == conn_id) {
                     info.connected = false;
                     Some(info.player_idx)
                 } else {
@@ -287,7 +289,9 @@ impl RoomPhase for PlayingPhase {
                         let _ = tx.send(RoomCommand::DisconnectTimeout { player_id });
                     });
 
-                    self.pending_disconnects.insert(player_id, handle);
+                    if let Some(old) = self.pending_disconnects.insert(player_id, handle) {
+                        old.abort();
+                    }
                 }
                 None
             }
@@ -421,9 +425,9 @@ impl RoomPhase for PlayingPhase {
                 None
             }
 
-            RoomCommand::IsPlayerKnown { player_id, reply } => {
-                let known = players.contains_key(&player_id);
-                let _ = reply.send(known);
+            RoomCommand::CheckJoin { player_id, reply } => {
+                let status = if players.contains_key(&player_id) { JoinStatus::Returning } else { JoinStatus::Full };
+                let _ = reply.send(status);
                 None
             }
 

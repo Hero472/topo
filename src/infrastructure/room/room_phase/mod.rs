@@ -4,7 +4,7 @@ use tokio_util::sync::CancellationToken;
 use std::collections::HashMap;
 
 use crate::core::player::PlayerId;
-use crate::infrastructure::room::player_info::PlayerInfo;
+use crate::infrastructure::room::player_info::{JoinStatus, PlayerInfo};
 use crate::infrastructure::room::room_command::RoomCommand;
 use crate::core::game::state::GameState;
 

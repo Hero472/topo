@@ -9,6 +9,7 @@ use uuid::Uuid;
 use crate::app_state::AppState;
 use crate::core::game::actions::Action;
 use crate::core::player::PlayerId;
+use crate::infrastructure::room::player_info::JoinStatus;
 use crate::infrastructure::room::room_command::LobbyAction;
 use crate::utils::invite_code::InviteCode;
 
@@ -64,13 +65,16 @@ pub async fn ws_handler(
         }
     };
 
-    let is_reconnect = room.is_player_known(player_id).await;
+    let join_status = room.check_join(player_id).await;
+    if join_status == JoinStatus::Full {
+        return Err(actix_web::error::ErrorConflict("Room is full"));
+    }
 
     // ── 2. Subscribe FIRST to ensure the actor has a channel to send to ──
-    let mut event_rx = room.subscribe_player(player_id);
+    let (conn_id, mut event_rx) = room.subscribe_player(player_id);
 
     // ── 3. Handle join/reconnect logic ──
-    let join_result = if is_reconnect {
+    let join_result = if join_status == JoinStatus::Returning {
         room.reconnect_player(player_id)
     } else {
         room.add_player(player_id, username.clone())
@@ -209,7 +213,7 @@ pub async fn ws_handler(
         }
 
         log::info!("Player {:?} network disconnected, starting grace period", player_id);
-        let _ = room_clone.network_disconnect(player_id);
+        let _ = room_clone.network_disconnect(player_id, conn_id);
     });
 
     Ok(response)

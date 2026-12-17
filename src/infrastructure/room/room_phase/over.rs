@@ -171,7 +171,7 @@ impl RoomPhase for OverPhase {
         debug!("HANDLE_OVER_CMD: {:?}", cmd);
 
         match cmd {
-            RoomCommand::SubscribePlayer { player_id, sender } => {
+            RoomCommand::SubscribePlayer { player_id, conn_id, sender } => {
                 let player_idx = match self.participants.get(&player_id) {
                     Some(&idx) => idx,
                     None => return None,
@@ -180,11 +180,13 @@ impl RoomPhase for OverPhase {
                 players.entry(player_id)
                     .and_modify(|info| {
                         info.tx = sender.clone();
+                        info.conn_id = conn_id;
                         info.connected = true;
                     })
                     .or_insert(PlayerInfo {
                         username: String::new(),
                         tx: sender,
+                        conn_id,
                         player_id,
                         player_idx,
                         connected: true,
@@ -221,8 +223,9 @@ impl RoomPhase for OverPhase {
             }
 
             // Network drop (starts grace period)
-            RoomCommand::NetworkDisconnect { player_id } => {
-                let player_idx = if let Some(info) = players.get_mut(&player_id) {
+            RoomCommand::NetworkDisconnect { player_id, conn_id } => {
+                // A disconnect from an older socket must not touch the current one.
+                let player_idx = if let Some(info) = players.get_mut(&player_id).filter(|i| i.conn_id == conn_id) {
                     info.connected = false;
                     Some(info.player_idx)
                 } else {
@@ -245,7 +248,9 @@ impl RoomPhase for OverPhase {
                         let _ = tx.send(RoomCommand::DisconnectTimeout { player_id });
                     });
 
-                    self.pending_disconnects.insert(player_id, handle);
+                    if let Some(old) = self.pending_disconnects.insert(player_id, handle) {
+                        old.abort();
+                    }
                 }
                 None
             }
@@ -389,9 +394,9 @@ impl RoomPhase for OverPhase {
                 None
             }
 
-            RoomCommand::IsPlayerKnown { player_id, reply } => {
-                let known = self.participants.contains_key(&player_id);
-                let _ = reply.send(known);
+            RoomCommand::CheckJoin { player_id, reply } => {
+                let status = if self.participants.contains_key(&player_id) { JoinStatus::Returning } else { JoinStatus::Full };
+                let _ = reply.send(status);
                 None
             }
 
