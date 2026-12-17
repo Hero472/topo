@@ -19,9 +19,22 @@ pub struct RoomSettings {
     pub allow_spectators: bool,
     /// Chat and quick reactions.
     pub chat: bool,
+    /// Whether the room is listed for strangers to join.
+    pub visibility: Visibility,
     /// Deal sizes. Not chosen by clients yet: game modes will set them.
     #[serde(skip)]
     pub rules: Rules,
+}
+
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Visibility {
+    /// Only people with the invite code find it.
+    #[default]
+    Private,
+    /// Listed in the public room list and used by quick match while a seat is free.
+    Public,
 }
 
 /// How big the deal is.
@@ -33,7 +46,7 @@ pub struct Rules {
 
 impl Default for RoomSettings {
     fn default() -> Self {
-        Self { turn_seconds: Seconds(60), allow_spectators: false, chat: true, rules: Rules::default() }
+        Self { turn_seconds: Seconds(60), allow_spectators: false, chat: true, visibility: Visibility::Private, rules: Rules::default() }
     }
 }
 

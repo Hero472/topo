@@ -37,6 +37,11 @@ impl InviteCodeStore {
         self.code_to_game.get(code)
     }
 
+    /// The invite code of a game.
+    pub fn code_of(&self, game_id: &GameId) -> Option<&InviteCode> {
+        self.game_to_code.get(game_id)
+    }
+
     /// Clean up when a game ends
     pub fn remove_game(&mut self, game_id: &GameId) {
         if let Some(code) = self.game_to_code.remove(game_id) {

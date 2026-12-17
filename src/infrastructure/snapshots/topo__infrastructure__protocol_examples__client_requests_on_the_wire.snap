@@ -44,7 +44,8 @@ expression: wire
     "settings": {
       "allow_spectators": false,
       "chat": true,
-      "turn_seconds": 90
+      "turn_seconds": 90,
+      "visibility": "private"
     },
     "type": "update_settings"
   },

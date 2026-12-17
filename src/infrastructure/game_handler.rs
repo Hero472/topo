@@ -2,7 +2,7 @@ use actix_web::{web, HttpRequest, HttpResponse};
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    app_state::AppState, core::game_id::GameId, infrastructure::room::{room_handler::RoomHandle, settings::RoomSettings}, utils::invite_code::InviteCode,
+    app_state::AppState, core::game_id::GameId, infrastructure::room::{listing::{Listed, PublicRoom}, room_handler::RoomHandle, settings::RoomSettings}, utils::invite_code::InviteCode,
 };
 
 /// Open rooms one session may have created. A room counts until it closes
@@ -10,6 +10,8 @@ use crate::{
 const MAX_ROOMS_PER_CREATOR: usize = 3;
 /// Most rooms the server runs at once, whoever created them: the last guard for memory.
 const MAX_ROOMS: usize = 5_000;
+/// Most rooms `GET /api/rooms` returns.
+const MAX_LISTED: usize = 50;
 
 #[derive(Deserialize)]
 pub struct CreateGameRequest {
@@ -69,6 +71,33 @@ pub async fn create_game(
         game_id,
         invite_code,
     })
+}
+
+/// Public rooms with a player waiting for an opponent, newest first.
+pub async fn list_rooms(state: web::Data<AppState>) -> HttpResponse {
+    let mut open = open_rooms(&state);
+    open.sort_by_key(|room| std::cmp::Reverse(room.created_at));
+    open.truncate(MAX_LISTED);
+    HttpResponse::Ok().json(open)
+}
+
+/// Every room listed right now, in no order.
+fn open_rooms(state: &AppState) -> Vec<PublicRoom> {
+    // Read under the registry lock, then let it go before taking the invite codes' lock.
+    let listed: Vec<(GameId, u64, Listed)> = state
+        .rooms
+        .lock()
+        .unwrap()
+        .iter()
+        .filter_map(|(game_id, room)| Some((game_id.clone(), room.created_at, room.listed.lock().unwrap().clone()?)))
+        .collect();
+    let codes = state.invite_codes.lock().unwrap();
+    listed
+        .into_iter()
+        .filter_map(|(game_id, created_at, Listed { host_name, settings })| {
+            Some(PublicRoom { invite_code: codes.code_of(&game_id)?.to_string(), host_name, settings, created_at })
+        })
+        .collect()
 }
 
 pub async fn get_game_status(
@@ -132,5 +161,31 @@ mod tests {
         assert_eq!(create!(app, Some(&alice)), 429);
         // Someone else, even on the same network, is not affected.
         assert_eq!(create!(app, Some(&bob)), 200);
+    }
+
+    /// Puts a room in the registry with an invite code and, if given, a listing.
+    fn add_room(state: &AppState, n: u64, host: Option<&str>) -> String {
+        let game_id = GameId(format!("game{n}"));
+        let (cmd_tx, _) = tokio::sync::mpsc::unbounded_channel();
+        let mut room = RoomHandle::new_with_tx(cmd_tx);
+        room.created_at = n;
+        *room.listed.lock().unwrap() = host.map(|name| Listed { host_name: name.into(), settings: RoomSettings::default() });
+        state.rooms.lock().unwrap().insert(game_id.clone(), std::sync::Arc::new(room));
+        state.invite_codes.lock().unwrap().create_code(game_id).to_string()
+    }
+
+    #[actix_web::test]
+    async fn the_room_list_shows_listed_rooms_newest_first() {
+        let state = web::Data::new(AppState::for_tests(KeyedLimiter::new(1.0, 10.0)));
+        let old = add_room(&state, 1, Some("Alice"));
+        add_room(&state, 2, None);
+        let new = add_room(&state, 3, Some("Bob"));
+        let app = test::init_service(App::new().app_data(state.clone()).route("/api/rooms", web::get().to(list_rooms))).await;
+
+        let rooms: serde_json::Value = test::call_and_read_body_json(&app, test::TestRequest::get().uri("/api/rooms").to_request()).await;
+        let rows: Vec<(&str, &str)> = rooms.as_array().unwrap().iter()
+            .map(|r| (r["invite_code"].as_str().unwrap(), r["host_name"].as_str().unwrap()))
+            .collect();
+        assert_eq!(rows, [(new.as_str(), "Bob"), (old.as_str(), "Alice")]);
     }
 }

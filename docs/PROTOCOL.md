@@ -11,12 +11,15 @@ and [client requests](../src/infrastructure/snapshots/topo__infrastructure__prot
 ```
 POST /api/session                  → { token, player_id }
 POST /api/games   (Bearer token)   → { invite_code, ... }
+GET  /api/rooms                    → [ { invite_code, host_name, settings, created_at } ]
 WS   /ws/{invite_code}?token=…&v=1&username=…
 ```
 
-- `POST /api/games` takes `{ "settings": { "turn_seconds": 60, "allow_spectators": false, "chat": true } }`.
+- `POST /api/games` takes `{ "settings": { "turn_seconds": 60, "allow_spectators": false, "chat": true, "visibility": "private" } }`.
   Any field left out (or the whole `settings`) keeps the default shown. `turn_seconds` is 30–300;
   a bad value gets a 400 that says which field is wrong.
+- `GET /api/rooms` lists up to 50 rooms, newest first: public rooms in the lobby with one
+  player waiting. Join one like any room. A room can fill before you connect (4005): refresh the list.
 - `token` is secret; `player_id` is public. Keep the token to come back to the same seat.
 - `v` must be `1`. A client built for another version is closed with 4004.
 - The server speaks first: the first message on every socket is a `welcome`.

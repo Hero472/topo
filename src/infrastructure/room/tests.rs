@@ -16,7 +16,8 @@ use crate::infrastructure::message::{ReqId, Reply, ServerMsg, close_code};
 use crate::infrastructure::room::room_actor::room_actor;
 use crate::infrastructure::room::room_command::{LobbyAction, Request, RoomCommand};
 use crate::infrastructure::room::seat::{ConnId, JoinStatus, OUTBOX};
-use crate::infrastructure::room::settings::RoomSettings;
+use crate::infrastructure::room::listing::{Listed, SharedListing};
+use crate::infrastructure::room::settings::{RoomSettings, Visibility};
 use crate::infrastructure::server_event::ServerEvent;
 use crate::infrastructure::clock::now_ms;
 use crate::infrastructure::views::{CardView, PhaseView, RoomView, You, Zone};
@@ -39,6 +40,7 @@ async fn settle() {
 struct TestRoom {
     cmd_tx: mpsc::UnboundedSender<RoomCommand>,
     shutdown_rx: mpsc::UnboundedReceiver<GameId>,
+    listed: SharedListing,
 }
 
 /// One WebSocket connection, seen from the client side.
@@ -90,17 +92,19 @@ impl TestRoom {
     fn with(settings: RoomSettings) -> Self {
         let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
         let (shutdown_tx, shutdown_rx) = mpsc::unbounded_channel();
+        let listed = SharedListing::default();
         tokio::spawn(room_actor(
             GameId("test_room".into()),
             settings,
             Some(id(1)), // Alice
+            listed.clone(),
             cmd_rx,
             cmd_tx.clone(),
             shutdown_tx,
         ));
         // Seed 42 is even, so seat 0 (the first player to join) has the first turn.
         cmd_tx.send(RoomCommand::SetSeed(Seed(42))).unwrap();
-        Self { cmd_tx, shutdown_rx }
+        Self { cmd_tx, shutdown_rx, listed }
     }
 
     fn send(&self, cmd: RoomCommand) {
@@ -1174,4 +1178,50 @@ async fn turning_spectators_off_sends_them_away() {
     charlie.events();
     assert_eq!(charlie.closed, Some(close_code::ROOM_CLOSED));
     assert_eq!(room.check_join(id(3)).await, JoinStatus::Full);
+}
+
+// ── Public room list ──
+
+fn public() -> RoomSettings {
+    RoomSettings { visibility: Visibility::Public, ..RoomSettings::default() }
+}
+
+fn listed(room: &TestRoom) -> Option<Listed> {
+    room.listed.lock().unwrap().clone()
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_public_room_is_listed_while_one_player_waits() {
+    let room = TestRoom::with(public());
+    assert_eq!(listed(&room), None, "nobody to play against yet");
+
+    let alice = room.join(1, "Alice").await;
+    assert_eq!(listed(&room), Some(Listed { host_name: "Alice".into(), settings: public() }));
+
+    let bob = room.join(2, "Bob").await;
+    assert_eq!(listed(&room), None, "full");
+
+    room.leave(bob.id);
+    settle().await;
+    assert!(listed(&room).is_some(), "a seat is free again");
+
+    update_settings(&room, &alice, RoomSettings::default());
+    settle().await;
+    assert_eq!(listed(&room), None, "made private");
+}
+
+#[tokio::test(start_paused = true)]
+async fn private_rooms_and_games_are_never_listed() {
+    let room = TestRoom::with(RoomSettings::default());
+    let _alice = room.join(1, "Alice").await;
+    assert_eq!(listed(&room), None);
+
+    let room = TestRoom::with(public());
+    let alice = room.join(1, "Alice").await;
+    let bob = room.join(2, "Bob").await;
+    room.ready(&alice, &bob).await;
+    sleep(Duration::from_secs(4)).await; // past the countdown
+    room.leave(bob.id);
+    settle().await;
+    assert_eq!(listed(&room), None, "a seat is free, but not in the lobby");
 }

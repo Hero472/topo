@@ -162,7 +162,8 @@ expression: wire
           "settings": {
             "allow_spectators": true,
             "chat": true,
-            "turn_seconds": 60
+            "turn_seconds": 60,
+            "visibility": "private"
           },
           "spectators": 1
         },
@@ -209,7 +210,8 @@ expression: wire
           "settings": {
             "allow_spectators": true,
             "chat": true,
-            "turn_seconds": 60
+            "turn_seconds": 60,
+            "visibility": "private"
           },
           "spectators": 1
         },
@@ -624,7 +626,8 @@ expression: wire
         "settings": {
           "allow_spectators": false,
           "chat": false,
-          "turn_seconds": 60
+          "turn_seconds": 60,
+          "visibility": "private"
         },
         "type": "settings_changed"
       },

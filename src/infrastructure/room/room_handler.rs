@@ -4,6 +4,8 @@ use tokio::sync::{mpsc, oneshot};
 use tokio::sync::mpsc::error::SendError;
 use crate::core::game_id::GameId;
 use crate::core::player::PlayerId;
+use crate::infrastructure::clock::{UnixMs, now_ms};
+use crate::infrastructure::room::listing::SharedListing;
 use crate::infrastructure::room::settings::RoomSettings;
 use crate::infrastructure::room::seat::{ConnId, JoinStatus, OUTBOX};
 use crate::infrastructure::room::room_command::{Request, RoomCommand};
@@ -15,6 +17,9 @@ use crate::infrastructure::{
 pub struct RoomHandle {
     /// Who created the room; rooms are limited per creator.
     pub creator: Option<PlayerId>,
+    pub created_at: UnixMs,
+    /// The room's entry in the public room list, kept up to date by the room.
+    pub listed: SharedListing,
     cmd_tx: mpsc::UnboundedSender<RoomCommand>,
     next_conn_id: AtomicU64,
 }
@@ -28,15 +33,22 @@ impl RoomHandle {
     ) -> Arc<Self> {
         let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
         let actor_tx = cmd_tx.clone();
-        let handle = Arc::new(Self { creator: Some(creator), cmd_tx: cmd_tx.clone(), next_conn_id: AtomicU64::new(0) });
+        let listed = SharedListing::default();
+        let handle = Arc::new(Self {
+            creator: Some(creator),
+            created_at: now_ms(),
+            listed: listed.clone(),
+            cmd_tx: cmd_tx.clone(),
+            next_conn_id: AtomicU64::new(0),
+        });
 
-        tokio::spawn(room_actor(game_id, settings, Some(creator), cmd_rx, actor_tx, shutdown_tx));
+        tokio::spawn(room_actor(game_id, settings, Some(creator), listed, cmd_rx, actor_tx, shutdown_tx));
         handle
     }
 
     #[cfg(test)]
     pub fn new_with_tx(cmd_tx: mpsc::UnboundedSender<RoomCommand>) -> Self {
-        Self { creator: None, cmd_tx, next_conn_id: AtomicU64::new(0) }
+        Self { creator: None, created_at: 0, listed: SharedListing::default(), cmd_tx, next_conn_id: AtomicU64::new(0) }
     }
 
     /// Connects a socket to the room, which seats, reconnects or lets the player watch.
