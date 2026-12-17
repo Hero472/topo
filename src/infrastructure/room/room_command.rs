@@ -72,6 +72,9 @@ pub enum RoomCommand {
         request: Request,
     },
 
+    /// The player changed their name. Ignored by rooms they are not in.
+    Rename { player_id: PlayerId, name: String },
+
     /// What the room looks like to someone holding its invite, and how they would join.
     Preview {
         player_id: Option<PlayerId>,

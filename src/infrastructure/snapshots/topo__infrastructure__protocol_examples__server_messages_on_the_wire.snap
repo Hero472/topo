@@ -677,6 +677,19 @@ expression: wire
     }
   },
   {
+    "example": "player_renamed",
+    "json": {
+      "event": {
+        "name": "Roberto",
+        "player_id": "00000000-0000-0000-0000-000000000002",
+        "seat": 1,
+        "type": "player_renamed"
+      },
+      "kind": "event",
+      "seq": 24
+    }
+  },
+  {
     "example": "invite_link, to the host",
     "json": {
       "event": {
@@ -684,7 +697,7 @@ expression: wire
         "type": "invite_link"
       },
       "kind": "event",
-      "seq": 24
+      "seq": 25
     }
   },
   {
@@ -698,7 +711,7 @@ expression: wire
         "type": "chat"
       },
       "kind": "event",
-      "seq": 25
+      "seq": 26
     }
   },
   {
@@ -711,7 +724,7 @@ expression: wire
         "type": "reaction"
       },
       "kind": "event",
-      "seq": 26
+      "seq": 27
     }
   },
   {
@@ -720,7 +733,7 @@ expression: wire
       "kind": "reply",
       "ok": true,
       "req_id": 4,
-      "seq": 27
+      "seq": 28
     }
   },
   {
@@ -733,7 +746,7 @@ expression: wire
       "kind": "reply",
       "ok": false,
       "req_id": 5,
-      "seq": 28
+      "seq": 29
     }
   },
   {
@@ -742,7 +755,7 @@ expression: wire
       "kind": "reply",
       "ok": true,
       "req_id": null,
-      "seq": 29
+      "seq": 30
     }
   }
 ]

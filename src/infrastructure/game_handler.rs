@@ -192,8 +192,8 @@ mod tests {
     #[actix_web::test]
     async fn games_need_a_session_and_are_limited_per_session() {
         let state = web::Data::new(AppState::for_tests(KeyedLimiter::new(1.0, 10.0)));
-        let (alice, _) = state.sessions.lock().unwrap().create(Instant::now());
-        let (bob, _) = state.sessions.lock().unwrap().create(Instant::now());
+        let (alice, _) = state.sessions.lock().unwrap().create(Instant::now(), crate::infrastructure::session_store::guest_name());
+        let (bob, _) = state.sessions.lock().unwrap().create(Instant::now(), crate::infrastructure::session_store::guest_name());
         let app = test::init_service(
             App::new().app_data(state.clone()).route("/api/games", web::post().to(create_game)),
         ).await;
@@ -227,7 +227,7 @@ mod tests {
     #[actix_web::test]
     async fn an_invite_shows_its_room_and_wrong_codes_are_limited_per_ip() {
         let state = web::Data::new(AppState::for_tests(KeyedLimiter::new(1.0, 10.0)));
-        let (_, alice) = state.sessions.lock().unwrap().create(Instant::now());
+        let (_, alice) = state.sessions.lock().unwrap().create(Instant::now(), crate::infrastructure::session_store::guest_name());
         let code = open_room(&state, alice, RoomSettings::default()).ok().unwrap().invite_code;
         let app = test::init_service(App::new().app_data(state.clone()).route("/api/games/{code}", web::get().to(get_game_status))).await;
         let get = |code: &str, ip: &str| test::TestRequest::get()
@@ -265,7 +265,7 @@ mod tests {
     #[actix_web::test]
     async fn quick_match_joins_the_longest_waiting_room_with_the_same_settings() {
         let state = web::Data::new(AppState::for_tests(KeyedLimiter::new(1.0, 10.0)));
-        let (carol, _) = state.sessions.lock().unwrap().create(Instant::now());
+        let (carol, _) = state.sessions.lock().unwrap().create(Instant::now(), crate::infrastructure::session_store::guest_name());
         let public = |turn| RoomSettings { turn_seconds: Seconds(turn), visibility: Visibility::Public, ..RoomSettings::default() };
         add_room_with(&state, 1, Some("Alice"), public(90));
         let oldest = add_room_with(&state, 2, Some("Bob"), public(60));

@@ -56,13 +56,7 @@ impl AppState {
 
     /// The player whose session token is in the `Authorization: Bearer` header.
     pub fn session_player(&self, req: &HttpRequest) -> Option<PlayerId> {
-        let token = req
-            .headers()
-            .get(actix_web::http::header::AUTHORIZATION)?
-            .to_str()
-            .ok()?
-            .strip_prefix("Bearer ")?;
-        self.sessions.lock().unwrap().resolve(token, Instant::now())
+        self.sessions.lock().unwrap().resolve(bearer_token(req)?, Instant::now())
     }
 
     #[cfg(test)]
@@ -78,4 +72,9 @@ impl AppState {
             code_limiter: Arc::new(Mutex::new(KeyedLimiter::new(crate::infrastructure::rate_limit::WRONG_CODES_PER_SECOND, crate::infrastructure::rate_limit::WRONG_CODE_BURST))),
         }
     }
+}
+
+/// The session token in `Authorization: Bearer …`.
+pub fn bearer_token(req: &HttpRequest) -> Option<&str> {
+    req.headers().get(actix_web::http::header::AUTHORIZATION)?.to_str().ok()?.strip_prefix("Bearer ")
 }

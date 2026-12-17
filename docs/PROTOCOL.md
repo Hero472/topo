@@ -9,12 +9,13 @@ and [client requests](../src/infrastructure/snapshots/topo__infrastructure__prot
 ## Connecting
 
 ```
-POST /api/session                  → { token, player_id }
+POST /api/session  { name? }       → { token, player_id, name }
+PUT  /api/session/name { name } (Bearer token) → { name }
 POST /api/games   (Bearer token)   → { invite_code, ... }
 GET  /api/games/{invite_code}?key=…  → { host_name, host_online, seats_free, join, settings }
 GET  /api/rooms                    → [ { invite_code, host_name, settings, created_at } ]
 POST /api/quick-match (Bearer token) → { invite_code, created }
-WS   /ws/{invite_code}?token=…&v=1&username=…&key=…
+WS   /ws/{invite_code}?token=…&v=1&key=…
 ```
 
 - `POST /api/games` takes `{ "settings": { "name": "", "turn_seconds": 60, "allow_spectators": false, "chat": true, "visibility": "private" } }`.
@@ -47,6 +48,12 @@ WS   /ws/{invite_code}?token=…&v=1&username=…&key=…
   (`created: true`) and you wait in it for the next player. Then connect with the invite code.
   On 4005 (someone else got there first), call it again.
 - `token` is secret; `player_id` is public. Keep the token to come back to the same seat.
+- **Names** belong to the session; rooms take them from it. Without a `name`, the server
+  picks one like `guest-k3m9p`. Keep the name on the device and send it when you need a new
+  session (a server restart forgets sessions). A name is 2–20 characters, trimmed, without
+  control characters (400 otherwise). `PUT /api/session/name` renames at once, in every
+  room you are in (`player_renamed`): 3 renames, then one every 5 minutes (429).
+  In a room, a name equal to a seated player's (ignoring case) is shown with " (2)".
 - `v` must be `1`. A client built for another version is closed with 4004.
 - The server speaks first: the first message on every socket is a `welcome` (or `knocking`).
 - One socket per player: opening a second one (another tab) closes the first with 4003.
@@ -100,6 +107,7 @@ sees card backs, `{ "deck": "red" }`. A face-up card is `{ "suit", "value", "dec
 | `welcome` | First on every socket, and in answer to `resync` |
 | `player_joined {seat, name}` / `player_left {seat}` | A seat filled or emptied |
 | `player_ready {seat}` | A player is ready |
+| `player_renamed {player_id, seat, name}` | Someone changed their name (`seat` null for a spectator) |
 | `connection {seat, connected, grace_until?}` | A player's socket dropped (they keep the seat until `grace_until`) or came back |
 | `countdown {starts_at}` | Both are ready; the game starts at `starts_at` |
 | `game_started {game}` | A game (or rematch) began |

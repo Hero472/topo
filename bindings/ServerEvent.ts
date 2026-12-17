@@ -17,7 +17,7 @@ export type ServerEvent = { "type": "welcome", protocol: number,
 /**
  * The server's clock, to compare every other time with.
  */
-server_now: number, you: You, room: RoomView, } | { "type": "player_joined", seat: PlayerIdx, name: string, } | { "type": "player_left", seat: PlayerIdx, } | { "type": "player_ready", seat: PlayerIdx, } | { "type": "connection", seat: PlayerIdx, connected: boolean, 
+server_now: number, you: You, room: RoomView, } | { "type": "player_joined", seat: PlayerIdx, name: string, } | { "type": "player_left", seat: PlayerIdx, } | { "type": "player_ready", seat: PlayerIdx, } | { "type": "player_renamed", player_id: PlayerId, seat: PlayerIdx | null, name: string, } | { "type": "connection", seat: PlayerIdx, connected: boolean, 
 /**
  * When a disconnected player loses the seat.
  */

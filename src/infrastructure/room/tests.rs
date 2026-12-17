@@ -1415,3 +1415,25 @@ async fn only_the_host_removes_and_not_during_a_game() {
     settle().await;
     assert_eq!(alice.rejection(), Some(ErrorCode::WrongPhase));
 }
+
+// ── Names ──
+
+#[tokio::test(start_paused = true)]
+async fn a_rename_reaches_the_room_at_once_and_nobody_can_copy_a_players_name() {
+    let (room, mut alice, mut bob) = lobby(true).await;
+    alice.events();
+    room.send(RoomCommand::Rename { player_id: bob.id, name: "alice".into() });
+    room.send(RoomCommand::Rename { player_id: id(9), name: "Nobody".into() }); // not here: ignored
+    settle().await;
+    let renamed = ServerEvent::PlayerRenamed { player_id: bob.id, seat: Some(PlayerIdx(1)), name: "alice (2)".into() };
+    assert_eq!(alice.events(), vec![renamed]);
+
+    let _charlie = room.attach(id(3), 3, "ALICE");
+    settle().await;
+    room.request(alice.id, None, Request::Lobby(LobbyAction::Resync));
+    settle().await;
+    let (_, view) = welcome(&alice.events()).unwrap();
+    assert_eq!(view.seats[1].as_ref().map(|seat| seat.name.as_str()), Some("alice (2)"));
+    assert_eq!(view.watchers.iter().map(|w| w.name.as_str()).collect::<Vec<_>>(), vec!["ALICE (2)"]);
+    bob.events();
+}

@@ -23,9 +23,8 @@ const MSG_BURST: f64 = 20.0;
 
 #[derive(Deserialize)]
 pub struct WsQuery {
-    /// The secret from `POST /api/session`.
+    /// The secret from `POST /api/session`. The player's name comes with it.
     token: Option<String>,
-    username: Option<String>,
     /// The client's protocol version; must be `PROTOCOL_VERSION`.
     v: Option<u32>,
     /// The invite link's key (the `#k=` part of the link), to sit in a private room without knocking.
@@ -50,8 +49,8 @@ pub async fn ws_handler(
         return refuse(&req, body, close_code::BAD_VERSION, "Unsupported protocol version");
     }
 
-    let player_id = query.token.as_deref().and_then(|token| state.sessions.lock().unwrap().resolve(token, Instant::now()));
-    let Some(player_id) = player_id else {
+    let guest = query.token.as_deref().and_then(|token| state.sessions.lock().unwrap().guest(token, Instant::now()));
+    let Some((player_id, username)) = guest else {
         return refuse(&req, body, close_code::BAD_SESSION, "Unknown session");
     };
 
@@ -61,8 +60,6 @@ pub async fn ws_handler(
     let Some(room) = room else {
         return refuse(&req, body, close_code::ROOM_CLOSED, "Room not found");
     };
-
-    let username = query.username.as_deref().unwrap_or("Anonymous").to_string();
 
     log::info!("ws_handler code={}, player={:?}, username={}", path.as_str(), player_id, username);
 

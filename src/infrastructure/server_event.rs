@@ -25,6 +25,8 @@ pub enum ServerEvent {
     PlayerJoined { seat: PlayerIdx, name: String },
     PlayerLeft { seat: PlayerIdx },
     PlayerReady { seat: PlayerIdx },
+    /// A player or spectator changed their name. `seat` is null for a spectator.
+    PlayerRenamed { player_id: PlayerId, seat: Option<PlayerIdx>, name: String },
     /// A seated player's socket dropped or came back.
     Connection {
         seat: PlayerIdx,

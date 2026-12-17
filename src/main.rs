@@ -9,7 +9,7 @@ use topo::core::game_id::GameId;
 use topo::infrastructure::game_handler::{create_game, get_game_status, list_rooms, quick_match};
 use topo::infrastructure::ws_handler::ws_handler;
 use topo::infrastructure::invite_code_store::InviteCodeStore;
-use topo::infrastructure::session_handler::create_session;
+use topo::infrastructure::session_handler::{create_session, rename_session};
 use topo::infrastructure::session_store::SessionStore;
 use topo::infrastructure::allowed_origins::AllowedOrigins;
 use topo::infrastructure::rate_limit::{KeyedLimiter, SESSION_BURST, SESSIONS_PER_SECOND, WRONG_CODE_BURST, WRONG_CODES_PER_SECOND};
@@ -74,7 +74,7 @@ async fn main() -> std::io::Result<()> {
     let server = HttpServer::new(move || {
         let cors = allowed_origins.iter()
         .fold(Cors::default(), |cors, origin| cors.allowed_origin(origin))
-        .allowed_methods(vec!["GET", "POST", "OPTIONS"])
+        .allowed_methods(vec!["GET", "POST", "PUT", "OPTIONS"])
         .allowed_headers(vec!["Content-Type", "Authorization"])
         .max_age(3600);
 
@@ -83,6 +83,7 @@ async fn main() -> std::io::Result<()> {
             .app_data(app_state.clone())
             .app_data(PayloadConfig::new(4096))
             .route("/api/session", web::post().to(create_session))
+            .route("/api/session/name", web::put().to(rename_session))
             .route("/api/games", web::post().to(create_game))
             .route("/api/games/{invite_code}", web::get().to(get_game_status))
             .route("/api/rooms", web::get().to(list_rooms))

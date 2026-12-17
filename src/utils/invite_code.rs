@@ -14,7 +14,8 @@ const CODE_LENGTH: usize = 6; // 31^6 ≈ 887M possibilities
 /// The invite link's secret: 31^22, about 109 bits, far too many to guess.
 const KEY_LENGTH: usize = 22;
 
-fn random_string(len: usize) -> String {
+/// `len` characters from the code alphabet, which leaves out look-alikes (0/o, 1/l).
+pub fn random_string(len: usize) -> String {
     let mut rng = rand::rng();
     (0..len).map(|_| ALPHABET[rng.random_range(0..ALPHABET.len())] as char).collect()
 }

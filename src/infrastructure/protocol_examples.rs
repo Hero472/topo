@@ -127,6 +127,7 @@ fn server_messages() -> Vec<(&'static str, ServerMsg)> {
         event("seat_requested", ServerEvent::SeatRequested { player_id: player_id(3), name: "Carol".into() }),
         event("seat_request_declined", ServerEvent::SeatRequestDeclined),
         event("knocking", ServerEvent::Knocking),
+        event("player_renamed", ServerEvent::PlayerRenamed { player_id: player_id(2), seat: Some(BOB), name: "Roberto".into() }),
         event("invite_link, to the host", ServerEvent::InviteLink { key: "q7rmx2kd9wbt4hzn8pcv3e".into() }),
         event("chat", ServerEvent::Chat(ChatLine { seat: None, name: "Carol".into(), text: "nice move".into(), at: NOW })),
         event("reaction", ServerEvent::Reaction { seat: Some(BOB), name: "Bob".into(), reaction: Reaction::WellPlayed }),

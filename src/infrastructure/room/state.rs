@@ -434,6 +434,10 @@ impl Room {
                 let _ = reply.send(listing::preview(self, phase, player_id, key.as_deref()));
                 None
             }
+            RoomCommand::Rename { player_id, name } => {
+                self.rename(player_id, name);
+                None
+            }
             RoomCommand::NetworkDisconnect { player_id, conn_id } => {
                 self.network_disconnect(phase, player_id, conn_id);
                 None
@@ -509,6 +513,7 @@ impl Room {
     /// Every socket starts with a `welcome`. The others hear of a returning player
     /// only if they had been disconnected, not when a new tab took over.
     fn attach(&mut self, phase: &Phase, player_id: PlayerId, username: String, key: Option<&str>, conn: Conn) {
+        let username = self.distinct_name(player_id, username);
         if self.removed.contains(&player_id) {
             let _ = conn.tx.try_send(ServerMsg::Close { code: close_code::TURNED_AWAY, reason: "The host removed you" });
             return;
@@ -546,6 +551,25 @@ impl Room {
         if let Some(old) = replaced {
             let _ = old.tx.try_send(ServerMsg::Close { code: close_code::REPLACED, reason: "Opened in another tab" });
         }
+    }
+
+    /// A name nobody can mistake for a seated player's: a copy of one gets " (2)".
+    fn distinct_name(&self, player_id: PlayerId, name: String) -> String {
+        let taken = self.seats.iter().flatten().any(|seat| seat.player_id != player_id && seat.username.to_lowercase() == name.to_lowercase());
+        if taken { format!("{name} (2)") } else { name }
+    }
+
+    fn rename(&mut self, player_id: PlayerId, name: String) {
+        let name = self.distinct_name(player_id, name);
+        let seat = self.seat_idx(player_id);
+        if let Some(seated) = self.seat_mut(player_id) {
+            seated.username = name.clone();
+        } else if let Some(visitor) = self.spectators.get_mut(&player_id).or_else(|| self.knocking.get_mut(&player_id)) {
+            visitor.name = name.clone();
+        } else {
+            return;
+        }
+        self.broadcast(&ServerEvent::PlayerRenamed { player_id, seat, name });
     }
 
     pub(super) fn join_status(&self, phase: &Phase, player_id: Option<PlayerId>, key: Option<&str>) -> JoinStatus {

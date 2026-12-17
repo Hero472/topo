@@ -68,6 +68,11 @@ impl RoomHandle {
         rx.await.ok()
     }
 
+    /// Tells the room a player changed their name.
+    pub fn rename(&self, player_id: PlayerId, name: String) {
+        let _ = self.cmd_tx.send(RoomCommand::Rename { player_id, name });
+    }
+
     pub fn network_disconnect(&self, player_id: PlayerId, conn_id: ConnId) -> Result<(), SendError<RoomCommand>> {
         self.cmd_tx.send(RoomCommand::NetworkDisconnect { player_id, conn_id })
     }
