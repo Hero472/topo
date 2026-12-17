@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-use crate::core::{game::card::Card, game_index::{HandIdx, StackIdx}, player::{PlayerId, PlayerIdx}};
+use crate::core::{game::card::Card, game_index::StackIdx, player::{PlayerId, PlayerIdx}};
 
 const SIDE_STACKS: usize = 4;
 pub const NORMAL_HAND_SIZE: usize = 5;
@@ -35,11 +35,6 @@ impl PlayerBoard {
     /// Returns the top card of the personal pile (visible to all players).
     pub fn personal_top(&self) -> Option<&Card> {
         self.personal.last()
-    }
-
-    /// Number of cards remaining in the personal pile.
-    pub fn personal_len(&self) -> usize {
-        self.personal.len()
     }
 
     pub fn push_personal(&mut self, card: Card) {
@@ -86,18 +81,6 @@ impl PlayerBoard {
         self.side[stack_idx.as_usize()].pop()
     }
 
-    /// Returns a reference to the card at the given hand index, if any.
-    pub fn hand_card(&self, idx: HandIdx) -> Option<&Card> {
-        self.hand.get(idx.as_usize())
-    }
-
-    pub fn side_top(&self, stack: StackIdx) -> Option<&Card> {
-        if stack.as_usize() >= SIDE_STACKS {
-            return None;
-        }
-        self.side[stack.as_usize()].last()
-    }
-
     /// The player wins when both personal pile and hand are completely empty.
     /// (Side stacks do **not** count toward the win condition.)
     pub fn has_won(&self) -> bool {
@@ -138,7 +121,7 @@ mod tests {
         let initial = cards(1..=13);
         board.set_personal(initial.clone());
         assert_eq!(board.personal, initial);
-        assert_eq!(board.personal_len(), 13);
+        assert_eq!(board.personal.len(), 13);
     }
 
     #[test]
@@ -160,7 +143,7 @@ mod tests {
         board.set_personal(cards(1..=3));
         let card = board.pop_personal().unwrap();
         assert_eq!(card.value, 3);
-        assert_eq!(board.personal_len(), 2);
+        assert_eq!(board.personal.len(), 2);
         assert_eq!(board.personal_top().unwrap().value, 2);
     }
 

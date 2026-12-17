@@ -1,4 +1,3 @@
-use std::collections::HashMap;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -25,7 +24,4 @@ impl From<usize> for PlayerIdx {
 }
 
 impl PlayerId {
-    pub fn to_idx(&self, mapping: &HashMap<PlayerId, PlayerIdx>) -> Option<PlayerIdx> {
-        mapping.get(self).copied()
-    }
 }

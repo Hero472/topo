@@ -2,8 +2,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::core::{
     game::{
-        actions::{Action, MoveError, MoveSuccess, TurnPhase, move_result::MoveResult}, board::PlayerBoard, card::Card, dealer::CardDealer, scale::{Scale, ScaleManager}, state::{Seconds, state_types::Seed},
-    }, game_id::GameId, game_index::ScaleIdx, player::{PlayerId, PlayerIdx}
+        actions::{Action, MoveError, MoveSuccess, TurnPhase, move_result::MoveResult}, board::PlayerBoard, card::Card, dealer::CardDealer, scale::ScaleManager, state::{Seconds, state_types::Seed},
+    }, game_id::GameId, game_index::ScaleIdx, player::PlayerIdx
 };
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -92,42 +92,6 @@ impl GameState {
 
     // ── Player management ─────────────────────────────────────
 
-    pub fn add_player(&mut self, player_id: PlayerId, player_idx: PlayerIdx, username: String) -> bool {
-        if self.players.iter().all(|p| p.player_id.is_some()) {
-            return false;
-        }
-        if self.players.iter().any(|p| p.player_id == Some(player_id)) {
-            return false;
-        }
-        if self.players.iter().any(|p| p.player_idx == player_idx) {
-            return false;
-        }
-        if let Some(board) = self.players.iter_mut().find(|p| p.player_id.is_none()) {
-            board.player_id = Some(player_id);
-            board.username = username;
-
-            if self.players.iter().all(|p| p.player_id.is_some()) {
-                self.start_game();
-            }
-            
-            return true;
-        }
-
-        false
-    }
-
-    pub fn remove_player(&mut self, player_idx: PlayerIdx) {
-        let before = self.players.len();
-        self.players.retain(|p| p.player_idx != player_idx);
-        if self.players.len() != before && self.phase == GamePhase::Playing {
-            self.phase = GamePhase::Finished;
-        }
-        // Adjust current turn if needed
-        if self.current_turn.0 >= PlayerIdx(self.players.len()).0 {
-            self.current_turn = PlayerIdx(0);
-        }
-    }
-
     pub fn player(&self, idx: PlayerIdx) -> Option<&PlayerBoard> {
         self.players.iter().find(|p| p.player_idx == idx)
     }
@@ -152,36 +116,6 @@ impl GameState {
         self.turn_phase = TurnPhase::Draw;
         // Even seed: player 0 starts. Odd seed: player 1 starts.
         self.current_turn = PlayerIdx((self.seed.0 & 1) as usize);
-    }
-
-    // ── Turn & phase helpers ──────────────────────────────────
-
-    pub fn current_player_idx(&self) -> Option<PlayerIdx> {
-        if self.phase != GamePhase::Playing {
-            return None;
-        }
-        Some(self.current_turn)
-    }
-
-    pub fn is_playing(&self) -> bool {
-        self.phase == GamePhase::Playing
-    }
-
-    pub fn scale(&self, scale_idx: ScaleIdx) -> &Option<Scale> {
-        &self.scale_manager.scales[scale_idx.as_usize()]
-    }
-
-    // ── Winning & end‑game ────────────────────────────────────
-    pub fn winner(&self) -> Option<&PlayerBoard> {
-        self.players.iter().find(|p| p.has_won())
-    }
-
-    pub fn check_win_condition(&mut self, player_idx: PlayerIdx) -> bool {
-        if self.players[player_idx.0].has_won() {
-            self.phase = GamePhase::Finished;
-            return true;
-        }
-        false
     }
 
     // Helper to get vector index from PlayerIdx
@@ -242,12 +176,6 @@ impl GameState {
         self.current_turn = PlayerIdx(next_raw);
         self.turn_phase = TurnPhase::Draw;
         self.players[next_raw].player_idx
-    }
-
-    // ── Scale interaction ────────────────────────────────────
-
-    pub fn can_place_on_scale(&self, scale_id: ScaleIdx, card: &Card) -> bool {
-        self.scale_manager.can_place_on_scale(scale_id, card)
     }
 
     // ── Shared end of a successful play ──────────────────────
@@ -428,8 +356,7 @@ mod tests {
     };
 
     use crate::core::game_index::{HandIdx, ScaleIdx, StackIdx};
-    use crate::core::player::{PlayerId, PlayerIdx};
-    use uuid::Uuid;
+    use crate::core::player::PlayerIdx;
 
     // ── Helpers ─────────────────────────────────────────────────
 
@@ -442,13 +369,6 @@ mod tests {
             Seconds(30)
         );
         gs.start_game(); // ensure start_game is pub(crate) or use make_game_via_add
-        gs
-    }
-
-    fn empty_game_for_lobby() -> GameState {
-        let mut gs = GameState::new(GameId("test".into()), Seed(0), 13, 5, Seconds(30));
-        gs.players.clear();
-        gs.phase = GamePhase::Waiting;
         gs
     }
 
@@ -500,129 +420,6 @@ mod tests {
             gs.start_game();
             assert_eq!(gs.current_turn, starter, "seed {seed}");
         }
-    }
-
-    #[test]
-    fn add_player_first_succeeds() {
-        let mut gs = empty_game_for_lobby();
-
-        assert!(gs.add_player(PlayerId(Uuid::nil()), PlayerIdx(42), String::new()));
-        assert_eq!(gs.players.len(), 1);
-        assert_eq!(gs.players[0].player_idx, PlayerIdx(42));
-        assert_eq!(gs.phase, GamePhase::Waiting);
-    }
-
-    #[test]
-    fn add_player_beyond_two_fails() {
-        let mut gs = make_game();
-        assert!(!gs.add_player(PlayerId(Uuid::nil()), PlayerIdx(2), String::new()));
-    }
-
-    #[test]
-    fn add_player_second_starts_game() {
-        let mut gs = empty_game_for_lobby();
-        let id0 = PlayerId(Uuid::from_u128(100));
-        let id1 = PlayerId(Uuid::from_u128(200));
-        assert!(gs.add_player(id0, PlayerIdx(0), String::new()));
-        assert!(gs.add_player(id1, PlayerIdx(1), String::new()));
-        assert_eq!(gs.players.len(), 2);
-        assert_eq!(gs.phase, GamePhase::Playing);
-        assert_eq!(gs.players[0].personal.len(), 13);
-        assert_eq!(gs.players[0].hand.len(), 5);
-        assert_eq!(gs.players[1].personal.len(), 13);
-        assert_eq!(gs.players[1].hand.len(), 5);
-    }
-
-    #[test]
-    fn add_player_third_fails() {
-        let mut gs = empty_game_for_lobby();
-        let id0 = PlayerId(Uuid::from_u128(100));
-        let id1 = PlayerId(Uuid::from_u128(200));
-        let id2 = PlayerId(Uuid::from_u128(300));
-        gs.add_player(id0, PlayerIdx(0), String::new());
-        gs.add_player(id1, PlayerIdx(1), String::new());
-        assert!(!gs.add_player(id2, PlayerIdx(2), String::new()));
-        assert_eq!(gs.players.len(), 2);
-    }
-
-    #[test]
-    fn add_player_duplicate_id_fails() {
-        let mut gs = empty_game_for_lobby();
-        // Start with an empty board for this test
-        gs.players.clear();
-        gs.phase = GamePhase::Waiting;
-
-        let player_id = PlayerId(Uuid::new_v4());
-        assert!(gs.add_player(player_id, PlayerIdx(0), String::new()));
-        assert_eq!(gs.players.len(), 1);
-
-        // Try adding the same external ID again – must fail
-        assert!(!gs.add_player(player_id, PlayerIdx(1), String::new()));
-        assert_eq!(gs.players.len(), 1);
-    }
-
-    #[test]
-    fn add_player_duplicate_idx_fails() {
-        let mut gs = empty_game_for_lobby();
-
-        // Start with 0 players for this test
-        gs.players.clear();
-        gs.phase = GamePhase::Waiting;
-
-        // Add first player with a custom PlayerIdx
-        assert!(gs.add_player(PlayerId(Uuid::nil()), PlayerIdx(5), String::new()));
-        assert_eq!(gs.players.len(), 1);
-
-        // Attempt to add another player with the *same* PlayerIdx → must fail
-        assert!(!gs.add_player(PlayerId(Uuid::nil()), PlayerIdx(5), String::new()));
-        assert_eq!(gs.players.len(), 1);
-    }
-
-    #[test]
-    fn remove_player_during_play_ends_game() {
-        let mut gs = empty_game_for_lobby();
-
-        // Use two different external IDs
-        let id0 = PlayerId(Uuid::from_u128(100));
-        let id1 = PlayerId(Uuid::from_u128(200));
-
-        assert!(gs.add_player(id0, PlayerIdx(0), String::new()));
-        assert!(gs.add_player(id1, PlayerIdx(1), String::new()));
-        assert_eq!(gs.phase, GamePhase::Playing);   // game has started
-
-        // Remove one player – game should finish
-        gs.remove_player(PlayerIdx(1));
-        assert_eq!(gs.players.len(), 1);
-        assert_eq!(gs.phase, GamePhase::Finished);
-    }
-
-    #[test]
-    fn remove_during_play_ends_game() {
-        let mut gs = make_game();
-        let before = gs.players.len();
-        gs.remove_player(PlayerIdx(1));
-        assert_eq!(gs.phase, GamePhase::Finished);
-        assert_eq!(gs.players.len(), before - 1);
-    }
-
-    #[test]
-    fn remove_player_adjusts_current_turn_if_needed() {
-        let mut gs = empty_game_for_lobby();
-        gs.add_player(PlayerId(Uuid::nil()), PlayerIdx(0), String::new());
-        gs.add_player(PlayerId(Uuid::nil()), PlayerIdx(1), String::new());
-        gs.current_turn = PlayerIdx(1);
-        gs.remove_player(PlayerIdx(1));
-        assert_eq!(gs.current_turn, PlayerIdx(0));
-    }
-
-    #[test]
-    fn remove_player_nonexistent_does_nothing() {
-        let mut gs = empty_game_for_lobby();
-        gs.add_player(PlayerId(Uuid::nil()), PlayerIdx(0), String::new());
-        let before_len = gs.players.len();
-        gs.remove_player(PlayerIdx(99));
-        assert_eq!(gs.players.len(), before_len);
-        assert_eq!(gs.phase, GamePhase::Waiting);
     }
 
     // ── Turn / phase helpers ─────────────────────────────────
@@ -727,43 +524,8 @@ mod tests {
     }
 
     // ─── Scale (borrow a Scale by id) ─────────────────────────────────────
-    #[test]
-    fn scale_returns_reference_to_existing_scale() {
-        let mut gs = empty_game_for_lobby();
-        gs.add_player(PlayerId(Uuid::nil()), PlayerIdx(0), String::new());
-        gs.add_player(PlayerId(Uuid::nil()), PlayerIdx(1), String::new());
-        let mut scale = Scale::new(ScaleIdx(0));
-        scale.push(Card { suit: Suit::Hearts, value: 1, deck: DeckColor::Red }).unwrap();
-        gs.scale_manager.scales[0] = Some(scale);
-        let retrieved = gs.scale(ScaleIdx(0));
-        assert_eq!(retrieved.as_ref().unwrap().scale_idx, ScaleIdx(0));
-    }
 
     // ── can_place_on_scale ──────────────────────────────────────
-    #[test]
-    fn can_place_on_scale_delegates_to_scale_manager() {
-        let mut gs = empty_game_for_lobby();
-        gs.add_player(PlayerId(Uuid::nil()), PlayerIdx(0), String::new());
-        gs.add_player(PlayerId(Uuid::nil()), PlayerIdx(1), String::new());
-
-        // Create a scale and place it directly into slot 0
-        let mut scale = Scale::new(ScaleIdx(0));
-        scale.push(Card { suit: Suit::Hearts, value: 1, deck: DeckColor::Red }).unwrap();
-        gs.scale_manager.scales[0] = Some(scale); // assign to index 0
-
-        let card = Card { suit: Suit::Hearts, value: 2, deck: DeckColor::Red };
-        assert!(gs.can_place_on_scale(ScaleIdx(0), &card));
-
-        let bad_card = Card { suit: Suit::Spades, value: 3, deck: DeckColor::Blue };
-        assert!(!gs.can_place_on_scale(ScaleIdx(0), &bad_card));
-    }
-
-    #[test]
-    fn can_place_on_scale_returns_false_for_invalid_scale_id() {
-        let gs = empty_game_for_lobby();
-        let card = Card { suit: Suit::Clubs, value: 1, deck: DeckColor::Red };
-        assert!(!gs.can_place_on_scale(ScaleIdx(99), &card));
-    }
 
     // ── PlayHand action ──────────────────────────────────────
     #[test]
@@ -814,21 +576,6 @@ mod tests {
     }
 
     // ───── Player (getter by player_idx) ──────────────────────────────────
-    #[test]
-    fn player_returns_some_for_existing_id() {
-        let mut gs = empty_game_for_lobby();
-        gs.add_player(PlayerId(Uuid::nil()), PlayerIdx(7), String::new());
-        gs.add_player(PlayerId(Uuid::nil()), PlayerIdx(8), String::new());
-        let p = gs.player(PlayerIdx(7));
-        assert!(p.is_some());
-        assert_eq!(p.unwrap().player_idx, PlayerIdx(7));
-    }
-
-    #[test]
-    fn player_returns_none_for_missing_id() {
-        let gs = empty_game_for_lobby();
-        assert!(gs.player(PlayerIdx(99)).is_none());
-    }
 
     // ── PlayPersonal action ──────────────────────────────────
     #[test]
@@ -1230,66 +977,14 @@ mod tests {
 
     // ── Utility methods ──────────────────────────────────────
     #[test]
-    fn current_player_idx_returns_current_turn() {
+    fn move_to_side_passes_turn_to_opponent() {
         let mut gs = make_game();
         gs.current_turn = PlayerIdx(0);
 
-        assert_eq!(gs.current_player_idx(), Some(PlayerIdx(0)));
+        assert_eq!(gs.current_turn, PlayerIdx(0));
         gs.apply_move(PlayerIdx(0), Action::Draw).unwrap();
         gs.apply_move(PlayerIdx(0), Action::MoveToSide { hand_idx: HandIdx(0), stack_idx: StackIdx(0) }).unwrap();
-        assert_eq!(gs.current_player_idx(), Some(PlayerIdx(1)));
+        assert_eq!(gs.current_turn, PlayerIdx(1));
     }
 
-    #[test]
-    fn current_player_id_returns_correct_id() {
-        let mut gs = make_game();
-        gs.current_turn = PlayerIdx(0);
-        // This method now returns Option<PlayerIdx>
-        assert_eq!(gs.current_player_idx(), Some(PlayerIdx(0)));
-    }
-
-    #[test]
-    fn current_player_id_none_if_no_players() {
-        let mut gs = empty_game_for_lobby();
-        gs.remove_player(PlayerIdx(1));
-        gs.remove_player(PlayerIdx(0));
-        assert!(gs.current_player_idx().is_none());
-    }
-
-    #[test]
-    fn is_playing_returns_true_only_while_playing() {
-        let mut gs = make_game();
-        assert!(gs.is_playing());
-        gs.phase = GamePhase::Waiting;
-        assert!(!gs.is_playing());
-        gs.phase = GamePhase::Finished;
-        assert!(!gs.is_playing());
-    }
-
-    #[test]
-    fn winner_returns_none_when_no_one_has_won() {
-        let gs = make_game();
-        assert!(gs.winner().is_none());
-    }
-
-    #[test]
-    fn winner_returns_some_after_win() {
-        let mut gs = make_game();
-        gs.players[0].personal.clear();
-        gs.players[0].hand.clear();
-        assert!(gs.players[0].has_won());
-        assert_eq!(gs.winner().unwrap().player_idx, PlayerIdx(0));
-    }
-
-    #[test]
-    fn check_win_condition_sets_finished() {
-        let mut gs = make_game();
-        gs.players[0].personal.clear();
-        gs.players[0].hand.clear();
-        assert!(!gs.check_win_condition(PlayerIdx(1)));
-        assert_eq!(gs.phase, GamePhase::Playing);
-        assert!(gs.check_win_condition(PlayerIdx(0)));
-        assert_eq!(gs.phase, GamePhase::Finished);
-        assert!(gs.check_win_condition(PlayerIdx(0)));
-    }
 }

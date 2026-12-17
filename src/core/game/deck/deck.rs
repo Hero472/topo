@@ -32,11 +32,6 @@ impl Deck {
         Self::new_with_colors(&[DeckColor::Red, DeckColor::Blue])
     }
 
-    pub fn shuffle(&mut self) {
-        let mut rng = rand::rng();
-        self.cards.shuffle(&mut rng);
-    }
-
     pub fn shuffle_with_seed(&mut self, seed: u64) {
         use rand::{SeedableRng, rngs::StdRng};
         let mut rng = StdRng::seed_from_u64(seed);
@@ -124,17 +119,6 @@ mod tests {
 
         assert_eq!(hand.len(), 104);
         assert_eq!(deck.remaining(), 0);
-    }
-
-    #[test]
-    fn shuffle_changes_order() {
-        let deck1 = Deck::double();
-        let mut deck2 = Deck::double();
-
-        deck2.shuffle();
-
-        // Very small chance this fails randomly, but acceptable
-        assert_ne!(deck1.cards, deck2.cards);
     }
 
     #[test]

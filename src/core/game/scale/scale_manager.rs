@@ -104,14 +104,6 @@ impl ScaleManager {
         self.scales = Default::default();
     }
 
-    pub fn is_slot_free(&self, idx: usize) -> bool {
-        idx < MAX_SCALES && self.scales[idx].is_none()
-    }
-
-    /// Number of currently active (non-complete) scales.
-    pub fn active_count(&self) -> usize {
-        self.scales.iter().filter(|s| s.is_some()).count()
-    }
 }
 
 #[cfg(test)]

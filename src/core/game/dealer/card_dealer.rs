@@ -45,22 +45,6 @@ impl CardDealer {
         self.draw_pile.draw_one()
     }
 
-    pub fn peek(&self) -> Option<&Card> {
-        self.draw_pile.cards.last()
-    }
-
-    pub fn draw_up_to(&mut self, n: usize) -> Vec<Card> {
-        let mut cards = Vec::with_capacity(n);
-        for _ in 0..n {
-            self.maybe_recycle();
-            let Some(card) = self.draw_pile.draw_one() else {
-                break;
-            };
-            cards.push(card);
-        }
-        cards
-    }
-
     /// Return cards to the discard pile (e.g. from completed scales or player discards).
     pub fn return_to_discard(&mut self, cards: impl IntoIterator<Item = Card>) {
         self.discard_pile.extend(cards);
@@ -173,41 +157,6 @@ mod tests {
     }
 
     #[test]
-    fn draw_up_to_respects_available_cards() {
-        let mut dealer = CardDealer::new(Seed(0));
-        // draw 100 cards, leaving 4
-        for _ in 0..100 {
-            dealer.draw_one();
-        }
-        assert_eq!(dealer.remaining(), 4);
-        // ask for 10, should only get 4
-        let drawn = dealer.draw_up_to(10);
-        assert_eq!(drawn.len(), 4);
-        assert_eq!(dealer.remaining(), 0);
-        // next draw_up_to returns empty
-        let drawn2 = dealer.draw_up_to(5);
-        assert!(drawn2.is_empty());
-    }
-
-    #[test]
-    fn draw_up_to_can_trigger_recycling() {
-        let mut dealer = CardDealer::new(Seed(0));
-        // leave 5 cards
-        for _ in 0..99 {
-            dealer.draw_one();
-        }
-        assert_eq!(dealer.remaining(), 5);
-        // add 2 cards to discard
-        dealer.return_to_discard(vec![test_card(10), test_card(11)]);
-        // draw_up_to(4) – will trigger recycle (remaining 5 <=10 and discard not empty)
-        let drawn = dealer.draw_up_to(4);
-        assert_eq!(drawn.len(), 4);
-        // after recycle: previous 5 + 2 from discard = 7, minus 4 drawn = 3 remaining
-        assert_eq!(dealer.remaining(), 3);
-        assert!(dealer.discard_pile.is_empty());
-    }
-
-    #[test]
     fn deal_initial_does_not_trigger_recycling() {
         let mut dealer = CardDealer::new(Seed(0));
         // Draw down to 10 cards using the normal round-by-round draw.
@@ -286,7 +235,7 @@ mod tests {
             dealer.draw_one();
         }
 
-        let last_original = dealer.peek().cloned().unwrap();
+        let last_original = dealer.draw_pile.cards.last().cloned().unwrap();
 
         let recycled = vec![test_card(1), test_card(2), test_card(3)];
         dealer.return_to_discard(recycled.clone());
