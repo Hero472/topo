@@ -1,56 +1,38 @@
 # Open issues
 
-Known problems that need a design decision before they can be fixed.
+Known gaps that need a decision or a larger change. Solved: the stuck game (stuck players
+are skipped, and a game nobody can move in is a draw) and the game-over redesign (a
+structured result, then back to the lobby for a rematch); see `PROTOCOL.md`.
 
-## Game can get stuck when the draw pile runs out
+## Game modes
 
-**Current win rule:** a player wins when their personal pile and their hand are
-both empty, and the move that empties the hand is *Move to side stack*.
+Only the turn time can be chosen. Deal sizes already live in `RoomSettings.rules`, but
+clients can't set them yet: a mode (classic, short, blitz…) would be a preset that fills
+them in. The seed picks who starts the first game and the players then take turns; a mode
+could choose differently.
 
-**How it gets stuck**
+## Everything is in memory
 
-1. Cards placed on side stacks never return to the deck. Only completed scales
-   go back (via the discard pile), so late in a long game the draw pile can be empty.
-2. With an empty draw pile, the hand is no longer refilled after a play.
-3. A player with an empty personal pile plays their last hand card onto a scale.
-   Their personal pile and hand are now both empty, but no win is declared,
-   because only *Move to side stack* checks for a win.
-4. That player has no hand card to move to a side stack, so they cannot end
-   their turn. Turns only pass on timeout, and the game never ends.
+Sessions, rooms and invite codes live in the server's memory. A restart or deploy ends
+every game and forgets every session (the client keeps the player's name and sends it with
+a new session). Persistence was left for later.
 
-The same thing can happen to both players at once: neither has a hand card, so
-nobody can ever end a turn.
+## Removing someone only bars their session
 
-**To decide**
+Sessions are anonymous and cheap, so a removed person can come back with a new one. Real
+bans would need accounts.
 
-- Who wins in this situation? Options: the player who emptied everything wins
-  immediately; the game is a draw; side stacks are reshuffled into the draw pile
-  when it runs out; or something else.
-- Should an empty hand let the player end the turn some other way?
+## The host's list of spectators can go stale
 
-**Code:** `GameState::apply_move` in `src/core/game/state/game_state.rs`
-(win check in `Action::MoveToSide`), and `CardDealer::maybe_recycle` in
-`src/core/game/dealer/card_dealer.rs`.
+No event says a spectator arrived or left, so `watchers` (and the spectator count) only
+update on the next `welcome`. A `resync` refreshes them; two small events would fix it.
 
-## The game-over phase needs a redesign
+## A room counts against its creator after they leave
 
-The phase after a game ends (`src/infrastructure/room/room_phase/over.rs`) works,
-but only barely. Before it is production ready:
+Each session may have 3 open rooms. A room the creator left still counts while others
+play in it.
 
-- **It never ends on its own.** Two connected players who stop clicking keep the
-  room alive forever. It needs a time limit (planned with room lifetimes, step 4).
-- **Rematch is a bare "play again".** There is no way to decline, cancel a request,
-  or go back to the lobby, and a request never expires.
-- **A rematch request can be impossible without anyone knowing.** If the opponent
-  already left, "play again" is still announced but can never start, and nothing
-  tells the player.
-- **A rematch starts at once**, with no ready step or countdown like the first game.
-- **Rematches can't be configured.** They always use a random seed and starter; no
-  alternating starter and no game-mode settings (planned with room settings, step 6).
-- **The result is thin.** `GameOver` carries only the winner and a free-text reason:
-  no final boards, no stats, no draws (the winner is always set, which the
-  stuck-game rule above may need to change).
-- **Reconnecting to it shows almost nothing.** The game-over snapshot has no board,
-  only the winner and the reason.
-- **A freed seat can't be filled.** A player who leaves can't come back, and a
-  spectator can't take the seat (the seat-request flow is planned for step 5).
+## Clippy warnings
+
+`cargo clippy --all-targets` shows 19 warnings, mostly in the core game, and CI doesn't
+fail on warnings.
