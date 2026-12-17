@@ -113,11 +113,7 @@ mod unit_tests {
             RoomCommand::Attach { player_id, username, sender, .. } => {
                 assert_eq!((player_id, username.as_str()), (id(99), "Joe"));
                 // Send a dummy event to verify the sender works
-                let msg = ServerMsg::event(ServerEvent::PlayerJoined {
-                    player_id: id(99),
-                    player_idx: PlayerIdx(0),
-                    username: "Joe".to_string(),
-                });
+                let msg = ServerMsg::event(ServerEvent::PlayerJoined { seat: PlayerIdx(0), name: "Joe".into() });
                 assert!(sender.try_send(msg).is_ok());
             }
             other => panic!("Expected Attach, got {:?}", other),

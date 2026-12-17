@@ -107,11 +107,8 @@ mod tests {
 
     #[test]
     fn an_event_is_wrapped_with_its_seq() {
-        let msg = ServerMsg::event(ServerEvent::PlayerReady { player_id: crate::core::player::PlayerId(uuid::Uuid::nil()) });
-        assert_eq!(
-            wire(7, &msg),
-            json!({ "seq": 7, "kind": "event", "event": { "type": "player_ready", "player_id": "00000000-0000-0000-0000-000000000000" } })
-        );
+        let msg = ServerMsg::event(ServerEvent::PlayerReady { seat: crate::core::player::PlayerIdx(1) });
+        assert_eq!(wire(7, &msg), json!({ "seq": 7, "kind": "event", "event": { "type": "player_ready", "seat": 1 } }));
     }
 
     fn parse(json: &str) -> Result<ClientMsg<Request>, serde_json::Error> {

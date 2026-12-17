@@ -10,10 +10,11 @@ use crate::core::{
     player::{PlayerId, PlayerIdx},
 };
 use crate::infrastructure::{
+    clock::{now_ms, unix_ms},
     error::ErrorCode,
-    full_state::{build_full_state, build_game_over_full_state, build_lobby_full_state},
-    message::{ReplyError, ReqId, ServerMsg, close_code},
+    message::{PROTOCOL_VERSION, ReplyError, ReqId, ServerMsg, close_code},
     server_event::ServerEvent,
+    views::{PhaseView, RoomView, SeatView, SettingsView, You},
 };
 
 use super::{
@@ -113,18 +114,73 @@ impl Room {
 
     // ── Sending ──
 
+    /// Every open socket, with its player and seat (`None` for a spectator).
+    fn conns(&self) -> impl Iterator<Item = (PlayerId, Option<PlayerIdx>, &Conn)> {
+        let seated = self.seats.iter().enumerate().filter_map(|(i, seat)| {
+            let seat = seat.as_ref()?;
+            Some((seat.player_id, Some(PlayerIdx(i)), seat.conn.as_ref()?))
+        });
+        let watching = self.spectators.iter().map(|(&id, conn)| (id, None, conn));
+        seated.chain(watching)
+    }
+
     /// Sends to every connected player and spectator.
     pub fn broadcast(&self, event: &ServerEvent) {
+        self.broadcast_except(event, None);
+    }
+
+    /// Sends to everyone but `skip`.
+    pub fn broadcast_except(&self, event: &ServerEvent, skip: Option<PlayerId>) {
         debug!("Broadcasting event: {:?}", event);
-        let seated = self
-            .seats
-            .iter()
-            .flatten()
-            .filter_map(|s| s.conn.as_ref().map(|conn| (s.player_id, conn)));
-        let watching = self.spectators.iter().map(|(&id, conn)| (id, conn));
-        for (player_id, conn) in seated.chain(watching) {
+        for (player_id, _, conn) in self.conns().filter(|(id, _, _)| Some(*id) != skip) {
             self.deliver(player_id, conn, ServerMsg::event(event.clone()));
         }
+    }
+
+    /// Sends everyone their own version of an event, made by `event_for(seat)`.
+    pub fn send_views(&self, event_for: impl Fn(Option<PlayerIdx>) -> ServerEvent) {
+        for (player_id, seat, conn) in self.conns() {
+            self.deliver(player_id, conn, ServerMsg::event(event_for(seat)));
+        }
+    }
+
+    /// The room as the player in `viewer`'s seat sees it, or a spectator for `None`.
+    pub fn view(&self, phase: &Phase, viewer: Option<PlayerIdx>) -> RoomView {
+        let seats = self.seats.each_ref().map(|seat| {
+            seat.as_ref().map(|s| SeatView {
+                name: s.username.clone(),
+                ready: s.ready,
+                connected: s.conn.is_some(),
+                grace_until: self.grace_deadlines.get(&s.player_id).map(|&deadline| unix_ms(deadline)),
+            })
+        });
+        let phase = match phase {
+            Phase::Lobby => PhaseView::Lobby,
+            Phase::Countdown(countdown) => PhaseView::Countdown { starts_at: unix_ms(countdown.starts_at) },
+            Phase::Playing(playing) => PhaseView::Playing { game: playing.view(viewer) },
+            Phase::Over(over) => PhaseView::Over {
+                winner: over.winner_idx,
+                reason: over.reason.clone(),
+                rematch: [0, 1].map(|i| self.player_at(PlayerIdx(i)).is_some_and(|id| over.play_again.contains(&id))),
+            },
+        };
+        RoomView {
+            settings: SettingsView { turn_seconds: self.turn_seconds, allow_spectators: self.allow_spectators },
+            seats,
+            spectators: self.spectators.len(),
+            phase,
+        }
+    }
+
+    /// The first message on a new socket: who the player is and the room as they see it.
+    fn welcome(&self, phase: &Phase, player_id: PlayerId) {
+        let seat = self.seat_idx(player_id);
+        self.send_to(player_id, ServerEvent::Welcome {
+            protocol: PROTOCOL_VERSION,
+            server_now: now_ms(),
+            you: You { player_id, seat },
+            room: self.view(phase, seat),
+        });
     }
 
     pub fn send_to(&self, player_id: PlayerId, event: ServerEvent) {
@@ -151,9 +207,7 @@ impl Room {
 
     /// Tells every socket why the room is closing. Their sockets close after what is already queued.
     fn close_all(&self, reason: &'static str) {
-        let seated = self.seats.iter().flatten().filter_map(|s| s.conn.as_ref().map(|conn| (s.player_id, conn)));
-        let watching = self.spectators.iter().map(|(&id, conn)| (id, conn));
-        for (player_id, conn) in seated.chain(watching) {
+        for (player_id, _, conn) in self.conns() {
             self.deliver(player_id, conn, ServerMsg::Close { code: close_code::ROOM_CLOSED, reason });
         }
     }
@@ -178,7 +232,7 @@ impl Room {
     /// The earliest moment something has to happen without a command.
     pub fn next_deadline(&self, phase: &Phase) -> Option<Instant> {
         let phase_deadline = match phase {
-            Phase::Countdown(countdown) => Some(countdown.next_tick),
+            Phase::Countdown(countdown) => Some(countdown.starts_at),
             Phase::Playing(playing) => Some(playing.turn_deadline),
             Phase::Lobby | Phase::Over(_) => None,
         };
@@ -207,7 +261,7 @@ impl Room {
         }
 
         let next = match phase {
-            Phase::Countdown(countdown) if countdown.next_tick <= now => lobby::tick(self, countdown),
+            Phase::Countdown(countdown) if countdown.starts_at <= now => lobby::start(self),
             Phase::Playing(playing) if playing.turn_deadline <= now => playing::timeout(self, playing),
             _ => None,
         };
@@ -226,8 +280,10 @@ impl Room {
         *phase = next;
     }
 
-    fn start_grace(&mut self, player_id: PlayerId, seconds: u64) {
-        self.grace_deadlines.insert(player_id, Instant::now() + Duration::from_secs(seconds));
+    fn start_grace(&mut self, player_id: PlayerId, seconds: u64) -> Instant {
+        let deadline = Instant::now() + Duration::from_secs(seconds);
+        self.grace_deadlines.insert(player_id, deadline);
+        deadline
     }
 
     fn cancel_grace(&mut self, player_id: PlayerId) {
@@ -315,17 +371,27 @@ impl Room {
 
     /// A socket opened: give the player back their seat, seat them, or let them watch.
     /// One socket per player: a newer one replaces the old, which is told to close.
+    /// Every socket starts with a `welcome`. The others hear of a returning player
+    /// only if they had been disconnected, not when a new tab took over.
     fn attach(&mut self, phase: &Phase, player_id: PlayerId, username: String, conn: Conn) {
         let replaced = if let Some(seat) = self.seat_mut(player_id) {
             let old = seat.conn.replace(conn);
-            let was_connected = old.is_some();
-            self.reconnect(phase, player_id, was_connected);
+            self.cancel_grace(player_id);
+            self.welcome(phase, player_id);
+            if old.is_none() {
+                let seat = self.seat_idx(player_id).expect("seated");
+                let event = ServerEvent::Connection { seat, connected: true, grace_until: None };
+                self.broadcast_except(&event, Some(player_id));
+            }
             old
         } else if matches!(phase, Phase::Lobby) && self.seated_count() < 2 {
             lobby::join(self, player_id, username, conn);
+            self.welcome(phase, player_id);
             None
         } else if self.spectators.contains_key(&player_id) || self.can_spectate() {
-            self.spectators.insert(player_id, conn)
+            let old = self.spectators.insert(player_id, conn);
+            self.welcome(phase, player_id);
+            old
         } else {
             warn!("{:?} can't join: no seat and no room to watch", player_id);
             let _ = conn.tx.try_send(ServerMsg::Close { code: close_code::ROOM_FULL, reason: "Room is full" });
@@ -363,42 +429,8 @@ impl Room {
         seat.conn = None;
         // The turn clock keeps running: a disconnected player's turns time out as usual.
 
-        let grace = grace_seconds(phase);
-        self.broadcast(&ServerEvent::PlayerDisconnected {
-            player_id,
-            player_idx: idx,
-            grace_period_seconds: grace,
-        });
-        self.start_grace(player_id, grace);
-    }
-
-    /// A seated player has a new socket: send it the room's state. The others only hear
-    /// about it if the player had been disconnected, not when a new tab took over.
-    fn reconnect(&mut self, phase: &Phase, player_id: PlayerId, was_connected: bool) {
-        self.cancel_grace(player_id);
-        let Some(idx) = self.seat_idx(player_id) else { return };
-
-        let (snapshot, turn_seconds_remaining) = match phase {
-            Phase::Lobby | Phase::Countdown(_) => (
-                Some(build_lobby_full_state(self.game_id.clone(), player_id, idx, &self.seats)),
-                Seconds(0),
-            ),
-            Phase::Playing(playing) => (
-                build_full_state(&playing.game, player_id, idx, playing.turn_seconds_remaining()),
-                playing.turn_seconds_remaining(),
-            ),
-            Phase::Over(over) => (
-                Some(build_game_over_full_state(player_id, idx, over.winner_id, over.winner_idx, over.reason.clone())),
-                Seconds(0),
-            ),
-        };
-
-        if let Some(event) = snapshot {
-            self.send_to(player_id, event);
-        }
-        if !was_connected {
-            self.broadcast(&ServerEvent::PlayerReconnected { player_id, player_idx: idx, turn_seconds_remaining });
-        }
+        let deadline = self.start_grace(player_id, grace_seconds(phase));
+        self.broadcast(&ServerEvent::Connection { seat: idx, connected: false, grace_until: Some(unix_ms(deadline)) });
     }
 
     fn leave(&mut self, phase: &mut Phase, player_id: PlayerId, reason: LeaveReason) -> Option<Phase> {
@@ -417,7 +449,7 @@ impl Room {
 
         match phase {
             Phase::Lobby | Phase::Countdown(_) => {
-                self.broadcast(&ServerEvent::PlayerLeft { player_id, player_idx: idx });
+                self.broadcast(&ServerEvent::PlayerLeft { seat: idx });
                 if self.is_empty() {
                     self.shutdown("Everyone left");
                 }

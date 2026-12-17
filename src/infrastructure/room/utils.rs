@@ -1,41 +1,16 @@
-use log::{debug, warn};
+use log::debug;
 
 use crate::{
     core::{
-        game::{actions::{Action, MoveSuccess}, board::PlayerBoard, state::{GameState, Seconds}}, player::{PlayerId, PlayerIdx}
+        game::{actions::{Action, MoveSuccess}, state::{GameState, Seconds}}, player::{PlayerId, PlayerIdx}
     }, infrastructure::{
-        full_state::build_full_state, room::{room_phase::PlayingState, state::Room}, server_event::ServerEvent, views::PersonalPileView
+        room::{room_phase::PlayingState, state::Room}, server_event::ServerEvent, views::personal_pile_view
     }
 };
 
-// repeated const in full_state.rs
-const PERSONAL_PREVIEW_SIZE: usize = 7;
-
-fn personal_pile_view(board: &PlayerBoard) -> PersonalPileView {
-    PersonalPileView {
-        count: board.personal.len(),
-        top: board.personal_top().cloned(),
-        colors: board
-            .personal
-            .iter()
-            .rev()
-            .skip(1)
-            .take(PERSONAL_PREVIEW_SIZE)
-            .map(|card| card.deck)
-            .collect(),
-    }
-}
-
-pub fn send_full_state(room: &Room, playing: &PlayingState) {
-    for (i, seat) in room.seats.iter().enumerate() {
-        let Some(seat) = seat else { continue };
-        let snapshot = build_full_state(&playing.game, seat.player_id, PlayerIdx(i), playing.turn_seconds_remaining());
-        if let Some(event) = snapshot {
-            room.send_to(seat.player_id, event);
-        } else {
-            warn!("build_full_state returned None for player {:?}", seat.player_id);
-        }
-    }
+/// Sends everyone the whole game as they see it, spectators included.
+pub fn send_sync(room: &Room, playing: &PlayingState) {
+    room.send_views(|seat| ServerEvent::Sync { game: playing.view(seat) });
 }
 
 pub fn process_action(

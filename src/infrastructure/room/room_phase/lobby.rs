@@ -6,7 +6,8 @@ use crate::{
     core::player::{PlayerId, PlayerIdx},
     infrastructure::{
         error::ErrorCode,
-        message::{ReplyError, ServerMsg},
+        clock::unix_ms,
+        message::ReplyError,
         room::{seat::{Conn, Seat}, state::Room},
         server_event::ServerEvent,
     },
@@ -14,39 +15,19 @@ use crate::{
 
 use super::{Phase, playing};
 
-const START_COUNTDOWN_SECONDS: u8 = 3;
+const START_COUNTDOWN: Duration = Duration::from_secs(3);
 
-/// The start countdown: "starting in 3, 2, 1", one second apart, then the game starts.
+/// Both players are ready; the game starts at `starts_at` unless one leaves first.
 pub struct Countdown {
-    /// Seconds still to announce; at 0 the game starts.
-    pub remaining: u8,
-    pub next_tick: Instant,
+    pub starts_at: Instant,
 }
 
-/// Seats a newcomer in the first free seat. The caller checked that one is free.
+/// Seats a newcomer in the first free seat and tells the others. The caller checked that a
+/// seat is free, and sends the newcomer their `welcome`.
 pub fn join(room: &mut Room, player_id: PlayerId, username: String, conn: Conn) {
-    let joined_before = room.seated_count();
-
-    // Tell the newcomer who is already seated.
-    for (i, seat) in room.seats.iter().enumerate() {
-        if let Some(seat) = seat {
-            let _ = conn.tx.try_send(ServerMsg::event(ServerEvent::PlayerJoined {
-                player_id: seat.player_id,
-                player_idx: PlayerIdx(i),
-                username: seat.username.clone(),
-            }));
-        }
-    }
-
     let free = room.seats.iter().position(Option::is_none).expect("fewer than 2 seated");
     room.seats[free] = Some(Seat { player_id, username: username.clone(), conn: Some(conn), ready: false });
-
-    // Then announce the new player to everyone, including themselves.
-    room.broadcast(&ServerEvent::PlayerJoined { player_id, player_idx: PlayerIdx(free), username });
-
-    if joined_before == 0 {
-        room.broadcast(&ServerEvent::WaitingForPlayer { game_id: room.game_id.clone() });
-    }
+    room.broadcast_except(&ServerEvent::PlayerJoined { seat: PlayerIdx(free), name: username }, Some(player_id));
 }
 
 pub fn ready(room: &mut Room, phase: &Phase, player_id: PlayerId) -> Result<Option<Phase>, ReplyError> {
@@ -61,29 +42,16 @@ pub fn ready(room: &mut Room, phase: &Phase, player_id: PlayerId) -> Result<Opti
         }
     }
     seat.ready = true;
-    room.broadcast(&ServerEvent::PlayerReady { player_id });
+    let seat = room.seat_idx(player_id).expect("seated");
+    room.broadcast(&ServerEvent::PlayerReady { seat });
 
     if !all_ready(room) {
         return Ok(None);
     }
 
-    // Announce "3" straight away; the rest follow one second apart.
-    room.broadcast(&ServerEvent::GameStarting { seconds_remaining: START_COUNTDOWN_SECONDS });
-    Ok(Some(Phase::Countdown(Countdown {
-        remaining: START_COUNTDOWN_SECONDS - 1,
-        next_tick: Instant::now() + Duration::from_secs(1),
-    })))
-}
-
-/// A countdown second has passed: announce it, or start the game after the last one.
-pub fn tick(room: &mut Room, countdown: &mut Countdown) -> Option<Phase> {
-    if countdown.remaining == 0 {
-        return start(room);
-    }
-    room.broadcast(&ServerEvent::GameStarting { seconds_remaining: countdown.remaining });
-    countdown.remaining -= 1;
-    countdown.next_tick += Duration::from_secs(1);
-    None
+    let starts_at = Instant::now() + START_COUNTDOWN;
+    room.broadcast(&ServerEvent::Countdown { starts_at: unix_ms(starts_at) });
+    Ok(Some(Phase::Countdown(Countdown { starts_at })))
 }
 
 /// The countdown finished: start the game if both players are still seated and ready.

@@ -10,7 +10,8 @@ use crate::core::player::{PlayerId, PlayerIdx};
 use crate::infrastructure::error::ErrorCode;
 use crate::infrastructure::message::ReplyError;
 use crate::infrastructure::room::state::{LeaveReason, Room};
-use crate::infrastructure::room::utils::{process_action, send_full_state};
+use crate::infrastructure::room::utils::{process_action, send_sync};
+use crate::infrastructure::views::{GameView, game_view};
 use crate::infrastructure::server_event::ServerEvent;
 
 use super::{OverState, Phase};
@@ -32,6 +33,11 @@ impl PlayingState {
         Seconds((left.as_millis() as u64).div_ceil(1000))
     }
 
+    /// The game as the player in `viewer`'s seat sees it, or a spectator for `None`.
+    pub fn view(&self, viewer: Option<PlayerIdx>) -> GameView {
+        game_view(&self.game, viewer, self.turn_seconds_remaining())
+    }
+
     fn start_turn(&mut self, turn_seconds: Seconds) {
         self.turn_deadline = Instant::now() + Duration::from_secs(turn_seconds.0);
     }
@@ -51,18 +57,9 @@ pub fn start(room: &mut Room) -> PlayingState {
         }
     }
 
-    let starter_idx = game.current_turn();
-    let starter_id = room.player_at(starter_idx).expect("Starter not found in seats");
-
     let mut playing = PlayingState { game, turn_deadline: Instant::now() };
     playing.start_turn(room.turn_seconds);
-
-    send_full_state(room, &playing);
-    room.broadcast(&ServerEvent::GameStarted {
-        current_player_id: starter_id,
-        current_player_idx: starter_idx,
-        turn_seconds: room.turn_seconds,
-    });
+    room.send_views(|seat| ServerEvent::GameStarted { game: playing.view(seat) });
 
     playing
 }
@@ -132,9 +129,8 @@ pub fn action(
     );
 
     if let MoveSuccess::GameWon { winner_idx } = success {
-        let winner_id = room.player_at(winner_idx).expect("Winner not found in seats");
-        info!("Game won by player {:?} ({:?}) in room {}", winner_id, winner_idx, room.game_id);
-        return Ok(Some(Phase::Over(OverState::new(room, winner_id, winner_idx, "All cards cleared".into()))));
+        info!("Game won by seat {:?} in room {}", winner_idx, room.game_id);
+        return Ok(Some(Phase::Over(OverState::new(room, winner_idx, "All cards cleared".into()))));
     }
 
     if success.turn_ended() {
@@ -152,7 +148,7 @@ pub fn action(
             timed_out_player_id: None,
             timed_out_player_idx: None,
         });
-        send_full_state(room, playing);
+        send_sync(room, playing);
     }
 
     Ok(None)
@@ -178,7 +174,7 @@ pub fn timeout(room: &mut Room, playing: &mut PlayingState) -> Option<Phase> {
         timed_out_player_idx: Some(timed_out_idx),
     });
 
-    send_full_state(room, playing);
+    send_sync(room, playing);
 
     None
 }
@@ -191,18 +187,18 @@ pub fn on_leave(
     reason: LeaveReason,
 ) -> Option<Phase> {
     let winner_idx = PlayerIdx(1 - leaving_idx.as_usize());
-    let Some(winner_id) = room.player_at(winner_idx) else {
+    if room.player_at(winner_idx).is_none() {
         warn!("Player {:?} left but no opponent exists", player_id);
         return None;
-    };
+    }
 
     let reason = match reason {
         LeaveReason::Left => {
-            room.broadcast(&ServerEvent::PlayerLeft { player_id, player_idx: leaving_idx });
+            room.broadcast(&ServerEvent::PlayerLeft { seat: leaving_idx });
             "Opponent left the game"
         }
         LeaveReason::TimedOut => "Opponent did not reconnect in time",
     };
 
-    Some(Phase::Over(OverState::new(room, winner_id, winner_idx, reason.into())))
+    Some(Phase::Over(OverState::new(room, winner_idx, reason.into())))
 }

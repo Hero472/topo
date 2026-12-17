@@ -8,7 +8,6 @@ use crate::{
 use super::{Phase, playing};
 
 pub struct OverState {
-    pub winner_id: PlayerId,
     pub winner_idx: PlayerIdx,
     pub reason: String,
     /// Players that have requested a rematch.
@@ -17,9 +16,9 @@ pub struct OverState {
 
 impl OverState {
     /// Announces the result to everyone in the room.
-    pub fn new(room: &Room, winner_id: PlayerId, winner_idx: PlayerIdx, reason: String) -> Self {
-        room.broadcast(&ServerEvent::GameOver { winner_id, winner_idx, reason: reason.clone() });
-        Self { winner_id, winner_idx, reason, play_again: HashSet::new() }
+    pub fn new(room: &Room, winner_idx: PlayerIdx, reason: String) -> Self {
+        room.broadcast(&ServerEvent::GameOver { winner: winner_idx, reason: reason.clone() });
+        Self { winner_idx, reason, play_again: HashSet::new() }
     }
 }
 
@@ -29,7 +28,8 @@ pub fn play_again(room: &mut Room, over: &mut OverState, player_id: PlayerId) ->
         return Err(ReplyError::new(ErrorCode::NotAPlayer, "Only seated players can ask for a rematch"));
     }
     if over.play_again.insert(player_id) {
-        room.broadcast(&ServerEvent::PlayAgainRequested { player_id });
+        let seat = room.seat_idx(player_id).expect("seated");
+        room.broadcast(&ServerEvent::RematchRequested { seat });
     }
 
     let all_agreed = room
@@ -49,5 +49,5 @@ pub fn on_leave(room: &mut Room, over: &mut OverState, player_id: PlayerId, play
         room.shutdown("Both players left"); // Nothing left to watch either
         return;
     }
-    room.broadcast(&ServerEvent::PlayerLeft { player_id, player_idx });
+    room.broadcast(&ServerEvent::PlayerLeft { seat: player_idx });
 }

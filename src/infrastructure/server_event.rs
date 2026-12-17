@@ -2,55 +2,62 @@ use serde::Serialize;
 
 use crate::{
     core::{
-        game::{card::Card, deck::DeckColor, scale::Scale, state::Seconds}, game_id::GameId, game_index::{ScaleIdx, StackIdx}, player::{PlayerId, PlayerIdx}
-    }, infrastructure::{
-        views::{PersonalPileView, PlayerBoardView}
-    }
+        game::{card::Card, state::Seconds},
+        game_index::{ScaleIdx, StackIdx},
+        player::{PlayerId, PlayerIdx},
+    },
+    infrastructure::{
+        clock::UnixMs,
+        views::{GameView, PersonalPileView, RoomView, You},
+    },
 };
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ServerEvent {
-    // ── Lobby ──
-    PlayerJoined {
-        player_id: PlayerId,
-        player_idx: PlayerIdx,
-        username: String 
+    // ── Room ──
+    /// The first message on every socket: who you are and everything you may see.
+    Welcome {
+        protocol: u32,
+        /// The server's clock, to compare every other time with.
+        server_now: UnixMs,
+        you: You,
+        room: RoomView,
     },
-    PlayerLeft {
-        player_id: PlayerId,
-        player_idx: PlayerIdx 
+    PlayerJoined { seat: PlayerIdx, name: String },
+    PlayerLeft { seat: PlayerIdx },
+    PlayerReady { seat: PlayerIdx },
+    /// A seated player's socket dropped or came back.
+    Connection {
+        seat: PlayerIdx,
+        connected: bool,
+        /// When a disconnected player loses the seat.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        grace_until: Option<UnixMs>,
     },
+    /// Both players are ready; the game starts at `starts_at`.
+    Countdown { starts_at: UnixMs },
+    GameStarted { game: GameView },
+    /// The whole game again, as this viewer sees it, after every turn.
+    Sync { game: GameView },
+    GameOver { winner: PlayerIdx, reason: String },
+    RematchRequested { seat: PlayerIdx },
 
-    PlayerReady { player_id: PlayerId },
-
-    WaitingForPlayer {
-        game_id: GameId,
-    },
-
-    // ── Game lifecycle ──
-    GameStarted {
-        current_player_id: PlayerId,
-        current_player_idx: PlayerIdx,
-        turn_seconds: Seconds,
-    },
-
-    // ── Private: drawn cards (only to the player who drew) ──
+    // ── Game moves ──
+    /// Private: the cards the player drew.
     HandRefill {
         player_id: PlayerId,
         player_idx: PlayerIdx,
         cards: Vec<Card>,
         turn_seconds_remaining: Seconds,
     },
-
-    // ── Public: When personal is used needs to show the next ──
+    /// Public: the personal pile changed and its next card shows.
     PersonalPileUpdated {
         player_id: PlayerId,
         player_idx: PlayerIdx,
         personal_view: PersonalPileView,
     },
-
-    // ── Public: a card was placed onto a scale ──
+    /// Public: a card was placed onto a scale.
     CardPlayedOnScale {
         player_id: PlayerId,
         player_idx: PlayerIdx,
@@ -59,8 +66,7 @@ pub enum ServerEvent {
         completed: bool,
         turn_seconds_remaining: Seconds,
     },
-
-    // ── Public: a card was placed onto a side stack ──
+    /// Public: a card was placed onto a side stack.
     CardPlacedOnSide {
         player_id: PlayerId,
         player_idx: PlayerIdx,
@@ -68,19 +74,12 @@ pub enum ServerEvent {
         stack_idx: StackIdx,
         turn_seconds_remaining: Seconds,
     },
-
-    // ── Public: scale completion notice ──
     ScaleCompleted {
         scale_idx: ScaleIdx,
         by_player_id: PlayerId,
         by_player_idx: PlayerIdx,
     },
-
-    GameStarting {
-        seconds_remaining: u8,
-    },
-
-    // ── Private: opponent’s visible state changed ──
+    /// To the opponent: the acting player's visible state changed.
     OpponentUpdate {
         player_id: PlayerId,
         player_idx: PlayerIdx,
@@ -90,8 +89,6 @@ pub enum ServerEvent {
         side: [Vec<Card>; 4],
         turn_seconds_remaining: Seconds,
     },
-
-    // ── Turn ended ──
     TurnEnded {
         next_player_id: PlayerId,
         next_player_idx: PlayerIdx,
@@ -99,84 +96,4 @@ pub enum ServerEvent {
         timed_out_player_id: Option<PlayerId>,
         timed_out_player_idx: Option<PlayerIdx>,
     },
-
-    // ── Game over ──
-    GameOver {
-        winner_id: PlayerId,
-        winner_idx: PlayerIdx,
-        reason: String,
-    },
-
-    // ── Full state sync (join/reconnect) ──
-    FullState {
-        #[serde(flatten)]
-        state: FullState,
-    },
-
-    PlayerDisconnected {
-        player_id: PlayerId,
-        player_idx: PlayerIdx,
-        grace_period_seconds: u64
-    },
-
-    PlayerReconnected {
-        player_id: PlayerId,
-        player_idx: PlayerIdx,
-        turn_seconds_remaining: Seconds,
-    },
-
-    PlayAgain { player_id: PlayerId },
-
-    PlayAgainRequested { player_id: PlayerId },
-}
-
-#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
-pub struct FullState {
-    pub player_id: PlayerId,
-    pub player_idx: PlayerIdx,
-    
-    #[serde(flatten)]
-    pub snapshot: RoomSnapshot,
-}
-
-#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
-#[serde(tag = "phase", rename_all = "snake_case")]
-pub enum RoomSnapshot {
-    Lobby {
-        game_id: GameId,
-        players: Vec<LobbyPlayerView>,
-    },
-    Playing {
-        your_board: PlayerBoardView,
-        your_turn: bool,
-        opponent: OpponentView,
-        scales: Vec<Option<Scale>>,
-        dealer_preview: Vec<DeckColor>,
-        dealer_count: usize,
-        turn_seconds_remaining: Seconds,
-    },
-    GameOver {
-        winner_id: PlayerId,
-        winner_idx: PlayerIdx,
-        reason: String,
-    },
-}
-
-#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
-pub struct LobbyPlayerView {
-    pub player_id: PlayerId,
-    pub player_idx: PlayerIdx,
-    pub username: String,
-    pub is_ready: bool,
-    pub is_disconnected: bool, 
-}
-
-#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
-pub struct OpponentView {
-    pub player_idx: PlayerIdx,
-    pub username: String,
-    pub hand: Vec<Card>,
-    pub personal_count: usize,
-    pub personal_top: Option<Card>,
-    pub side: [Vec<Card>; 4],
 }
