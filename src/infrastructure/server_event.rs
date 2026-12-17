@@ -1,7 +1,7 @@
 use serde::Serialize;
 
 use crate::{
-    core::{game_index::ScaleIdx, player::PlayerIdx},
+    core::{game_index::ScaleIdx, player::{PlayerId, PlayerIdx}},
     infrastructure::{
         clock::UnixMs,
         views::{CardView, DealerView, GameView, PersonalPileView, RoomView, You, Zone},
@@ -36,6 +36,10 @@ pub enum ServerEvent {
     GameStarted { game: GameView },
     GameOver { winner: PlayerIdx, reason: String },
     RematchRequested { seat: PlayerIdx },
+    /// To the seated player: a spectator asks for the free seat.
+    SeatRequested { player_id: PlayerId, name: String },
+    /// To the spectator who asked: the seated player said no.
+    SeatRequestDeclined,
 
     // ── Game ──
     /// One card moved. A card dealt into a hand is face up only for that hand's owner.

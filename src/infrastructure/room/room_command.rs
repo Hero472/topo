@@ -12,6 +12,10 @@ pub enum LobbyAction {
     Leave,
     /// Send me the whole room again (a new `welcome`), e.g. after the client got confused.
     Resync,
+    /// A spectator asks for the free seat.
+    RequestSeat,
+    /// The seated player lets a spectator take the free seat, or not.
+    AnswerSeatRequest { player_id: PlayerId, accept: bool },
 }
 
 /// Anything a client may ask of its room. Each one gets exactly one reply.

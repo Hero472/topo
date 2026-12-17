@@ -36,3 +36,10 @@ pub struct Seat {
     pub conn: Option<Conn>,
     pub ready: bool,
 }
+
+/// Someone watching without a seat.
+#[derive(Debug)]
+pub struct Watcher {
+    pub name: String,
+    pub conn: Conn,
+}

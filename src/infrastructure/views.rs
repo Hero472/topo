@@ -26,8 +26,17 @@ pub struct RoomView {
     pub settings: SettingsView,
     pub seats: [Option<SeatView>; 2],
     pub spectators: usize,
+    /// Spectators asking for the free seat. Only shown to seated players.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub seat_requests: Vec<SeatRequestView>,
     #[serde(flatten)]
     pub phase: PhaseView,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct SeatRequestView {
+    pub player_id: PlayerId,
+    pub name: String,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]

@@ -14,13 +14,14 @@ use crate::infrastructure::{
     error::ErrorCode,
     message::{PROTOCOL_VERSION, ReplyError, ReqId, ServerMsg, close_code},
     server_event::ServerEvent,
-    views::{PhaseView, RoomView, SeatView, SettingsView, You},
+    views::{PhaseView, RoomView, SeatRequestView, SeatView, SettingsView, You},
 };
 
 use super::{
     room_command::{LobbyAction, Request, RoomCommand},
     room_phase::{Phase, lobby, over, playing},
-    seat::{Conn, ConnId, JoinStatus, Seat},
+    seat::{Conn, ConnId, JoinStatus, Seat, Watcher},
+    seat_requests,
 };
 
 /// Most connections without a seat a room accepts.
@@ -48,7 +49,9 @@ pub struct Room {
     /// Seat `i` holds the player with `PlayerIdx(i)`.
     pub seats: [Option<Seat>; 2],
     /// Connections without a seat.
-    pub spectators: HashMap<PlayerId, Conn>,
+    pub spectators: HashMap<PlayerId, Watcher>,
+    /// Spectators asking for the free seat, oldest first. The seated player decides.
+    pub seat_requests: Vec<PlayerId>,
     /// Seed for the next game, if one was set (tests). Otherwise a random seed is used.
     pub seed: Option<Seed>,
     pub cmd_tx: mpsc::UnboundedSender<RoomCommand>,
@@ -71,6 +74,7 @@ impl Room {
             allow_spectators,
             seats: [None, None],
             spectators: HashMap::new(),
+            seat_requests: Vec::new(),
             seed: None,
             cmd_tx,
             grace_deadlines: HashMap::new(),
@@ -103,6 +107,12 @@ impl Room {
         self.seats.iter().flatten().count()
     }
 
+    /// Removes a spectator and any seat request of theirs.
+    pub fn remove_spectator(&mut self, player_id: PlayerId) -> Option<Watcher> {
+        self.seat_requests.retain(|&id| id != player_id);
+        self.spectators.remove(&player_id)
+    }
+
     fn is_empty(&self) -> bool {
         self.seated_count() == 0 && self.spectators.is_empty()
     }
@@ -120,7 +130,7 @@ impl Room {
             let seat = seat.as_ref()?;
             Some((seat.player_id, Some(PlayerIdx(i)), seat.conn.as_ref()?))
         });
-        let watching = self.spectators.iter().map(|(&id, conn)| (id, None, conn));
+        let watching = self.spectators.iter().map(|(&id, watcher)| (id, None, &watcher.conn));
         seated.chain(watching)
     }
 
@@ -168,12 +178,21 @@ impl Room {
             settings: SettingsView { turn_seconds: self.turn_seconds, allow_spectators: self.allow_spectators },
             seats,
             spectators: self.spectators.len(),
+            // Only the seated player decides, so only they see who is asking.
+            seat_requests: if viewer.is_some() { self.seat_request_views() } else { vec![] },
             phase,
         }
     }
 
+    pub fn seat_request_views(&self) -> Vec<SeatRequestView> {
+        self.seat_requests
+            .iter()
+            .filter_map(|id| self.spectators.get(id).map(|w| SeatRequestView { player_id: *id, name: w.name.clone() }))
+            .collect()
+    }
+
     /// The first message on a new socket: who the player is and the room as they see it.
-    fn welcome(&self, phase: &Phase, player_id: PlayerId) {
+    pub fn welcome(&self, phase: &Phase, player_id: PlayerId) {
         let seat = self.seat_idx(player_id);
         self.send_to(player_id, ServerEvent::Welcome {
             protocol: PROTOCOL_VERSION,
@@ -198,7 +217,7 @@ impl Room {
         let conn = self
             .seat(player_id)
             .and_then(|s| s.conn.as_ref())
-            .or_else(|| self.spectators.get(&player_id));
+            .or_else(|| self.spectators.get(&player_id).map(|watcher| &watcher.conn));
         match conn {
             Some(conn) => self.deliver(player_id, conn, msg),
             None => warn!("Cannot send to {:?}: not connected", player_id),
@@ -351,6 +370,10 @@ impl Room {
                 Ok(None)
             }
             Request::Lobby(LobbyAction::PlayerReady) => lobby::ready(self, phase, player_id),
+            Request::Lobby(LobbyAction::RequestSeat) => seat_requests::request(self, phase, player_id),
+            Request::Lobby(LobbyAction::AnswerSeatRequest { player_id: requester, accept }) => {
+                seat_requests::answer(self, phase, player_id, requester, accept)
+            }
             Request::Lobby(LobbyAction::PlayAgain) => match phase {
                 Phase::Over(over) => over::play_again(self, over, player_id),
                 _ => Err(ReplyError::new(ErrorCode::WrongPhase, "The game is not over")),
@@ -393,9 +416,9 @@ impl Room {
             self.welcome(phase, player_id);
             None
         } else if self.spectators.contains_key(&player_id) || self.can_spectate() {
-            let old = self.spectators.insert(player_id, conn);
+            let old = self.spectators.insert(player_id, Watcher { name: username, conn });
             self.welcome(phase, player_id);
-            old
+            old.map(|watcher| watcher.conn)
         } else {
             warn!("{:?} can't join: no seat and no room to watch", player_id);
             let _ = conn.tx.try_send(ServerMsg::Close { code: close_code::ROOM_FULL, reason: "Room is full" });
@@ -419,8 +442,8 @@ impl Room {
     }
 
     fn network_disconnect(&mut self, phase: &Phase, player_id: PlayerId, conn_id: ConnId) {
-        if self.spectators.get(&player_id).is_some_and(|conn| conn.id == conn_id) {
-            self.spectators.remove(&player_id);
+        if self.spectators.get(&player_id).is_some_and(|watcher| watcher.conn.id == conn_id) {
+            self.remove_spectator(player_id);
             return;
         }
 
@@ -438,7 +461,7 @@ impl Room {
     }
 
     fn leave(&mut self, phase: &mut Phase, player_id: PlayerId, reason: LeaveReason) -> Option<Phase> {
-        if self.spectators.remove(&player_id).is_some() {
+        if self.remove_spectator(player_id).is_some() {
             if self.is_empty() {
                 self.shutdown("Everyone left");
             }

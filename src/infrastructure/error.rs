@@ -11,6 +11,12 @@ pub enum ErrorCode {
     GameOver,
     /// The request does not fit the room's current phase, like "ready" during a game.
     WrongPhase,
+    /// There is no free seat to take.
+    NoFreeSeat,
+    /// Only spectators can ask for a seat.
+    AlreadySeated,
+    /// No such seat request is waiting.
+    NoSeatRequest,
     /// The message could not be read.
     BadMessage,
     /// The room is gone; the socket is about to close.

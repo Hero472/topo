@@ -4,6 +4,7 @@ pub mod room_actor;
 pub mod room_registry;
 pub mod room_phase;
 pub mod seat;
+pub mod seat_requests;
 pub mod state;
 pub mod moves;
 
