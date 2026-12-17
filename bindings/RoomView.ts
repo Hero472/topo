@@ -23,6 +23,10 @@ seat_requests: Array<SeatRequestView>,
  */
 invite_key?: string, 
 /**
+ * Who is watching, shown only to the host (so they can remove someone).
+ */
+watchers: Array<SeatRequestView>, 
+/**
  * Recent chat lines this viewer may see, oldest first.
  */
 chat: Array<ChatLine>, } & ({ "phase": "lobby" } | { "phase": "countdown", starts_at: number, } | { "phase": "playing", game: GameView, } | { "phase": "over", winner: PlayerIdx, reason: string, rematch: [boolean, boolean], });

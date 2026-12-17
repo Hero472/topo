@@ -59,7 +59,7 @@ WS   /ws/{invite_code}?token=…&v=1&username=…&key=…
 | 4003 | Opened in another tab | stop; don't reconnect |
 | 4004 | Wrong protocol version | reload the page |
 | 4005 | The room is full | go back to the menu |
-| 4006 | The host did not let you in | go back to the menu; don't reconnect |
+| 4006 | The host did not let you in, or removed you | go back to the menu; don't reconnect |
 | other | The connection dropped | reconnect with backoff |
 
 ## Server → client
@@ -84,7 +84,8 @@ clock, which may be wrong.
 `welcome { protocol, server_now, you: { player_id, seat }, room }` is the whole room as you
 may see it: settings, `host` (the seat that may change them), seats, spectator count, recent chat, and the phase (`lobby`,
 `countdown`, `playing` with the game, or `over`). A seated player also sees pending
-`seat_requests`, and the host sees `invite_key`.
+`seat_requests`, and the host sees `invite_key` and `watchers` (who is watching, with their
+`player_id`). Every seat shows its `player_id`.
 
 Hidden cards are hidden here and in every event: you see your own hand, everyone else
 sees card backs, `{ "deck": "red" }`. A face-up card is `{ "suit", "value", "deck" }`.
@@ -142,6 +143,7 @@ read is answered at once, possibly before an earlier request's reply.
 | `request_seat` | spectator | when a seat is free between games |
 | `answer_seat_request {player_id, accept}` | seated | also answers someone knocking |
 | `new_invite_link` | the host | replaces the invite link |
+| `remove {player_id}` | the host | a spectator, someone knocking, or the other player between games |
 | `update_settings {settings}` | the host, in the lobby or after the game | send every field: one left out goes back to its default |
 | `chat {text}` | anyone | at most 200 characters; `chat_disabled` if the room has chat off |
 | `react {reaction}` | anyone | `hello`, `good_game`, `well_played`, `thanks`, `oops`, `wow`, `thinking`, `laugh` |
@@ -161,6 +163,8 @@ Error codes in a failed reply: `not_your_turn`, `invalid_move`, `card_not_found`
 - **Seats:** a spectator takes a free seat only if the seated player accepts. With nobody
   seated, the seat is theirs at once. In a private lobby, a newcomer needs the invite link,
   or the host's yes after knocking; the room's creator never knocks.
+- **Removing:** whoever the host removes is closed with 4006 and can't come back with
+  the same session. A removed player's seat frees as if they had left.
 - **Disconnects:** a player who drops keeps the seat for the grace period (10 minutes in
   the lobby, 2 during a game, 5 after it). The turn clock does not stop for them.
 - **Limits:** 10 messages a second (20 at once), 4 KB per message. A socket that stops

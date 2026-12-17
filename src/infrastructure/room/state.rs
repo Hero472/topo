@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
 use log::{debug, info, warn};
@@ -22,6 +22,7 @@ use super::{
     room_phase::{Phase, lobby, over, playing},
     seat::{Conn, ConnId, JoinStatus, Seat, Watcher},
     listing,
+    removal,
     seat_requests,
     settings::{self, RoomSettings, Visibility},
     chat::{self, Chat},
@@ -62,6 +63,8 @@ pub struct Room {
     /// The invite link's secret. It seats its holder in a private lobby without knocking,
     /// once: it changes when used.
     invite_key: String,
+    /// Sessions the host removed. They can't come back.
+    pub removed: HashSet<PlayerId>,
     pub chat: Chat,
     /// Seed for the next game, if one was set (tests). Otherwise a random seed is used.
     pub seed: Option<Seed>,
@@ -88,6 +91,7 @@ impl Room {
             knocking: HashMap::new(),
             seat_requests: Vec::new(),
             invite_key: invite_code::invite_key(),
+            removed: HashSet::new(),
             chat: Chat::default(),
             seed: None,
             cmd_tx,
@@ -231,6 +235,7 @@ impl Room {
     pub fn view(&self, phase: &Phase, viewer: Option<PlayerIdx>) -> RoomView {
         let seats = self.seats.each_ref().map(|seat| {
             seat.as_ref().map(|s| SeatView {
+                player_id: s.player_id,
                 name: s.username.clone(),
                 ready: s.ready,
                 connected: s.conn.is_some(),
@@ -255,6 +260,7 @@ impl Room {
             // Only the seated player decides, so only they see who is asking.
             seat_requests: if viewer.is_some() { self.seat_request_views() } else { vec![] },
             invite_key: (viewer.is_some() && viewer == self.host()).then(|| self.invite_key.clone()),
+            watchers: if viewer.is_some() && viewer == self.host() { self.watcher_views() } else { vec![] },
             chat: if self.settings.chat { self.chat.history_for(viewer.is_none()) } else { vec![] },
             phase,
         }
@@ -265,6 +271,11 @@ impl Room {
             .iter()
             .filter_map(|&id| self.visitor(id).map(|w| SeatRequestView { player_id: id, name: w.name.clone() }))
             .collect()
+    }
+
+    /// Who is watching, for the host to remove someone.
+    fn watcher_views(&self) -> Vec<SeatRequestView> {
+        self.spectators.iter().map(|(&player_id, w)| SeatRequestView { player_id, name: w.name.clone() }).collect()
     }
 
     /// The first message on a new socket: who the player is and the room as they see it.
@@ -443,7 +454,6 @@ impl Room {
                 // Answered first: once gone, the player has no socket here to answer on.
                 self.reply(player_id, req_id, Ok(()));
                 self.send_msg(player_id, ServerMsg::Close { code: close_code::LEFT, reason: "Left the room" });
-                self.cancel_grace(player_id);
                 return self.leave(phase, player_id, LeaveReason::Left);
             }
             Request::Lobby(LobbyAction::Resync) => {
@@ -459,6 +469,7 @@ impl Room {
                 Ok(None)
             }
             Request::Lobby(LobbyAction::NewInviteLink) => Err(ReplyError::new(ErrorCode::NotHost, "Only the host can make a new link")),
+            Request::Lobby(LobbyAction::Remove { player_id: target }) => removal::remove(self, phase, player_id, target),
             Request::Lobby(LobbyAction::RequestSeat) => seat_requests::request(self, phase, player_id),
             Request::Lobby(LobbyAction::AnswerSeatRequest { player_id: requester, accept }) => {
                 seat_requests::answer(self, phase, player_id, requester, accept)
@@ -490,6 +501,10 @@ impl Room {
     /// Every socket starts with a `welcome`. The others hear of a returning player
     /// only if they had been disconnected, not when a new tab took over.
     fn attach(&mut self, phase: &Phase, player_id: PlayerId, username: String, key: Option<&str>, conn: Conn) {
+        if self.removed.contains(&player_id) {
+            let _ = conn.tx.try_send(ServerMsg::Close { code: close_code::TURNED_AWAY, reason: "The host removed you" });
+            return;
+        }
         let replaced = if let Some(seat) = self.seat_mut(player_id) {
             let old = seat.conn.replace(conn);
             self.cancel_grace(player_id);
@@ -555,7 +570,8 @@ impl Room {
         self.broadcast(&ServerEvent::Connection { seat: idx, connected: false, grace_until: Some(unix_ms(deadline)) });
     }
 
-    fn leave(&mut self, phase: &mut Phase, player_id: PlayerId, reason: LeaveReason) -> Option<Phase> {
+    pub(super) fn leave(&mut self, phase: &mut Phase, player_id: PlayerId, reason: LeaveReason) -> Option<Phase> {
+        self.cancel_grace(player_id);
         let watching = self.spectators.contains_key(&player_id);
         if self.remove_visitor(player_id).is_some() {
             // A knocking visitor never kept the room open, so their leaving closes nothing.

@@ -47,18 +47,19 @@ fn game() -> GameState {
     game
 }
 
-fn seat(name: &str) -> Option<SeatView> {
-    Some(SeatView { name: name.into(), ready: true, connected: true, grace_until: None })
+fn seat(n: u128, name: &str) -> Option<SeatView> {
+    Some(SeatView { player_id: player_id(n), name: name.into(), ready: true, connected: true, grace_until: None })
 }
 
 fn room(phase: PhaseView) -> Box<RoomView> {
     Box::new(RoomView {
         settings: RoomSettings { allow_spectators: true, ..RoomSettings::default() },
         host: Some(ALICE),
-        seats: [seat("Alice"), seat("Bob")],
+        seats: [seat(1, "Alice"), seat(2, "Bob")],
         spectators: 1,
         seat_requests: vec![],
         invite_key: None,
+        watchers: vec![],
         chat: vec![ChatLine { seat: Some(ALICE), name: "Alice".into(), text: "good luck!".into(), at: NOW - 5_000 }],
         phase,
     })
@@ -148,6 +149,7 @@ fn client_requests() -> Vec<Request> {
         React { reaction: Reaction::GoodGame },
         UpdateSettings { settings: RoomSettings { turn_seconds: Seconds(90), ..RoomSettings::default() } },
         NewInviteLink,
+        Remove { player_id: player_id(2) },
     ];
     let game = [
         Action::Draw,

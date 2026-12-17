@@ -36,6 +36,8 @@ pub struct RoomView {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(test, ts(optional))]
     pub invite_key: Option<String>,
+    /// Who is watching, shown only to the host (so they can remove someone).
+    pub watchers: Vec<SeatRequestView>,
     /// Recent chat lines this viewer may see, oldest first.
     pub chat: Vec<ChatLine>,
     #[serde(flatten)]
@@ -62,6 +64,7 @@ pub struct SeatRequestView {
 #[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 pub struct SeatView {
+    pub player_id: PlayerId,
     pub name: String,
     pub ready: bool,
     pub connected: bool,

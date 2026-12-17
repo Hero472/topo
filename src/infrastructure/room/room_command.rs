@@ -25,6 +25,9 @@ pub enum LobbyAction {
     UpdateSettings { settings: RoomSettings },
     /// The host replaces the invite link; the old one stops working.
     NewInviteLink,
+    /// The host sends someone away: a spectator, someone knocking, or the other player
+    /// between games. They can't come back with the same session.
+    Remove { player_id: PlayerId },
 }
 
 /// Anything a client may ask of its room. Each one gets exactly one reply.

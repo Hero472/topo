@@ -151,11 +151,13 @@ expression: wire
             {
               "connected": true,
               "name": "Alice",
+              "player_id": "00000000-0000-0000-0000-000000000001",
               "ready": true
             },
             {
               "connected": true,
               "name": "Bob",
+              "player_id": "00000000-0000-0000-0000-000000000002",
               "ready": true
             }
           ],
@@ -165,7 +167,8 @@ expression: wire
             "turn_seconds": 60,
             "visibility": "private"
           },
-          "spectators": 1
+          "spectators": 1,
+          "watchers": []
         },
         "server_now": 1800000000000,
         "type": "welcome",
@@ -199,11 +202,13 @@ expression: wire
             {
               "connected": true,
               "name": "Alice",
+              "player_id": "00000000-0000-0000-0000-000000000001",
               "ready": true
             },
             {
               "connected": true,
               "name": "Bob",
+              "player_id": "00000000-0000-0000-0000-000000000002",
               "ready": true
             }
           ],
@@ -213,7 +218,8 @@ expression: wire
             "turn_seconds": 60,
             "visibility": "private"
           },
-          "spectators": 1
+          "spectators": 1,
+          "watchers": []
         },
         "server_now": 1800000000000,
         "type": "welcome",
