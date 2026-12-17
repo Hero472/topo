@@ -38,7 +38,7 @@ WS   /ws/{invite_code}?token=…&v=1&username=…&key=…
 - Wrong codes are limited per IP: 20, then one every 30 s. Past that, every code lookup
   from that IP is refused, right or wrong (429, or close 1008 on the WebSocket).
 - `GET /api/rooms` lists up to 50 rooms, newest first: public rooms in the lobby with one
-  player waiting. Join one like any room. A room can fill before you connect (4005): refresh the list.
+  player waiting and online (a room drops out while its host is disconnected). Join one like any room. A room can fill before you connect (4005): refresh the list.
 - `POST /api/quick-match` takes the same `{ settings }` as creating a room (always public).
   It returns the longest-waiting public room with exactly those settings, or opens a new one
   (`created: true`) and you wait in it for the next player. Then connect with the invite code.

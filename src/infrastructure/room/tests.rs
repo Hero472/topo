@@ -1223,6 +1223,12 @@ async fn a_public_room_is_listed_while_one_player_waits() {
     let alice = room.join(1, "Alice").await;
     assert_eq!(listed(&room), Some(Listed { host_name: "Alice".into(), settings: public() }));
 
+    room.disconnect(&alice);
+    settle().await;
+    assert_eq!(listed(&room), None, "the host is away");
+    let alice = room.reconnect(alice.id, 10).await;
+    assert!(listed(&room).is_some(), "the host is back");
+
     let bob = room.join(2, "Bob").await;
     assert_eq!(listed(&room), None, "full");
 

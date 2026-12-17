@@ -14,7 +14,7 @@ use super::{room_phase::Phase, seat::JoinStatus, settings::{RoomSettings, Visibi
 /// A room's entry, or `None` while it is not open to strangers.
 pub type SharedListing = Arc<Mutex<Option<Listed>>>;
 
-/// A public room in the lobby with one player waiting for an opponent.
+/// A public room in the lobby with one player online, waiting for an opponent.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Listed {
     pub host_name: String,
@@ -63,5 +63,7 @@ pub fn listing(room: &Room, phase: &Phase) -> Option<Listed> {
         return None;
     }
     let host = room.seats.iter().flatten().next()?;
+    // A host who closed the tab keeps the seat for a while, but nobody should be sent to wait for them.
+    host.conn.as_ref()?;
     Some(Listed { host_name: host.username.clone(), settings: room.settings.clone() })
 }
