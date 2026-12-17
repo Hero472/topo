@@ -11,6 +11,7 @@ use topo::infrastructure::ws_handler::ws_handler;
 use topo::infrastructure::invite_code_store::InviteCodeStore;
 use topo::infrastructure::session_handler::create_session;
 use topo::infrastructure::session_store::SessionStore;
+use topo::infrastructure::allowed_origins::AllowedOrigins;
 use std::sync::{Arc, Mutex};
 use std::collections::HashMap;
 
@@ -39,22 +40,22 @@ async fn main() -> std::io::Result<()> {
         }
     });
 
+    let allowed_origins = AllowedOrigins::from_env();
+    log::info!("Allowed origins: {:?}", allowed_origins);
+
     let app_state = web::Data::new(AppState {
         rooms: rooms_map,
         room_shutdown_tx: shutdown_tx,
         invite_codes: invite_codes_map,
         sessions: Arc::new(Mutex::new(SessionStore::new())),
+        allowed_origins: allowed_origins.clone(),
     });
 
     log::info!("Server running at http://localhost:8080");
 
     let server = HttpServer::new(move || {
-        let cors = Cors::default()
-        .allowed_origin("https://playtopo.cl")
-        .allowed_origin("https://www.playtopo.cl")
-        .allowed_origin("https://topo-frontend.pages.dev")
-        .allowed_origin("http://localhost:5173")
-        .allowed_origin("https://topo-backend.fly.dev")
+        let cors = allowed_origins.iter()
+        .fold(Cors::default(), |cors, origin| cors.allowed_origin(origin))
         .allowed_methods(vec!["GET", "POST", "OPTIONS"])
         .allowed_headers(vec!["Content-Type", "Authorization"])
         .max_age(3600);

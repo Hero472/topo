@@ -34,6 +34,12 @@ pub async fn ws_handler(
     query: web::Query<WsQuery>,
 ) -> Result<HttpResponse, actix_web::Error> {
 
+    let origin = req.headers().get(actix_web::http::header::ORIGIN).and_then(|v| v.to_str().ok());
+    if !state.allowed_origins.allows(origin) {
+        log::warn!("WebSocket refused for origin {:?}", origin);
+        return Err(actix_web::error::ErrorForbidden("Origin not allowed"));
+    }
+
     let invite_code = InviteCode(path.into_inner());
 
     let game_id = {

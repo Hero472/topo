@@ -9,3 +9,4 @@ pub mod error;
 pub mod invite_code_store;
 pub mod session_store;
 pub mod session_handler;
+pub mod allowed_origins;

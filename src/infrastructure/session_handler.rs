@@ -25,7 +25,9 @@ mod tests {
     use tokio::sync::mpsc;
 
     use super::*;
-    use crate::infrastructure::{invite_code_store::InviteCodeStore, session_store::SessionStore};
+    use crate::infrastructure::{
+        allowed_origins::AllowedOrigins, invite_code_store::InviteCodeStore, session_store::SessionStore,
+    };
 
     #[actix_web::test]
     async fn post_session_returns_a_token_the_server_knows() {
@@ -35,6 +37,7 @@ mod tests {
             room_shutdown_tx,
             invite_codes: Arc::new(Mutex::new(InviteCodeStore::new())),
             sessions: Arc::new(Mutex::new(SessionStore::new())),
+            allowed_origins: AllowedOrigins::from_env(),
         });
         let app = test::init_service(
             App::new().app_data(state.clone()).route("/api/session", web::post().to(create_session)),
