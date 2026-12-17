@@ -4,11 +4,9 @@ use actix_web::{web, HttpRequest, HttpResponse};
 use actix_ws::Message;
 use futures_util::StreamExt;
 use serde::{Deserialize, Serialize};
-use uuid::Uuid;
 
 use crate::app_state::AppState;
 use crate::core::game::actions::Action;
-use crate::core::player::PlayerId;
 use crate::infrastructure::room::seat::JoinStatus;
 use crate::infrastructure::room::room_command::LobbyAction;
 use crate::utils::invite_code::InviteCode;
@@ -23,7 +21,8 @@ pub enum ClientMessage {
 
 #[derive(Deserialize)]
 pub struct WsQuery {
-    player_id: String,
+    /// The secret from `POST /api/session`.
+    token: String,
     username: Option<String>,
 }
 
@@ -47,9 +46,8 @@ pub async fn ws_handler(
         }
     };
 
-    let player_uuid = Uuid::parse_str(&query.player_id)
-        .map_err(|e| actix_web::error::ErrorBadRequest(format!("Invalid player_id UUID: {}", e)))?;
-    let player_id = PlayerId(player_uuid);
+    let player_id = state.sessions.lock().unwrap().resolve(&query.token)
+        .ok_or_else(|| actix_web::error::ErrorUnauthorized("Unknown session token"))?;
     let username = query.username.as_deref().unwrap_or("Anonymous").to_string();
 
     log::info!("ws_handler room={}, player={:?}, username={}", game_id, player_id, username);

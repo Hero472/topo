@@ -9,6 +9,8 @@ use topo::core::game_id::GameId;
 use topo::infrastructure::game_handler::{create_game, get_game_status};
 use topo::infrastructure::ws_handler::ws_handler;
 use topo::infrastructure::invite_code_store::InviteCodeStore;
+use topo::infrastructure::session_handler::create_session;
+use topo::infrastructure::session_store::SessionStore;
 use std::sync::{Arc, Mutex};
 use std::collections::HashMap;
 
@@ -41,6 +43,7 @@ async fn main() -> std::io::Result<()> {
         rooms: rooms_map,
         room_shutdown_tx: shutdown_tx,
         invite_codes: invite_codes_map,
+        sessions: Arc::new(Mutex::new(SessionStore::new())),
     });
 
     log::info!("Server running at http://localhost:8080");
@@ -60,6 +63,7 @@ async fn main() -> std::io::Result<()> {
             .wrap(cors)
             .app_data(app_state.clone())
             .app_data(PayloadConfig::new(4096))
+            .route("/api/session", web::post().to(create_session))
             .route("/api/games", web::post().to(create_game))
             .route("/api/games/{invite_code}", web::get().to(get_game_status))
             .route("/ws/{game_id}", web::get().to(ws_handler))
