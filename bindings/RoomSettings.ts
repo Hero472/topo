@@ -6,7 +6,12 @@ import type { Visibility } from "./Visibility";
  * How a room plays. The creator chooses it; every field the client leaves out
  * keeps its default. A game mode would be a preset that fills this in.
  */
-export type RoomSettings = { turn_seconds: Seconds, 
+export type RoomSettings = { 
+/**
+ * Shown in the room list and the invite preview. Empty means none: the client
+ * shows something like "Alice's room". Trimmed, without control characters.
+ */
+name: string, turn_seconds: Seconds, 
 /**
  * Let visitors watch once both seats are taken.
  */

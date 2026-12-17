@@ -36,9 +36,10 @@ pub async fn create_game(
         return HttpResponse::Unauthorized().json(serde_json::json!({ "error": "Missing or unknown session token" }));
     };
     let CreateGameRequest { settings } = request.into_inner();
-    if let Err(error) = settings.validate() {
-        return HttpResponse::BadRequest().json(serde_json::json!({ "error": error }));
-    }
+    let settings = match settings.validate() {
+        Ok(settings) => settings,
+        Err(error) => return HttpResponse::BadRequest().json(serde_json::json!({ "error": error })),
+    };
     match open_room(&state, creator, settings) {
         Ok(created) => HttpResponse::Ok().json(created),
         Err(refused) => refused,
@@ -62,10 +63,12 @@ pub async fn quick_match(
     let Some(player) = state.session_player(&req) else {
         return HttpResponse::Unauthorized().json(serde_json::json!({ "error": "Missing or unknown session token" }));
     };
-    let settings = RoomSettings { visibility: Visibility::Public, ..request.into_inner().settings };
-    if let Err(error) = settings.validate() {
-        return HttpResponse::BadRequest().json(serde_json::json!({ "error": error }));
-    }
+    // Strangers are matched on how they play, not on a name.
+    let settings = RoomSettings { visibility: Visibility::Public, name: String::new(), ..request.into_inner().settings };
+    let settings = match settings.validate() {
+        Ok(settings) => settings,
+        Err(error) => return HttpResponse::BadRequest().json(serde_json::json!({ "error": error })),
+    };
 
     let waiting = open_rooms(&state).into_iter().filter(|room| room.settings == settings).min_by_key(|room| room.created_at);
     if let Some(room) = waiting {
@@ -277,7 +280,7 @@ mod tests {
             req.to_request()
         };
 
-        let found: serde_json::Value = test::call_and_read_body_json(&app, quick_match(serde_json::json!({}), Some(carol.clone()))).await;
+        let found: serde_json::Value = test::call_and_read_body_json(&app, quick_match(serde_json::json!({ "name": "ignored" }), Some(carol.clone()))).await;
         assert_eq!(found, serde_json::json!({ "invite_code": oldest, "created": false }));
 
         let opened: serde_json::Value = test::call_and_read_body_json(&app, quick_match(serde_json::json!({ "turn_seconds": 120 }), Some(carol))).await;

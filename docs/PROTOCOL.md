@@ -17,9 +17,11 @@ POST /api/quick-match (Bearer token) → { invite_code, created }
 WS   /ws/{invite_code}?token=…&v=1&username=…&key=…
 ```
 
-- `POST /api/games` takes `{ "settings": { "turn_seconds": 60, "allow_spectators": false, "chat": true, "visibility": "private" } }`.
+- `POST /api/games` takes `{ "settings": { "name": "", "turn_seconds": 60, "allow_spectators": false, "chat": true, "visibility": "private" } }`.
   Any field left out (or the whole `settings`) keeps the default shown. `turn_seconds` is 30–300;
-  a bad value gets a 400 that says which field is wrong.
+  a bad value gets a 400 that says which field is wrong. `name` (at most 40 characters,
+  trimmed, control characters dropped) shows in the room list and the preview; empty means
+  none, so show something like "Alice's room".
 - `GET /api/games/{invite_code}` previews an invite before joining (`InvitePreview`).
   `join` is how you would join right now: `new` (a free seat), `knock` (a private room
   without a valid link: the host must let you in), `returning` (your own seat; send your
@@ -39,7 +41,8 @@ WS   /ws/{invite_code}?token=…&v=1&username=…&key=…
   from that IP is refused, right or wrong (429, or close 1008 on the WebSocket).
 - `GET /api/rooms` lists up to 50 rooms, newest first: public rooms in the lobby with one
   player waiting and online (a room drops out while its host is disconnected). Join one like any room. A room can fill before you connect (4005): refresh the list.
-- `POST /api/quick-match` takes the same `{ settings }` as creating a room (always public).
+- `POST /api/quick-match` takes the same `{ settings }` as creating a room (always public,
+  and the name is ignored).
   It returns the longest-waiting public room with exactly those settings, or opens a new one
   (`created: true`) and you wait in it for the next player. Then connect with the invite code.
   On 4005 (someone else got there first), call it again.

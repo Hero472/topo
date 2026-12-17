@@ -7,6 +7,8 @@ use super::{room_phase::Phase, state::Room};
 
 /// Shortest and longest turn a room may have.
 const TURN_SECONDS: std::ops::RangeInclusive<u64> = 30..=300;
+/// Longest room name, in characters.
+const MAX_NAME_CHARS: usize = 40;
 
 /// How a room plays. The creator chooses it; every field the client leaves out
 /// keeps its default. A game mode would be a preset that fills this in.
@@ -14,6 +16,9 @@ const TURN_SECONDS: std::ops::RangeInclusive<u64> = 30..=300;
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct RoomSettings {
+    /// Shown in the room list and the invite preview. Empty means none: the client
+    /// shows something like "Alice's room". Trimmed, without control characters.
+    pub name: String,
     pub turn_seconds: Seconds,
     /// Let visitors watch once both seats are taken.
     pub allow_spectators: bool,
@@ -46,7 +51,7 @@ pub struct Rules {
 
 impl Default for RoomSettings {
     fn default() -> Self {
-        Self { turn_seconds: Seconds(60), allow_spectators: false, chat: true, visibility: Visibility::Private, rules: Rules::default() }
+        Self { name: String::new(), turn_seconds: Seconds(60), allow_spectators: false, chat: true, visibility: Visibility::Private, rules: Rules::default() }
     }
 }
 
@@ -57,12 +62,17 @@ impl Default for Rules {
 }
 
 impl RoomSettings {
-    /// Checks every limit; the message says which field is wrong.
-    pub fn validate(&self) -> Result<(), &'static str> {
+    /// Cleans the name, then checks every limit; the message says which field is wrong.
+    pub fn validate(mut self) -> Result<Self, &'static str> {
+        // Others will read the name, so it is cleaned the way chat lines are.
+        self.name = self.name.trim().chars().filter(|c| !c.is_control()).collect();
+        if self.name.chars().count() > MAX_NAME_CHARS {
+            return Err("name must be at most 40 characters");
+        }
         if !TURN_SECONDS.contains(&self.turn_seconds.0) {
             return Err("turn_seconds must be between 30 and 300");
         }
-        Ok(())
+        Ok(self)
     }
 }
 
@@ -72,7 +82,7 @@ pub fn update(room: &mut Room, phase: &mut Phase, player_id: PlayerId, new: Room
     if room.host().is_none_or(|host| room.player_at(host) != Some(player_id)) {
         return Err(ReplyError::new(ErrorCode::NotHost, "Only the host can change the settings"));
     }
-    new.validate().map_err(|message| ReplyError::new(ErrorCode::InvalidSettings, message))?;
+    let new = new.validate().map_err(|message| ReplyError::new(ErrorCode::InvalidSettings, message))?;
     match phase {
         Phase::Lobby => {}
         Phase::Over(over) => over.play_again.clear(),
@@ -100,6 +110,14 @@ mod tests {
     fn missing_fields_keep_their_defaults() {
         let settings: RoomSettings = serde_json::from_str(r#"{"allow_spectators":true}"#).unwrap();
         assert_eq!(settings, RoomSettings { allow_spectators: true, ..RoomSettings::default() });
+    }
+
+    #[test]
+    fn the_name_is_cleaned_and_limited() {
+        let settings: RoomSettings = serde_json::from_str("{\"name\":\"  Friday\\u0007 night  \"}").unwrap();
+        assert_eq!(settings.validate().unwrap().name, "Friday night");
+        let long = RoomSettings { name: "x".repeat(41), ..RoomSettings::default() };
+        assert!(long.validate().is_err());
     }
 
     #[test]
