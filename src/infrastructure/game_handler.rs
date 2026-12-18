@@ -70,9 +70,16 @@ pub async fn quick_match(
         Err(error) => return HttpResponse::BadRequest().json(serde_json::json!({ "error": error })),
     };
 
-    let waiting = open_rooms(&state).into_iter().filter(|room| room.settings == settings).min_by_key(|room| room.created_at);
-    if let Some(room) = waiting {
+    // Pressing it again while your own room waits sends you back there, not as a match.
+    let (mine, others): (Vec<_>, Vec<_>) = open_rooms(&state)
+        .into_iter()
+        .filter(|(_, room)| room.settings == settings)
+        .partition(|(creator, _)| *creator == Some(player));
+    if let Some((_, room)) = others.into_iter().min_by_key(|(_, room)| room.created_at) {
         return HttpResponse::Ok().json(QuickMatchResponse { invite_code: room.invite_code, created: false });
+    }
+    if let Some((_, room)) = mine.into_iter().next() {
+        return HttpResponse::Ok().json(QuickMatchResponse { invite_code: room.invite_code, created: true });
     }
     match open_room(&state, player, settings) {
         Ok(created) => HttpResponse::Ok().json(QuickMatchResponse { invite_code: created.invite_code, created: true }),
@@ -114,27 +121,27 @@ fn open_room(state: &AppState, creator: PlayerId, settings: RoomSettings) -> Res
 
 /// Public rooms with a player waiting for an opponent, newest first.
 pub async fn list_rooms(state: web::Data<AppState>) -> HttpResponse {
-    let mut open = open_rooms(&state);
+    let mut open: Vec<PublicRoom> = open_rooms(&state).into_iter().map(|(_, room)| room).collect();
     open.sort_by_key(|room| std::cmp::Reverse(room.created_at));
     open.truncate(MAX_LISTED);
     HttpResponse::Ok().json(open)
 }
 
-/// Every room listed right now, in no order.
-fn open_rooms(state: &AppState) -> Vec<PublicRoom> {
+/// Every room listed right now with its creator, in no order.
+fn open_rooms(state: &AppState) -> Vec<(Option<PlayerId>, PublicRoom)> {
     // Read under the registry lock, then let it go before taking the invite codes' lock.
-    let listed: Vec<(GameId, u64, Listed)> = state
+    let listed: Vec<(GameId, Option<PlayerId>, u64, Listed)> = state
         .rooms
         .lock()
         .unwrap()
         .iter()
-        .filter_map(|(game_id, room)| Some((game_id.clone(), room.created_at, room.listed.lock().unwrap().clone()?)))
+        .filter_map(|(game_id, room)| Some((game_id.clone(), room.creator, room.created_at, room.listed.lock().unwrap().clone()?)))
         .collect();
     let codes = state.invite_codes.lock().unwrap();
     listed
         .into_iter()
-        .filter_map(|(game_id, created_at, Listed { host_name, settings })| {
-            Some(PublicRoom { invite_code: codes.code_of(&game_id)?.to_string(), host_name, settings, created_at })
+        .filter_map(|(game_id, creator, created_at, Listed { host_name, settings })| {
+            Some((creator, PublicRoom { invite_code: codes.code_of(&game_id)?.to_string(), host_name, settings, created_at }))
         })
         .collect()
 }
@@ -211,14 +218,15 @@ mod tests {
 
     /// Puts a room in the registry with an invite code and, if given, a listing.
     fn add_room(state: &AppState, n: u64, host: Option<&str>) -> String {
-        add_room_with(state, n, host, RoomSettings::default())
+        add_room_with(state, n, host, RoomSettings::default(), None)
     }
 
-    fn add_room_with(state: &AppState, n: u64, host: Option<&str>, settings: RoomSettings) -> String {
+    fn add_room_with(state: &AppState, n: u64, host: Option<&str>, settings: RoomSettings, creator: Option<PlayerId>) -> String {
         let game_id = GameId(format!("game{n}"));
         let (cmd_tx, _) = tokio::sync::mpsc::unbounded_channel();
         let mut room = RoomHandle::new_with_tx(cmd_tx);
         room.created_at = n;
+        room.creator = creator;
         *room.listed.lock().unwrap() = host.map(|name| Listed { host_name: name.into(), settings: settings.clone() });
         state.rooms.lock().unwrap().insert(game_id.clone(), std::sync::Arc::new(room));
         state.invite_codes.lock().unwrap().create_code(game_id).to_string()
@@ -265,11 +273,13 @@ mod tests {
     #[actix_web::test]
     async fn quick_match_joins_the_longest_waiting_room_with_the_same_settings() {
         let state = web::Data::new(AppState::for_tests(KeyedLimiter::new(1.0, 10.0)));
-        let (carol, _) = state.sessions.lock().unwrap().create(Instant::now(), crate::infrastructure::session_store::guest_name());
+        let (carol, carol_id) = state.sessions.lock().unwrap().create(Instant::now(), crate::infrastructure::session_store::guest_name());
         let public = |turn| RoomSettings { turn_seconds: Seconds(turn), visibility: Visibility::Public, ..RoomSettings::default() };
-        add_room_with(&state, 1, Some("Alice"), public(90));
-        let oldest = add_room_with(&state, 2, Some("Bob"), public(60));
-        add_room_with(&state, 3, Some("Dan"), public(60));
+        add_room_with(&state, 1, Some("Alice"), public(90), None);
+        let _older_own = add_room_with(&state, 2, Some("Carol"), public(60), Some(carol_id));
+        let oldest = add_room_with(&state, 3, Some("Bob"), public(60), None);
+        add_room_with(&state, 4, Some("Dan"), public(60), None);
+        let own_only = add_room_with(&state, 5, Some("Carol"), public(30), Some(carol_id));
         let app = test::init_service(App::new().app_data(state.clone()).route("/api/quick-match", web::post().to(quick_match))).await;
 
         let quick_match = |settings: serde_json::Value, token: Option<String>| {
@@ -281,11 +291,14 @@ mod tests {
         };
 
         let found: serde_json::Value = test::call_and_read_body_json(&app, quick_match(serde_json::json!({ "name": "ignored" }), Some(carol.clone()))).await;
-        assert_eq!(found, serde_json::json!({ "invite_code": oldest, "created": false }));
+        assert_eq!(found, serde_json::json!({ "invite_code": oldest, "created": false }), "her own older room is skipped");
+
+        let back: serde_json::Value = test::call_and_read_body_json(&app, quick_match(serde_json::json!({ "turn_seconds": 30 }), Some(carol.clone()))).await;
+        assert_eq!(back, serde_json::json!({ "invite_code": own_only, "created": true }), "back to her own room, not a match");
 
         let opened: serde_json::Value = test::call_and_read_body_json(&app, quick_match(serde_json::json!({ "turn_seconds": 120 }), Some(carol))).await;
         assert_eq!(opened["created"], true);
-        assert_eq!(state.rooms.lock().unwrap().len(), 4, "a new room is waiting for the next player");
+        assert_eq!(state.rooms.lock().unwrap().len(), 6, "a new room is waiting for the next player");
 
         let anonymous = test::call_service(&app, quick_match(serde_json::json!({}), None)).await;
         assert_eq!(anonymous.status().as_u16(), 401);
