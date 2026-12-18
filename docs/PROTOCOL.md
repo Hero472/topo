@@ -206,7 +206,7 @@ Error codes in a failed reply: `not_your_turn`, `invalid_move`, `card_not_found`
   (`turn` with `ended_by: "stuck"`), and it doesn't count as a missed turn. If the next
   player is stuck too, nothing can change any more: the game is a draw (`no_moves_left`).
 - **Missed turns:** a player who lets 3 of their turns in a row run out loses the game
-  (`game_over` reason `missed_turns`). Any move resets the count.
+  (`game_over` reason `missed_turns`). Moving a card resets the count; drawing alone does not.
 - **Disconnects:** a player who drops keeps the seat for the grace period (10 minutes in
   the lobby, 2 during a game). The turn clock does not stop for them.
 - **Limits:** 10 messages a second (20 at once), 4 KB per message. A socket that stops

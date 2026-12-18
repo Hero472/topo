@@ -834,10 +834,13 @@ async fn a_lobby_whose_players_never_get_ready_expires() {
 #[tokio::test(start_paused = true)]
 async fn a_game_in_progress_does_not_expire() {
     let (mut room, mut alice, mut bob) = playing(false).await;
-    // Each player draws, then lets the turn run out, well past the lobby TTL.
+    // Each player takes most of the turn, then ends it, well past the lobby TTL.
     for turn in 0..40 {
-        room.act(if turn % 2 == 0 { &alice } else { &bob }, Action::Draw);
-        sleep(Duration::from_secs(TURN)).await;
+        let player = if turn % 2 == 0 { &alice } else { &bob };
+        sleep(Duration::from_secs(TURN - 1)).await;
+        room.act(player, Action::Draw);
+        room.act(player, Action::MoveToSide { hand_idx: HandIdx(0), stack_idx: StackIdx(0) });
+        settle().await;
         assert_eq!(game_over(&alice.events()), None);
         bob.events();
     }
@@ -851,6 +854,20 @@ async fn missing_three_turns_in_a_row_loses_the_game() {
     for turn in 0..5 {
         if turn % 2 == 1 {
             room.act(&bob, Action::Draw);
+        }
+        sleep(Duration::from_secs(TURN)).await;
+    }
+    let over = game_over(&alice.events());
+    assert_eq!(over, Some((Some(PlayerIdx(1)), EndReason::MissedTurns)));
+}
+
+#[tokio::test(start_paused = true)]
+async fn drawing_alone_does_not_count_as_playing() {
+    let (room, mut alice, _bob) = playing(false).await;
+    // Alice draws on each of her turns but never moves a card; Bob does nothing.
+    for turn in 0..5 {
+        if turn % 2 == 0 {
+            room.act(&alice, Action::Draw);
         }
         sleep(Duration::from_secs(TURN)).await;
     }
