@@ -67,6 +67,7 @@ pub async fn ws_handler(
     match room.preview(Some(player_id), query.key.clone()).await.map(|preview| preview.join) {
         None => return refuse(&req, body, close_code::ROOM_CLOSED, "Room not found"),
         Some(JoinStatus::Full) => return refuse(&req, body, close_code::ROOM_FULL, "Room is full"),
+        Some(JoinStatus::NoHost) => return refuse(&req, body, close_code::NO_HOST, "Nobody is in the room to let you in"),
         Some(_) => {}
     }
 

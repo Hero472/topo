@@ -1351,6 +1351,15 @@ async fn private_lobby() -> (TestRoom, Client, String) {
 }
 
 #[tokio::test(start_paused = true)]
+async fn nobody_can_knock_on_an_empty_private_room() {
+    let room = TestRoom::with(RoomSettings::default());
+    assert_eq!(room.check_join(id(2)).await, JoinStatus::NoHost);
+    let mut bob = room.join(2, "Bob").await;
+    bob.events();
+    assert_eq!(bob.closed, Some(close_code::NO_HOST));
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_visitor_with_only_the_code_knocks_and_the_host_lets_them_in() {
     let (room, mut alice, _) = private_lobby().await;
     let mut bob = room.join(2, "Bob").await;

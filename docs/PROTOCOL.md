@@ -25,7 +25,8 @@ WS   /ws/{invite_code}?token=…&v=1&key=…
   none, so show something like "Alice's room".
 - `GET /api/games/{invite_code}` previews an invite before joining (`InvitePreview`).
   `join` is how you would join right now: `new` (a free seat), `knock` (a private room
-  without a valid link: the host must let you in), `returning` (your own seat; send your
+  without a valid link: the host must let you in), `no_host` (the same, but nobody is in
+  the room to let you in: ask for the invite link), `returning` (your own seat; send your
   Bearer token to be recognised), `spectator` or `full`. 404 if no open room has that code.
 - **Invite link:** the host's `welcome` has `room.invite_key`. Share it as
   `/join/{invite_code}#k={invite_key}`: the part after `#` never reaches a server log or
@@ -74,6 +75,7 @@ WS   /ws/{invite_code}?token=…&v=1&key=…
 | 4004 | Wrong protocol version | reload the page |
 | 4005 | The room is full | go back to the menu |
 | 4006 | The host did not let you in, or removed you | go back to the menu; don't reconnect |
+| 4007 | A private room with nobody in it to let you in | ask for the invite link |
 | other | The connection dropped | reconnect with backoff |
 
 ## Server → client
