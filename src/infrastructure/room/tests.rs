@@ -586,6 +586,18 @@ async fn clock_resets_for_the_turn_after_a_timeout() {
 // ── Playing: disconnects and leaving ──
 
 #[tokio::test(start_paused = true)]
+async fn dropping_out_before_the_game_takes_back_ready_and_stops_the_countdown() {
+    let (room, alice, mut bob) = lobby(false).await;
+    room.ready(&alice, &bob).await;
+    room.disconnect(&alice);
+    settle().await;
+    assert!(bob.events().contains(&ServerEvent::PlayerReady { seat: PlayerIdx(0), ready: false }));
+
+    sleep(Duration::from_secs(10)).await;
+    assert!(!has(&bob.events(), |e| matches!(e, ServerEvent::GameStarted { .. })), "no game without Alice");
+}
+
+#[tokio::test(start_paused = true)]
 async fn disconnect_from_an_old_connection_is_ignored() {
     let (room, alice, mut bob) = lobby(false).await;
     let _alice_new = room.connect(alice.id, 10);

@@ -107,7 +107,7 @@ sees card backs, `{ "deck": "red" }`. A face-up card is `{ "suit", "value", "dec
 |---|---|
 | `welcome` | First on every socket, and in answer to `resync` |
 | `player_joined {seat, name}` / `player_left {seat}` | A seat filled or emptied |
-| `player_ready {seat, ready}` | A player got ready, or took it back (`ready: false`) |
+| `player_ready {seat, ready}` | A player got ready, or took it back (`ready: false`; also when they drop before a game, which stops a countdown) |
 | `player_renamed {player_id, seat, name}` | Someone changed their name (`seat` null for a spectator) |
 | `connection {seat, connected, grace_until?}` | A player's socket dropped (they keep the seat until `grace_until`) or came back |
 | `countdown {starts_at}` | Both are ready; the game starts at `starts_at` |

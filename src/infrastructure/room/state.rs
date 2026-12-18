@@ -442,10 +442,7 @@ impl Room {
                 self.rename(player_id, name);
                 None
             }
-            RoomCommand::NetworkDisconnect { player_id, conn_id } => {
-                self.network_disconnect(phase, player_id, conn_id);
-                None
-            }
+            RoomCommand::NetworkDisconnect { player_id, conn_id } => self.network_disconnect(phase, player_id, conn_id),
             RoomCommand::SetSeed(seed) => {
                 self.seed = Some(seed);
                 None
@@ -584,23 +581,28 @@ impl Room {
         }
     }
 
-    fn network_disconnect(&mut self, phase: &Phase, player_id: PlayerId, conn_id: ConnId) {
+    fn network_disconnect(&mut self, phase: &Phase, player_id: PlayerId, conn_id: ConnId) -> Option<Phase> {
         if self.visitor(player_id).is_some_and(|watcher| watcher.conn.id == conn_id) {
             self.remove_visitor(player_id);
-            return;
+            return None;
         }
 
-        let Some(idx) = self.seat_idx(player_id) else { return };
-        let Some(seat) = self.seat_mut(player_id) else { return };
+        let idx = self.seat_idx(player_id)?;
+        let seat = self.seat_mut(player_id)?;
         // A disconnect from an older socket must not touch the current one.
         if !seat.conn.as_ref().is_some_and(|conn| conn.id == conn_id) {
-            return;
+            return None;
         }
         seat.conn = None;
         // The turn clock keeps running: a disconnected player's turns time out as usual.
 
         let deadline = self.start_grace(player_id, grace_seconds(phase));
         self.broadcast(&ServerEvent::Connection { seat: idx, connected: false, grace_until: Some(unix_ms(deadline)) });
+        // Before a game, someone who is gone is not ready: a game never starts without them.
+        match phase {
+            Phase::Playing(_) => None,
+            _ => lobby::not_ready(self, phase, player_id).ok().flatten(),
+        }
     }
 
     pub(super) fn leave(&mut self, phase: &mut Phase, player_id: PlayerId, reason: LeaveReason) -> Option<Phase> {
