@@ -238,7 +238,7 @@ mod tests {
         // Typed in capitals with a space, as phones do.
         let typed = format!("{} {}", code[..3].to_uppercase(), &code[3..]).replace(' ', "%20");
         let preview: serde_json::Value = test::call_and_read_body_json(&app, get(&typed, "10.0.0.1")).await;
-        assert_eq!((preview["seats_free"].as_u64(), preview["join"].as_str()), (Some(2), Some("knock")), "private, and the caller has no link");
+        assert_eq!((preview["seats_free"].as_u64(), preview["join"].as_str()), (Some(2), Some("no_host")), "private, empty, and the caller has no link");
 
         for _ in 0..WRONG_CODE_BURST as usize {
             assert_eq!(test::call_service(&app, get("zzzzzz", "10.0.0.1")).await.status().as_u16(), 404);

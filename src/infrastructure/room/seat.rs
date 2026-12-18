@@ -14,6 +14,8 @@ pub enum JoinStatus {
     New,
     /// The room is private and the caller has no valid link: they ask the host to let them in.
     Knock,
+    /// The room is private, nobody is seated to let the caller in, and they have no valid link.
+    NoHost,
     Returning,
     /// Both seats are taken, but the room lets this visitor watch.
     Spectator,

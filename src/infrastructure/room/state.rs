@@ -537,8 +537,11 @@ impl Room {
                 self.new_invite_key(); // Used up
             }
             old
-        } else if matches!(phase, Phase::Lobby) && self.seated_count() < 2 {
+        } else if matches!(phase, Phase::Lobby) && self.seated_count() == 1 {
             seat_requests::knock(self, player_id, username, conn)
+        } else if matches!(phase, Phase::Lobby) && self.seated_count() == 0 {
+            let _ = conn.tx.try_send(ServerMsg::Close { code: close_code::NO_HOST, reason: "Nobody is in the room to let you in" });
+            None
         } else if self.spectators.contains_key(&player_id) || self.can_spectate() {
             let old = self.spectators.insert(player_id, Watcher { name: username, conn });
             self.welcome(phase, player_id);
@@ -576,7 +579,13 @@ impl Room {
         if player_id.is_some_and(|id| self.seat(id).is_some()) {
             JoinStatus::Returning
         } else if matches!(phase, Phase::Lobby) && self.seated_count() < 2 {
-            if self.may_sit(player_id, key) { JoinStatus::New } else { JoinStatus::Knock }
+            if self.may_sit(player_id, key) {
+                JoinStatus::New
+            } else if self.seated_count() == 0 {
+                JoinStatus::NoHost
+            } else {
+                JoinStatus::Knock
+            }
         } else if self.can_spectate() || (self.settings.allow_spectators && player_id.is_some_and(|id| self.spectators.contains_key(&id))) {
             JoinStatus::Spectator
         } else {

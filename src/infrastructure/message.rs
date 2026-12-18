@@ -22,6 +22,8 @@ pub mod close_code {
     pub const ROOM_FULL: u16 = 4005;
     /// The host did not let this visitor in: don't reconnect.
     pub const TURNED_AWAY: u16 = 4006;
+    /// A private room with nobody in it to let this visitor in: ask for the invite link.
+    pub const NO_HOST: u16 = 4007;
 }
 
 /// Identifies a client request. Chosen by the client and echoed in its reply.
