@@ -64,6 +64,7 @@ WS   /ws/{invite_code}?token=…&v=1&key=…
 |---|---|---|
 | 1000 | You left the room | go back to the menu |
 | 1008 | Too many messages | wait, then reconnect |
+| 1013 | The socket fell behind and was dropped | reconnect; you get a fresh `welcome` |
 | 4001 | Unknown or missing session | get a new session |
 | 4002 | The room doesn't exist or has closed (the reason says why) | go back to the menu |
 | 4003 | Opened in another tab | stop; don't reconnect |
