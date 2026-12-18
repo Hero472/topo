@@ -210,5 +210,6 @@ Error codes in a failed reply: `not_your_turn`, `invalid_move`, `card_not_found`
   (`game_over` reason `missed_turns`). Any move resets the count.
 - **Disconnects:** a player who drops keeps the seat for the grace period (10 minutes in
   the lobby, 2 during a game). The turn clock does not stop for them.
-- **Limits:** 10 messages a second (20 at once), 4 KB per message. A socket that stops
+- **Limits:** 10 messages a second (20 at once), 4 KB per message. HTTP request bodies
+  are capped at 1 KB (413). A socket that stops
   reading for too long is dropped, and can reconnect for a fresh `welcome`.

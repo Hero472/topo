@@ -18,7 +18,8 @@ pub async fn room_actor(
     cmd_tx: mpsc::UnboundedSender<RoomCommand>,
     shutdown_tx: mpsc::UnboundedSender<GameId>,
 ) {
-    let mut room = Room::new(game_id.clone(), settings, creator, cmd_tx);
+    let _guard = Unregister { game_id: game_id.clone(), listed: listed.clone(), shutdown_tx };
+    let mut room = Room::new(game_id, settings, creator, cmd_tx);
     let mut phase = Phase::Lobby;
 
     loop {
@@ -32,10 +33,22 @@ pub async fn room_actor(
         }
         *listed.lock().unwrap() = listing(&room, &phase);
     }
+}
 
-    *listed.lock().unwrap() = None;
-    let _ = shutdown_tx.send(game_id);
-    log::info!("Room actor shut down");
+/// Takes the room off the public list and out of the registry when the actor ends,
+/// even by a panic, so a crashed room never lingers as a room nobody can join.
+struct Unregister {
+    game_id: GameId,
+    listed: SharedListing,
+    shutdown_tx: mpsc::UnboundedSender<GameId>,
+}
+
+impl Drop for Unregister {
+    fn drop(&mut self) {
+        *self.listed.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
+        let _ = self.shutdown_tx.send(self.game_id.clone());
+        log::info!("Room actor shut down");
+    }
 }
 
 /// Sleeps until `deadline`, or forever if there is none.
