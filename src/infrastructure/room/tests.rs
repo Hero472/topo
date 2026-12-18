@@ -1341,6 +1341,16 @@ async fn a_visitor_with_only_the_code_knocks_and_the_host_lets_them_in() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_knock_survives_a_settings_change() {
+    let (room, alice, _) = private_lobby().await;
+    let mut bob = room.join(2, "Bob").await;
+    update_settings(&room, &alice, slow_turns());
+    answer(&room, &alice, &bob, true);
+    settle().await;
+    assert_eq!(welcome(&bob.events()).expect("still let in").0.seat, Some(PlayerIdx(1)));
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_visitor_the_host_turns_away_is_closed_out() {
     let (mut room, alice, _) = private_lobby().await;
     let mut bob = room.join(2, "Bob").await;

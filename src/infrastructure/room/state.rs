@@ -142,13 +142,14 @@ impl Room {
             .or_else(|| self.seats.iter().position(Option::is_some).map(PlayerIdx))
     }
 
-    /// Closes every spectator's socket and forgets them.
+    /// Closes every spectator's socket and forgets them. Knocking visitors keep their requests.
     pub fn dismiss_spectators(&mut self, reason: &'static str) {
         for watcher in self.spectators.values() {
             let _ = watcher.conn.tx.try_send(ServerMsg::Close { code: close_code::ROOM_CLOSED, reason });
         }
         self.spectators.clear();
-        self.seat_requests.clear();
+        let knocking = &self.knocking;
+        self.seat_requests.retain(|id| knocking.contains_key(id));
     }
 
     /// A spectator or a knocking visitor.
