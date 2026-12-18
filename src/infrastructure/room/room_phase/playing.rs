@@ -158,7 +158,10 @@ pub fn action(
         }
     };
 
-    playing.missed[player_idx.as_usize()] = 0;
+    // Drawing is automatic, so only moving a card shows the player is there.
+    if action != Action::Draw {
+        playing.missed[player_idx.as_usize()] = 0;
+    }
     if matches!(action, Action::OpenScale { .. } | Action::PlayHand { .. } | Action::PlayPersonal { .. } | Action::PlaySide { .. }) {
         playing.played[player_idx.as_usize()] += 1;
     }
