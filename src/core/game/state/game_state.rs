@@ -25,6 +25,9 @@ pub struct GameState {
     turn_phase: TurnPhase,
     turn_seconds: Seconds,
     seed: Seed,
+    /// Cards dealt to each personal pile, and the hand size refills go back up to.
+    personal_count: usize,
+    hand_count: usize,
 }
 
 
@@ -64,6 +67,8 @@ impl GameState {
             turn_phase: TurnPhase::Draw,
             turn_seconds,
             seed,
+            personal_count,
+            hand_count,
         }
     }
 
@@ -85,6 +90,8 @@ impl GameState {
             turn_phase: TurnPhase::Draw,
             turn_seconds,
             seed: Seed(0),
+            personal_count: 13,
+            hand_count: crate::core::game::board::player_board::NORMAL_HAND_SIZE,
         }
     }
 
@@ -133,8 +140,8 @@ impl GameState {
         self.card_dealer = CardDealer::new(self.seed);
         let (personal_piles, hands) = self.card_dealer.deal_initial(
             self.players.len(),
-            13,
-            5,
+            self.personal_count,
+            self.hand_count,
         );
         for (board, (personal, hand)) in self.players.iter_mut().zip(
             personal_piles.into_iter().zip(hands.into_iter())
@@ -193,7 +200,7 @@ impl GameState {
         if let Some(card) = self.draw_one() {
             drawn.push(self.players[idx].draw_to_hand(card));
         }
-        while self.players[idx].hand.len() < 5 {
+        while self.players[idx].hand.len() < self.hand_count {
             if let Some(card) = self.draw_one() {
                 drawn.push(self.players[idx].draw_to_hand(card));
             } else {
@@ -212,7 +219,7 @@ impl GameState {
         let idx = self.current_vec_index_of(player_idx);
 
         if self.players[idx].hand_len() == 0 {
-            while self.players[idx].hand.len() < 5 {
+            while self.players[idx].hand.len() < self.hand_count {
                 if let Some(card) = self.draw_one() {
                     self.players[idx].draw_to_hand(card);
                     drawn.push(card);
@@ -466,6 +473,16 @@ mod tests {
         assert_eq!(gs.phase, GamePhase::Playing);
         assert_eq!(gs.turn_phase, TurnPhase::Draw);
         assert_eq!(current_turn_player(&gs), PlayerIdx(0));
+    }
+
+    #[test]
+    fn start_game_keeps_the_deal_sizes_it_was_made_with() {
+        let mut gs = GameState::new(GameId("sizes".into()), Seed(7), 10, 4, Seconds(60));
+        gs.start_game();
+        for p in &gs.players {
+            assert_eq!(p.personal.len(), 10);
+            assert_eq!(p.hand.len(), 4);
+        }
     }
 
     /// Seat 0 with an empty hand, nothing to draw, no scale open, and a 5 on its personal pile.
