@@ -45,7 +45,10 @@ WS   /ws/{invite_code}?token=…&v=1&key=…
 - `POST /api/quick-match` takes the same `{ settings }` as creating a room (always public,
   and the name is ignored).
   It returns the longest-waiting public room with exactly those settings, or opens a new one
-  (`created: true`) and you wait in it for the next player. Then connect with the invite code.
+  (`created: true`) and you wait in it for the next player. Only rooms with a player seated
+  and online are matched. Your own room is never a match: asking again (even before you
+  connect, or after you drop) returns it with `created: true` instead of opening another.
+  Then connect with the invite code.
   On 4005 (someone else got there first), call it again.
 - `token` is secret; `player_id` is public. Keep the token to come back to the same seat.
 - **Names** belong to the session; rooms take them from it. Without a `name`, the server
