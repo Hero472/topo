@@ -107,9 +107,11 @@ pub async fn ws_handler(
                             }
                         }
                         None => {
-                            // The room is gone without saying why (its actor stopped).
+                            // The room dropped this socket without a word: it fell too far behind,
+                            // or the room's actor stopped. Reconnecting gets a fresh snapshot, or
+                            // 4002 if the room is really gone.
                             log::info!("Room channel closed for player {:?}", player_id);
-                            let _ = session.close(Some(close_reason(close_code::ROOM_CLOSED, "Room closed"))).await;
+                            let _ = session.close(Some(close_reason(CloseCode::Again, "Lost the room, reconnect"))).await;
                             break;
                         }
                     }
