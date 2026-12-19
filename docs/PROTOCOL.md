@@ -218,6 +218,9 @@ Error codes in a failed reply: `not_your_turn`, `invalid_move`, `card_not_found`
 - **Limits per IP:** 50 open rooms (429) and 200 open sockets (close 1008). An IPv6 /64 counts
   as one IP. A session may have 3 open rooms (429), and open 20 sockets, then one every 3 s
   (close 1008).
+- **Behind a proxy:** the server knows a player's own IP only if the proxy sends it in
+  `X-Topo-Client-IP`, with `X-Topo-Proxy-Secret` equal to the server's `PROXY_SECRET` (32 or
+  more characters). Without it, everyone behind the proxy shares the limits per IP.
 - **Limits:** 10 messages a second (20 at once), 4 KB per message. HTTP request bodies
   are capped at 1 KB (413). A socket that stops
   reading for too long is dropped, and can reconnect for a fresh `welcome`.

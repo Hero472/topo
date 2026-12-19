@@ -4,7 +4,7 @@ use actix_web::{web, HttpRequest, HttpResponse};
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    app_state::AppState, core::{game_id::GameId, player::PlayerId}, infrastructure::rate_limit::client_ip, infrastructure::room::{listing::{Listed, PublicRoom}, room_handler::RoomHandle, seat::JoinStatus, settings::{RoomSettings, Visibility}},
+    app_state::AppState, core::{game_id::GameId, player::PlayerId}, infrastructure::room::{listing::{Listed, PublicRoom}, room_handler::RoomHandle, seat::JoinStatus, settings::{RoomSettings, Visibility}},
 };
 
 /// Open rooms one session may have created. A room counts until it closes
@@ -45,7 +45,7 @@ pub async fn create_game(
         Ok(settings) => settings,
         Err(error) => return HttpResponse::BadRequest().json(serde_json::json!({ "error": error })),
     };
-    match open_room(&state, creator, client_ip(&req), settings) {
+    match open_room(&state, creator, state.client_ip(&req), settings) {
         Ok(created) => HttpResponse::Ok().json(created),
         Err(refused) => refused,
     }
@@ -87,7 +87,7 @@ pub async fn quick_match(
     if let Some(invite_code) = own_waiting_room(&state, player, &settings).await {
         return HttpResponse::Ok().json(QuickMatchResponse { invite_code, created: true });
     }
-    match open_room(&state, player, client_ip(&req), settings) {
+    match open_room(&state, player, state.client_ip(&req), settings) {
         Ok(created) => HttpResponse::Ok().json(QuickMatchResponse { invite_code: created.invite_code, created: true }),
         Err(refused) => refused,
     }

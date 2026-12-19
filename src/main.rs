@@ -12,7 +12,7 @@ use topo::infrastructure::invite_code_store::InviteCodeStore;
 use topo::infrastructure::session_handler::{create_session, rename_session};
 use topo::infrastructure::session_store::SessionStore;
 use topo::infrastructure::allowed_origins::AllowedOrigins;
-use topo::infrastructure::rate_limit::{CONNECT_BURST, CONNECTS_PER_SECOND, KeyedLimiter, SESSION_BURST, SESSIONS_PER_SECOND, WRONG_CODE_BURST, WRONG_CODES_PER_SECOND};
+use topo::infrastructure::rate_limit::{ProxySecret, CONNECT_BURST, CONNECTS_PER_SECOND, KeyedLimiter, SESSION_BURST, SESSIONS_PER_SECOND, WRONG_CODE_BURST, WRONG_CODES_PER_SECOND};
 use std::sync::{Arc, Mutex};
 use std::collections::HashMap;
 
@@ -72,6 +72,7 @@ async fn main() -> std::io::Result<()> {
         code_limiter,
         connect_limiter,
         open_sockets: Default::default(),
+        proxy_secret: ProxySecret::from_env(),
     });
 
     log::info!("Server running at http://localhost:8080");

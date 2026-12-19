@@ -8,7 +8,7 @@ use serde::Deserialize;
 use crate::app_state::AppState;
 use crate::infrastructure::error::ErrorCode;
 use crate::infrastructure::message::{ClientMsg, Envelope, PROTOCOL_VERSION, ReplyError, ReqIdOnly, ServerMsg, close_code};
-use crate::infrastructure::rate_limit::{TokenBucket, client_ip};
+use crate::infrastructure::rate_limit::TokenBucket;
 use crate::infrastructure::room::room_command::Request;
 use crate::infrastructure::room::seat::JoinStatus;
 
@@ -57,7 +57,7 @@ pub async fn ws_handler(
     if !state.connect_limiter.lock().unwrap().allow(player_id, Instant::now()) {
         return refuse(&req, body, CloseCode::Policy.into(), "Connecting too often, try again later");
     }
-    let ip = client_ip(&req);
+    let ip = state.client_ip(&req);
     let socket = ip.map(|ip| state.open_sockets.open(ip));
     if let Some(None) = socket {
         return refuse(&req, body, CloseCode::Policy.into(), "Too many connections from your network");
