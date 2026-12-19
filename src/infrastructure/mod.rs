@@ -1,6 +1,7 @@
 pub mod room;
 pub mod server_event;
 pub mod message;
+pub mod open_sockets;
 pub mod views;
 pub mod clock;
 pub mod ws_handler;

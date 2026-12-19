@@ -32,10 +32,13 @@ use crate::utils::invite_code;
 
 /// Most connections without a seat a room accepts.
 const MAX_SPECTATORS: usize = 20;
-/// How long a room may sit in the lobby: a room nobody joins, two players who never get ready,
+/// How long a room may sit in the lobby: a host nobody joins, two players who never get ready,
 /// or a finished game nobody plays again.
 /// Counted again from each time someone takes a seat, so a newcomer always gets the full time.
 const LOBBY_TTL: Duration = Duration::from_secs(30 * 60);
+/// How long a new room waits for its first player. Whoever opens a room connects at once,
+/// so one that stays empty is abandoned.
+const EMPTY_TTL: Duration = Duration::from_secs(5 * 60);
 
 /// Why a seated player is being removed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -105,7 +108,7 @@ impl Room {
             seed: None,
             cmd_tx,
             grace_deadlines: HashMap::new(),
-            expires_at: Some(Instant::now() + LOBBY_TTL),
+            expires_at: Some(Instant::now() + EMPTY_TTL),
         }
     }
 

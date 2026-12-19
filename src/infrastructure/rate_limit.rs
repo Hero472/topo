@@ -1,13 +1,13 @@
 use std::collections::HashMap;
 use std::hash::Hash;
-use std::net::IpAddr;
+use std::net::{IpAddr, Ipv6Addr};
 use std::time::Instant;
 
 use actix_web::HttpRequest;
 
 /// Sessions one IP may create: 50 at once, then one a second. Loose on purpose: many
 /// players can share an IP (a school, an office), and a session costs almost nothing.
-/// Rooms are limited per session instead.
+/// Rooms have their own limits.
 pub const SESSIONS_PER_SECOND: f64 = 1.0;
 pub const SESSION_BURST: f64 = 50.0;
 
@@ -16,7 +16,12 @@ pub const SESSION_BURST: f64 = 50.0;
 pub const WRONG_CODES_PER_SECOND: f64 = 1.0 / 30.0;
 pub const WRONG_CODE_BURST: f64 = 20.0;
 
-/// The caller's IP. Behind Fly's proxy that's the `Fly-Client-IP` header, which Fly
+/// WebSockets one player may open: 20 at once, then one every 3 s. Plenty for a bad network,
+/// too few to keep knocking on a room's door.
+pub const CONNECTS_PER_SECOND: f64 = 1.0 / 3.0;
+pub const CONNECT_BURST: f64 = 20.0;
+
+/// The caller's IP, as the limits count it (see `limit_key`). Behind Fly's proxy that's the `Fly-Client-IP` header, which Fly
 /// sets itself; `X-Forwarded-For` is not used, since a client can write its first entry.
 pub fn client_ip(req: &HttpRequest) -> Option<IpAddr> {
     req.headers()
@@ -24,6 +29,16 @@ pub fn client_ip(req: &HttpRequest) -> Option<IpAddr> {
         .and_then(|v| v.to_str().ok())
         .and_then(|v| v.parse().ok())
         .or_else(|| req.peer_addr().map(|addr| addr.ip()))
+        .map(limit_key)
+}
+
+/// One home gets a whole /64 of IPv6 addresses, so they count as one; otherwise a caller
+/// could dodge every limit by changing address.
+fn limit_key(ip: IpAddr) -> IpAddr {
+    match ip.to_canonical() {
+        IpAddr::V6(v6) => IpAddr::V6(Ipv6Addr::from_bits(v6.to_bits() & (!0 << 64))),
+        v4 => v4,
+    }
 }
 
 /// A token bucket: `burst` requests at once, refilled at `per_second`.
@@ -102,6 +117,15 @@ mod tests {
     use std::time::Duration;
 
     use super::*;
+
+    #[test]
+    fn addresses_of_one_home_count_as_one() {
+        let key = |ip: &str| limit_key(ip.parse().unwrap());
+        assert_eq!(key("2001:db8:1:2::1"), key("2001:db8:1:2:ffff::9"));
+        assert_ne!(key("2001:db8:1:2::1"), key("2001:db8:1:3::1"));
+        assert_eq!(key("::ffff:203.0.113.7"), key("203.0.113.7"));
+        assert_ne!(key("203.0.113.7"), key("203.0.113.8"));
+    }
 
     #[test]
     fn a_bucket_allows_its_burst_then_refills() {

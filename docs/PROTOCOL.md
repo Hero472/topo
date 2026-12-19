@@ -67,7 +67,7 @@ WS   /ws/{invite_code}?token=…&v=1&key=…
 | Code | Meaning | The client should |
 |---|---|---|
 | 1000 | You left the room | go back to the menu |
-| 1008 | Too many messages | wait, then reconnect |
+| 1008 | Too many messages or connections | wait, then reconnect |
 | 1013 | The socket fell behind and was dropped | reconnect; you get a fresh `welcome` |
 | 4001 | Unknown or missing session | get a new session |
 | 4002 | The room doesn't exist or has closed (the reason says why) | go back to the menu |
@@ -199,8 +199,8 @@ Error codes in a failed reply: `not_your_turn`, `invalid_move`, `card_not_found`
   or the host's yes after knocking; the room's creator never knocks.
 - **Removing:** whoever the host removes is closed with 4006 and can't come back with
   the same session. A removed player's seat frees as if they had left.
-- **Room lifetime:** a room closes after 30 minutes in the lobby, counted again each time
-  someone takes a seat or a game ends. A running game has no limit.
+- **Room lifetime:** a new room closes after 5 minutes if nobody connects. Then, a room closes
+  after 30 minutes in the lobby, counted again each time someone takes a seat or a game ends. A running game has no limit.
 - **After a game:** the room is a lobby again. A rematch is both players getting ready,
   with the same countdown as the first game. Seats free up and fill like any lobby seat.
   The score counts wins and draws while the same two play; it starts over when someone new
@@ -215,6 +215,9 @@ Error codes in a failed reply: `not_your_turn`, `invalid_move`, `card_not_found`
   (`game_over` reason `missed_turns`). Moving a card resets the count; drawing alone does not.
 - **Disconnects:** a player who drops keeps the seat for the grace period (10 minutes in
   the lobby, 2 during a game). The turn clock does not stop for them.
+- **Limits per IP:** 50 open rooms (429) and 200 open sockets (close 1008). An IPv6 /64 counts
+  as one IP. A session may have 3 open rooms (429), and open 20 sockets, then one every 3 s
+  (close 1008).
 - **Limits:** 10 messages a second (20 at once), 4 KB per message. HTTP request bodies
   are capped at 1 KB (413). A socket that stops
   reading for too long is dropped, and can reconnect for a fresh `welcome`.
