@@ -120,8 +120,8 @@ sees card backs, `{ "deck": "red" }`. A face-up card is `{ "suit", "value", "dec
 | `game_started {game}` | A game (or rematch) began |
 | `card_moved {from, to, card}` | One card moved (see below) |
 | `personal_pile_updated {seat, pile}` | A personal pile lost its top card; the next one shows |
-| `scale_completed {scale}` | A scale took its last card and was cleared |
-| `dealer_updated {dealer}` | Cards were drawn; the dealer's count and preview changed |
+| `scale_completed {scale}` | A scale took its last card and was cleared; its cards are in the discard of the `dealer_updated` that follows |
+| `dealer_updated {dealer}` | Cards were drawn or a scale was finished. `discard` holds the cards of finished scales, oldest first; a draw that finds 10 cards or fewer shuffles them back under the draw pile, so it is empty again |
 | `turn {seat, number, ends_at, ended_by}` | A new turn began. `number` counts from 1; `ended_by` says how the last turn ended: `move`, `timeout` or `stuck` |
 | `game_over {result, score}` | The game ended (see below); the room is back in the lobby |
 | `settings_changed {settings}` | The host changed the settings; every ready flag is cleared |

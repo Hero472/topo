@@ -141,6 +141,9 @@ pub struct DealerView {
     pub count: usize,
     /// The deck colours of the next cards, nearest first.
     pub preview: Vec<DeckColor>,
+    /// The cards of finished scales, oldest first: the last one is on top. Everyone saw them
+    /// played. It empties when they are shuffled back under the draw pile.
+    pub discard: Vec<Card>,
 }
 
 /// A card face up, or face down: a back only shows which deck the card is from.
@@ -178,6 +181,7 @@ pub fn dealer_view(game: &GameState) -> DealerView {
     DealerView {
         count: game.card_dealer().remaining(),
         preview: game.card_dealer().draw_pile.iter().rev().take(DEALER_PREVIEW_SIZE).map(|card| card.deck).collect(),
+        discard: game.card_dealer().discard_pile.clone(),
     }
 }
 
@@ -203,7 +207,8 @@ mod tests {
     use serde_json::json;
 
     use super::*;
-    use crate::core::game::{card::Suit, dealer::CardDealer, state::{Seconds, state_types::Seed}};
+    use crate::core::game_index::HandIdx;
+    use crate::core::game::{actions::Action, card::Suit, dealer::CardDealer, state::{Seconds, state_types::Seed}};
 
     const TURN: TurnView = TurnView { seat: PlayerIdx(0), number: 1, ends_at: 1_000 };
 
@@ -267,6 +272,34 @@ mod tests {
         assert_eq!(view.dealer.preview[0], DeckColor::Red);
         assert_eq!(view.dealer.preview.len(), DEALER_PREVIEW_SIZE);
         assert_eq!(view.turn, TURN);
+    }
+
+    #[test]
+    fn a_finished_scale_shows_in_the_discard_until_it_is_reshuffled() {
+        let run: Vec<Card> = (1..=12).map(|value| card(DeckColor::Blue, value)).collect();
+        let mut dealer = CardDealer::new(Seed(0));
+        dealer.draw_pile.cards.truncate(10);
+        // The 13 keeps the hand from emptying, so nothing is drawn until the next turn.
+        let hand = [run.clone(), vec![card(DeckColor::Red, 13)]].concat();
+        let boards = vec![board(0, hand, vec![card(DeckColor::Red, 1)]), board(1, vec![], vec![card(DeckColor::Red, 2)])];
+        let mut game = GameState::test_new(boards, PlayerIdx(0), dealer, Seconds(30));
+        let first = HandIdx(0);
+
+        game.apply_move(PlayerIdx(0), Action::Draw).unwrap();
+        game.apply_move(PlayerIdx(0), Action::OpenScale { hand_idx: first }).unwrap();
+        for _ in 2..=12 {
+            assert!(dealer_view(&game).discard.is_empty());
+            game.apply_move(PlayerIdx(0), Action::PlayHand { hand_idx: first, scale_idx: ScaleIdx(0) }).unwrap();
+        }
+        assert_eq!(game_view(&game, Some(PlayerIdx(1)), TURN).dealer.discard, run);
+        assert_eq!(game_view(&game, None, TURN).dealer.discard, run);
+
+        // Only ten cards are left to draw, so the next draw shuffles the discard back in.
+        game.apply_move(PlayerIdx(0), Action::MoveToSide { hand_idx: first, stack_idx: StackIdx(0) }).unwrap();
+        game.apply_move(PlayerIdx(1), Action::Draw).unwrap();
+        let after = dealer_view(&game);
+        assert!(after.discard.is_empty());
+        assert_eq!(after.count, 10 + 12 - 6, "a first hand is 6 cards");
     }
 
     #[test]
