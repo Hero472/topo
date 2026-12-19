@@ -45,9 +45,14 @@ pub fn announce(room: &Room, game: &GameState, seat: PlayerIdx, action: &Action,
     if let MoveSuccess::ScalePlaced { scale_id, completed: true, .. } = result.success {
         room.broadcast(&ServerEvent::ScaleCompleted { scale: scale_id });
     }
-    if result.drawn_cards.as_ref().is_some_and(|drawn| !drawn.is_empty()) {
+    if changes_dealer(result) {
         room.broadcast(&ServerEvent::DealerUpdated { dealer: dealer_view(game) });
     }
+}
+
+/// Whether a move drew cards or sent a finished scale to the discard.
+fn changes_dealer(result: &MoveResult) -> bool {
+    [&result.drawn_cards, &result.discarded_cards].into_iter().flatten().any(|cards| !cards.is_empty())
 }
 
 /// The cards `action` moved, in order: the card played (if any), then the cards drawn.
@@ -130,6 +135,15 @@ mod tests {
             .map(|(i, c)| (Zone::Dealer, Zone::Hand { seat: SEAT, index: i }, *c))
             .collect();
         assert_eq!(dealt, expected);
+    }
+
+    #[test]
+    fn the_dealer_changes_when_cards_are_drawn_or_discarded() {
+        let placed = |drawn, discarded_cards| MoveResult { discarded_cards, ..result(MoveSuccess::Success, drawn) };
+        assert!(changes_dealer(&placed(Some(vec![card()]), None)));
+        assert!(changes_dealer(&placed(None, Some(vec![card()]))));
+        assert!(!changes_dealer(&placed(Some(vec![]), None)));
+        assert!(!changes_dealer(&placed(None, None)));
     }
 
     #[test]
