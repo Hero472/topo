@@ -21,13 +21,52 @@ pub const WRONG_CODE_BURST: f64 = 20.0;
 pub const CONNECTS_PER_SECOND: f64 = 1.0 / 3.0;
 pub const CONNECT_BURST: f64 = 20.0;
 
-/// The caller's IP, as the limits count it (see `limit_key`). Behind Fly's proxy that's the `Fly-Client-IP` header, which Fly
+/// What the site's proxy (the Cloudflare worker) sends: the player's IP, and the secret that
+/// proves the request comes from it. Anyone can call this server directly and write the first.
+const PLAYER_IP: &str = "X-Topo-Client-IP";
+const PROXY_SECRET: &str = "X-Topo-Proxy-Secret";
+
+/// The secret shared with the site's proxy, from `PROXY_SECRET`.
+#[derive(Clone)]
+pub struct ProxySecret(String);
+
+impl ProxySecret {
+    /// Shortest secret accepted: a shorter one could be guessed.
+    const MIN_CHARS: usize = 32;
+
+    /// `None` if it isn't set; then every caller is known by their own connection's IP.
+    pub fn from_env() -> Option<Self> {
+        let secret = std::env::var("PROXY_SECRET").ok().and_then(|value| Self::new(&value));
+        if secret.is_none() {
+            log::warn!("No PROXY_SECRET of {}+ characters: players behind the site's proxy share its IP limits", Self::MIN_CHARS);
+        }
+        secret
+    }
+
+    pub fn new(value: &str) -> Option<Self> {
+        let value = value.trim();
+        (value.len() >= Self::MIN_CHARS).then(|| Self(value.into()))
+    }
+
+    /// Compares every byte, so the time it takes says nothing about how much was right.
+    fn matches(&self, given: &[u8]) -> bool {
+        let secret = self.0.as_bytes();
+        secret.len() == given.len()
+            && std::hint::black_box(secret.iter().zip(given).fold(0, |diff, (a, b)| diff | (a ^ b))) == 0
+    }
+}
+
+/// The caller's IP, as the limits count it (see `limit_key`). Through the site's proxy that's
+/// the player's IP, which is trusted only next to the right secret. Otherwise, behind Fly's proxy that's the `Fly-Client-IP` header, which Fly
 /// sets itself; `X-Forwarded-For` is not used, since a client can write its first entry.
-pub fn client_ip(req: &HttpRequest) -> Option<IpAddr> {
-    req.headers()
-        .get("Fly-Client-IP")
-        .and_then(|v| v.to_str().ok())
-        .and_then(|v| v.parse().ok())
+pub fn client_ip(req: &HttpRequest, proxy_secret: Option<&ProxySecret>) -> Option<IpAddr> {
+    let ip_in = |header: &str| req.headers().get(header)?.to_str().ok()?.parse::<IpAddr>().ok();
+    let from_proxy = proxy_secret
+        .zip(req.headers().get(PROXY_SECRET))
+        .is_some_and(|(secret, given)| secret.matches(given.as_bytes()));
+
+    from_proxy.then(|| ip_in(PLAYER_IP)).flatten()
+        .or_else(|| ip_in("Fly-Client-IP"))
         .or_else(|| req.peer_addr().map(|addr| addr.ip()))
         .map(limit_key)
 }
@@ -117,6 +156,26 @@ mod tests {
     use std::time::Duration;
 
     use super::*;
+
+    #[test]
+    fn the_players_ip_is_trusted_only_with_the_proxys_secret() {
+        let secret = ProxySecret::new(&"s".repeat(32));
+        let ip = |given: Option<String>, configured: Option<&ProxySecret>| {
+            let mut req = actix_web::test::TestRequest::get()
+                .insert_header(("Fly-Client-IP", "198.51.100.1"))
+                .insert_header((PLAYER_IP, "203.0.113.7"));
+            if let Some(given) = given {
+                req = req.insert_header((PROXY_SECRET, given));
+            }
+            client_ip(&req.to_http_request(), configured).unwrap().to_string()
+        };
+        assert_eq!(ip(Some("s".repeat(32)), secret.as_ref()), "203.0.113.7");
+        for wrong in [None, Some(String::new()), Some("s".repeat(31)), Some("x".repeat(32))] {
+            assert_eq!(ip(wrong, secret.as_ref()), "198.51.100.1", "the proxy's own IP, or a direct caller's");
+        }
+        assert_eq!(ip(Some("s".repeat(32)), None), "198.51.100.1", "nothing is trusted without a secret set");
+        assert!(ProxySecret::new("short").is_none());
+    }
 
     #[test]
     fn addresses_of_one_home_count_as_one() {
