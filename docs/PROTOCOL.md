@@ -21,7 +21,7 @@ WS   /ws/{invite_code}?token=…&v=1&key=…
 - `POST /api/games` takes `{ "settings": { "name": "", "turn_seconds": 60, "allow_spectators": false, "chat": true, "visibility": "private" } }`.
   Any field left out (or the whole `settings`) keeps the default shown. `turn_seconds` is 30–300;
   a bad value gets a 400 that says which field is wrong. `name` (at most 40 characters,
-  trimmed, control characters dropped) shows in the room list and the preview; empty means
+  cleaned like a player's name) shows in the room list and the preview; empty means
   none, so show something like "Alice's room".
 - `GET /api/games/{invite_code}` previews an invite before joining (`InvitePreview`).
   `join` is how you would join right now: `new` (a free seat), `knock` (a private room
@@ -54,8 +54,8 @@ WS   /ws/{invite_code}?token=…&v=1&key=…
 - `token` is secret; `player_id` is public. Keep the token to come back to the same seat.
 - **Names** belong to the session; rooms take them from it. Without a `name`, the server
   picks one like `guest-k3m9p`. Keep the name on the device and send it when you need a new
-  session (a server restart forgets sessions). A name is 2–20 characters, trimmed, without
-  control characters (400 otherwise). `PUT /api/session/name` renames at once, in every
+  session (a server restart forgets sessions). A name is 2–20 characters (400 otherwise),
+  after dropping invisible characters and extra spaces. `PUT /api/session/name` renames at once, in every
   room you are in (`player_renamed`): 3 renames, then one every 5 minutes (429).
   In a room, a name equal to a seated player's (ignoring case) is shown with " (2)".
 - `v` must be `1`. A client built for another version is closed with 4004.

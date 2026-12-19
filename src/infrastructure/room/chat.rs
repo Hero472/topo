@@ -16,6 +16,7 @@ use crate::infrastructure::{
     server_event::ServerEvent,
     views::ChatLine,
 };
+use crate::utils::clean_text::clean_line;
 
 use super::{room_phase::Phase, state::Room};
 
@@ -89,9 +90,9 @@ pub fn react(room: &mut Room, player_id: PlayerId, reaction: Reaction) -> Result
     Ok(None)
 }
 
-/// Trims the text and drops control characters. Empty or too long text is refused.
+/// Cleans the text. Empty or too long text is refused.
 fn clean(text: &str) -> Result<String, ReplyError> {
-    let text: String = text.trim().chars().filter(|c| !c.is_control()).collect();
+    let text = clean_line(text);
     if text.is_empty() {
         return Err(ReplyError::new(ErrorCode::BadMessage, "The message is empty"));
     }
