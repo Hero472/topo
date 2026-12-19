@@ -3,6 +3,8 @@ use serde::{Deserialize, Serialize};
 use crate::core::{game::state::Seconds, player::PlayerId};
 use crate::infrastructure::{error::ErrorCode, message::ReplyError, server_event::ServerEvent};
 
+use crate::utils::clean_text::clean_name;
+
 use super::{room_phase::Phase, state::Room};
 
 /// Shortest and longest turn a room may have.
@@ -64,8 +66,7 @@ impl Default for Rules {
 impl RoomSettings {
     /// Cleans the name, then checks every limit; the message says which field is wrong.
     pub fn validate(mut self) -> Result<Self, &'static str> {
-        // Others will read the name, so it is cleaned the way chat lines are.
-        self.name = self.name.trim().chars().filter(|c| !c.is_control()).collect();
+        self.name = clean_name(&self.name);
         if self.name.chars().count() > MAX_NAME_CHARS {
             return Err("name must be at most 40 characters");
         }

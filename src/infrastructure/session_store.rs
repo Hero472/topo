@@ -6,6 +6,7 @@ use uuid::Uuid;
 
 use crate::core::player::PlayerId;
 use crate::infrastructure::rate_limit::TokenBucket;
+use crate::utils::clean_text::clean_name;
 use crate::utils::invite_code::random_string;
 
 /// Shortest and longest player name, in characters.
@@ -44,9 +45,8 @@ pub fn guest_name() -> String {
     format!("guest-{}", random_string(5))
 }
 
-/// Others will read the name, so it is cleaned the way chat lines are.
 pub fn clean_player_name(raw: &str) -> Result<String, &'static str> {
-    let name: String = raw.trim().chars().filter(|c| !c.is_control()).collect();
+    let name = clean_name(raw);
     if !NAME_CHARS.contains(&name.chars().count()) {
         return Err("name must be 2 to 20 characters");
     }

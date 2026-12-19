@@ -8,16 +8,21 @@ const DEFAULT_ORIGINS: &[&str] = &[
     "https://playtopo.cl",
     "https://www.playtopo.cl",
     "https://topo-frontend.pages.dev",
-    "http://localhost:5173",
-    "https://topo-backend.fly.dev",
 ];
+/// The Vite dev server. Only in a debug build: in production, a page on a visitor's own
+/// computer is another site like any other.
+const DEV_ORIGIN: &str = "http://localhost:5173";
 
 impl AllowedOrigins {
     pub fn from_env() -> Self {
         match std::env::var("ALLOWED_ORIGINS") {
             Ok(list) => Self::parse(&list),
-            Err(_) => Self(DEFAULT_ORIGINS.iter().map(|s| s.to_string()).collect()),
+            Err(_) => Self::defaults(cfg!(debug_assertions)),
         }
+    }
+
+    fn defaults(dev: bool) -> Self {
+        Self(DEFAULT_ORIGINS.iter().copied().chain(dev.then_some(DEV_ORIGIN)).map(String::from).collect())
     }
 
     fn parse(list: &str) -> Self {
@@ -47,6 +52,12 @@ mod tests {
         assert!(origins.allows(Some("https://b.example")));
         assert!(!origins.allows(Some("https://evil.example")));
         assert!(!origins.allows(Some("https://a.example.evil.example")));
+    }
+
+    #[test]
+    fn the_dev_server_is_allowed_only_in_debug_builds() {
+        assert!(AllowedOrigins::defaults(true).allows(Some(DEV_ORIGIN)));
+        assert!(!AllowedOrigins::defaults(false).allows(Some(DEV_ORIGIN)));
     }
 
     #[test]
