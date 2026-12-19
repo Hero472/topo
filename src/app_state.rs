@@ -9,6 +9,7 @@ use crate::core::game_id::GameId;
 use crate::core::player::PlayerId;
 use crate::infrastructure::allowed_origins::AllowedOrigins;
 use crate::infrastructure::invite_code_store::InviteCodeStore;
+use crate::infrastructure::open_sockets::OpenSockets;
 use crate::infrastructure::rate_limit::{KeyedLimiter, client_ip};
 use crate::infrastructure::room::room_handler::RoomHandle;
 use crate::infrastructure::room::room_registry::RoomRegistry;
@@ -25,6 +26,10 @@ pub struct AppState {
     pub session_limiter: Arc<Mutex<KeyedLimiter<IpAddr>>>,
     /// Limits how many wrong invite codes each IP tries.
     pub code_limiter: Arc<Mutex<KeyedLimiter<IpAddr>>>,
+    /// Limits how often each player opens a WebSocket.
+    pub connect_limiter: Arc<Mutex<KeyedLimiter<PlayerId>>>,
+    /// Limits how many WebSockets each IP has open.
+    pub open_sockets: OpenSockets,
 }
 
 /// This IP tried too many wrong invite codes.
@@ -70,6 +75,8 @@ impl AppState {
             allowed_origins: AllowedOrigins::from_env(),
             session_limiter: Arc::new(Mutex::new(session_limiter)),
             code_limiter: Arc::new(Mutex::new(KeyedLimiter::new(crate::infrastructure::rate_limit::WRONG_CODES_PER_SECOND, crate::infrastructure::rate_limit::WRONG_CODE_BURST))),
+            connect_limiter: Arc::new(Mutex::new(KeyedLimiter::new(crate::infrastructure::rate_limit::CONNECTS_PER_SECOND, crate::infrastructure::rate_limit::CONNECT_BURST))),
+            open_sockets: OpenSockets::default(),
         }
     }
 }

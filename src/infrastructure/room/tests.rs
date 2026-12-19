@@ -815,9 +815,9 @@ async fn leaving_is_answered_before_the_socket_is_dropped() {
 // ── Expiry ──
 
 #[tokio::test(start_paused = true)]
-async fn a_room_nobody_joins_expires_after_30_minutes() {
+async fn a_room_nobody_ever_enters_expires_after_5_minutes() {
     let mut room = TestRoom::new(false);
-    sleep(Duration::from_secs(29 * 60)).await;
+    sleep(Duration::from_secs(4 * 60)).await;
     assert!(!room.is_shut_down().await);
     sleep(Duration::from_secs(60)).await;
     assert!(room.is_shut_down().await);
@@ -826,7 +826,7 @@ async fn a_room_nobody_joins_expires_after_30_minutes() {
 #[tokio::test(start_paused = true)]
 async fn someone_who_sits_down_late_gets_the_full_lobby_time() {
     let mut room = TestRoom::new(false);
-    sleep(Duration::from_secs(29 * 60)).await;
+    sleep(Duration::from_secs(4 * 60)).await;
     let _alice = room.join(1, "Alice").await;
     sleep(Duration::from_secs(29 * 60)).await;
     assert!(!room.is_shut_down().await);
