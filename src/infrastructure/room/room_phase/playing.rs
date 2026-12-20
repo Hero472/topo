@@ -64,8 +64,16 @@ impl PlayingState {
     /// Ends the game: counts it in the score, announces the result, and the room goes
     /// back to the lobby, where both players get ready again for a rematch.
     fn end(&self, room: &mut Room, winner: Option<PlayerIdx>, reason: EndReason) -> Phase {
-        info!("Game in room {} ended: {:?} wins ({:?})", room.game_id, winner, reason);
         let result = self.result(winner, reason);
+        // With the seed, the same cards can be dealt again to look into a problem.
+        info!(
+            "room={} game ended winner={} reason={reason:?} turns={} seconds={} seed={}",
+            room.game_id.short(),
+            winner.map_or("none".into(), |seat| seat.as_usize().to_string()),
+            result.turns,
+            result.duration_ms / 1000,
+            self.game.seed().as_u64(),
+        );
         match winner {
             Some(seat) => room.score.wins[seat.as_usize()] += 1,
             None => room.score.draws += 1,
@@ -114,6 +122,7 @@ pub fn start(room: &mut Room) -> PlayingState {
 
     let mut playing = PlayingState { game, turn_deadline: Instant::now(), turn_number: 0, missed: [0, 0], played: [0, 0], started_at: Instant::now() };
     playing.start_turn(room.settings.turn_seconds);
+    info!("room={} game started first_seat={}", room.game_id.short(), playing.game.current_turn().as_usize());
     room.send_views(|seat| ServerEvent::GameStarted { game: playing.view(seat) });
 
     playing
@@ -149,10 +158,7 @@ pub fn action(
                 MoveError::NotYourTurn => "It's not your turn".into(),
             };
 
-            warn!(
-                "Invalid move by player {:?} ({:?}): {:?} -> {:?}",
-                player_id, player_idx, action, move_err
-            );
+            info!("room={} player={player_id} move refused: {action:?} -> {move_err:?}", room.game_id.short());
 
             return Err(ReplyError::new(code, message));
         }
@@ -216,7 +222,7 @@ pub fn on_leave(
 ) -> Option<Phase> {
     let winner_idx = PlayerIdx(1 - leaving_idx.as_usize());
     if room.player_at(winner_idx).is_none() {
-        warn!("Player {:?} left but no opponent exists", player_id);
+        warn!("room={} player={player_id} left but no opponent exists", room.game_id.short());
         return None;
     }
 

@@ -16,6 +16,14 @@ primary_region = 'gru'
   min_machines_running = 1
   processes = ['app']
 
+  # A new version that can't answer this is reported as a failed deploy.
+  [[http_service.checks]]
+    method = 'GET'
+    path = '/health'
+    interval = '15s'
+    timeout = '3s'
+    grace_period = '10s'
+
 [[vm]]
   memory = '1gb'
   cpu_kind = 'shared'

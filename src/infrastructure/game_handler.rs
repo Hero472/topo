@@ -117,6 +117,7 @@ fn open_room(state: &AppState, creator: PlayerId, ip: Option<IpAddr>, settings: 
         // Checked and inserted under one lock, so two requests can't both take the last place.
         let mut rooms = state.rooms.lock().unwrap();
         if rooms.len() >= MAX_ROOMS {
+            log::error!("the server is full: {MAX_ROOMS} rooms open");
             return Err(HttpResponse::ServiceUnavailable().json(serde_json::json!({ "error": "Server busy, try again later" })));
         }
         if rooms.values().filter(|room| room.creator == Some(creator)).count() >= MAX_ROOMS_PER_CREATOR {
@@ -129,6 +130,10 @@ fn open_room(state: &AppState, creator: PlayerId, ip: Option<IpAddr>, settings: 
                 "error": "Too many open games from your network, try again later"
             })));
         }
+        log::info!(
+            "room={} created player={creator} visibility={:?} turn_seconds={} rooms={}",
+            game_id.short(), settings.visibility, settings.turn_seconds.0, rooms.len() + 1
+        );
         let room = RoomHandle::new_arc(
             game_id.clone(),
             settings,

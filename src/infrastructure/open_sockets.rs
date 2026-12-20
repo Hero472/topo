@@ -21,6 +21,11 @@ impl OpenSockets {
         *count += 1;
         Some(SocketGuard { sockets: self.clone(), ip })
     }
+
+    /// Every open socket, whatever its IP.
+    pub fn count(&self) -> usize {
+        self.0.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).values().sum()
+    }
 }
 
 /// One open socket. Dropping it gives its place back, however the socket ended.

@@ -32,7 +32,9 @@ COPY src ./src
 # 5. Touch the source files to ensure Cargo rebuilds your actual code
 RUN touch src/main.rs src/lib.rs
 
-# 6. Build the final application binary
+# 6. Build the final application binary. /health reports the commit it came from.
+ARG GIT_SHA=""
+ENV GIT_SHA=$GIT_SHA
 RUN cargo build --release --locked
 
 
