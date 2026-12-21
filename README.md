@@ -25,12 +25,13 @@ Commit `bindings/` when it changes; CI refuses a PR where it is out of date.
 
 ```
 src/
-├── main.rs             starts the server and lists the routes
+├── main.rs             starts the server
 ├── app_state.rs        what all requests share: rooms, sessions, limits
 ├── core/               the rules of the game; knows nothing about the network
 │   └── game/           cards, deck, board, scales, actions, state
 └── infrastructure/     everything around the rules
-    ├── http/           the HTTP routes: rooms, sessions, health; and request logs
+    ├── background.rs   tasks that run all the time: clean-up and the status log
+    ├── http/           the list of routes, their handlers, and request logs
     ├── ws/             the WebSocket route and the count of open sockets
     ├── protocol/       the messages and views sent to clients
     │   └── snapshots/  an example of every message
