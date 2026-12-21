@@ -1,6 +1,6 @@
 //! What every bot has to respect. A new bot gets one test here that calls [`check`].
 
-use crate::ai::{Bot, BotView, bots::RandomBot, play::{BadAnswer, Finished, play}, sim::{Game, Rules}};
+use crate::ai::{Bot, BotView, bots::{RandomBot, ScalesFirstBot}, play::{BadAnswer, Finished, play}, sim::{Game, Rules}};
 use crate::core::game::actions::Action;
 
 const GAMES: u64 = 100;
@@ -26,6 +26,11 @@ fn check<B: Bot>(new: impl Fn(u64) -> B) {
 #[test]
 fn random_bot_follows_the_contract() {
     check(RandomBot::new);
+}
+
+#[test]
+fn scales_first_bot_follows_the_contract() {
+    check(ScalesFirstBot::new);
 }
 
 /// Always answers with an action that is never on the list.

@@ -21,16 +21,34 @@ Commit `bindings/` when it changes; CI refuses a PR where it is out of date.
 | `PROXY_SECRET` | 32+ random characters, the same value as in the site's Cloudflare Worker. Without it, everyone behind the Worker shares one IP's limits. |
 | `RUST_LOG` | How much to log. `info` if not set; `debug` also shows every request and message, **including players' cards**, so not in production. |
 
+## Bots
+
+Bots play on a computer, never on the server. To see which of two is better:
+
+```sh
+cargo arena scales-first random --games 10000
+```
+
+Each deal is played twice, with the bots in swapped seats, and the same options always play the
+same games. It shows a win share with its margin of error, so a difference that is only luck
+says so. Ctrl+C stops early and shows the results so far. `cargo arena --help` lists the bots
+and options.
+
+The long check that the bots' copy of the rules matches the real ones:
+`cargo test --release -- --ignored --nocapture engine`.
+
 ## Where things are
 
 ```
 src/
 ├── main.rs             starts the server
+├── bin/arena.rs        `cargo arena`: plays two bots against each other
 ├── app_state.rs        what all requests share: rooms, sessions, limits
 ├── core/               the rules of the game; knows nothing about the network
 │   └── game/           cards, deck, board, scales, actions, state
 ├── ai/                 bots, and a fast copy of the rules for them to play on; the server doesn't use it yet
 │   ├── bot.rs          the contract every bot follows
+│   ├── arena.rs        plays deals from both seats and keeps the score
 │   ├── sim/            the copy of the rules; tests check it against core/
 │   └── bots/           one file per bot
 └── infrastructure/     everything around the rules

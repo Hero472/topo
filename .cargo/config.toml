@@ -3,3 +3,7 @@
 TS_RS_EXPORT_DIR = { value = "bindings", relative = true }
 # Timestamps and ids fit in a JS number; bigint would not parse from JSON.
 TS_RS_LARGE_INT = "number"
+
+# `cargo arena scales-first random`: bot tools, built with the `lab` feature and in release.
+[alias]
+arena = "run --release --features lab --bin arena --"

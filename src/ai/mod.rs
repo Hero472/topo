@@ -6,6 +6,7 @@
 //! This uses `core` and never `infrastructure`: rooms, clocks and connections are not part
 //! of the game a bot plays.
 
+pub mod arena;
 pub mod bot;
 pub mod bots;
 pub mod play;
