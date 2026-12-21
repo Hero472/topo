@@ -93,7 +93,7 @@ fn seat_free(room: &Room, phase: &Phase) -> bool {
 /// Moves a spectator or knocking visitor into the free seat; they get a new welcome as a player.
 fn take_seat(room: &mut Room, phase: &Phase, player_id: PlayerId) {
     let watcher = room.remove_visitor(player_id).expect("a visitor");
-    info!("Visitor {:?} takes the free seat", player_id);
+    info!("room={} player={player_id} let in", room.game_id.short());
     lobby::join(room, player_id, watcher.name, watcher.conn);
     room.restart_lobby_timer(phase);
     room.welcome(phase, player_id);

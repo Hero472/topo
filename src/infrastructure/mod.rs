@@ -4,6 +4,8 @@ pub mod message;
 pub mod open_sockets;
 pub mod views;
 pub mod clock;
+pub mod health;
+pub mod request_log;
 pub mod ws_handler;
 pub mod game_handler;
 pub mod error;

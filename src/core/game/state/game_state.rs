@@ -107,6 +107,11 @@ impl GameState {
         &self.players
     }
 
+    /// The shuffle. Secret while the game runs: it tells every card.
+    pub fn seed(&self) -> Seed {
+        self.seed
+    }
+
     pub fn current_turn(&self) -> PlayerIdx {
         self.current_turn
     }

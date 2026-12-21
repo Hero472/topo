@@ -25,5 +25,9 @@ impl From<usize> for PlayerIdx {
     }
 }
 
-impl PlayerId {
+/// The start of the id: enough to follow one player through the logs.
+impl std::fmt::Display for PlayerId {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{:08x}", self.0.as_fields().0)
+    }
 }

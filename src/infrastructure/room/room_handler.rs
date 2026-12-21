@@ -17,6 +17,7 @@ use crate::infrastructure::{
 };
 
 pub struct RoomHandle {
+    pub game_id: GameId,
     /// Who created the room; rooms are limited per creator.
     pub creator: Option<PlayerId>,
     /// The IP it was created from; rooms are limited per IP too.
@@ -40,6 +41,7 @@ impl RoomHandle {
         let actor_tx = cmd_tx.clone();
         let listed = SharedListing::default();
         let handle = Arc::new(Self {
+            game_id: game_id.clone(),
             creator: Some(creator),
             creator_ip,
             created_at: now_ms(),
@@ -54,7 +56,7 @@ impl RoomHandle {
 
     #[cfg(test)]
     pub fn new_with_tx(cmd_tx: mpsc::UnboundedSender<RoomCommand>) -> Self {
-        Self { creator: None, creator_ip: None, created_at: 0, listed: SharedListing::default(), cmd_tx, next_conn_id: AtomicU64::new(0) }
+        Self { game_id: GameId("test".into()), creator: None, creator_ip: None, created_at: 0, listed: SharedListing::default(), cmd_tx, next_conn_id: AtomicU64::new(0) }
     }
 
     /// Connects a socket to the room, which seats, reconnects or lets the player watch.

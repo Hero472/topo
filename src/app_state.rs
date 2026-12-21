@@ -17,6 +17,7 @@ use crate::utils::invite_code::InviteCode;
 use crate::infrastructure::session_store::SessionStore;
 
 pub struct AppState {
+    pub started_at: Instant,
     pub rooms: RoomRegistry,
     pub room_shutdown_tx: mpsc::UnboundedSender<GameId>,
     pub invite_codes: Arc<Mutex<InviteCodeStore>>,
@@ -75,6 +76,7 @@ impl AppState {
     pub fn for_tests(session_limiter: KeyedLimiter<IpAddr>) -> Self {
         let (room_shutdown_tx, _) = mpsc::unbounded_channel();
         Self {
+            started_at: Instant::now(),
             rooms: Arc::new(Mutex::new(std::collections::HashMap::new())),
             room_shutdown_tx,
             invite_codes: Arc::new(Mutex::new(InviteCodeStore::new())),

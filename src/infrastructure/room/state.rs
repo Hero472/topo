@@ -224,7 +224,7 @@ impl Room {
 
     /// Sends to everyone but `skip`.
     pub fn broadcast_except(&self, event: &ServerEvent, skip: Option<PlayerId>) {
-        debug!("Broadcasting event: {:?}", event);
+        debug!("room={} to everyone: {event:?}", self.game_id.short());
         for (player_id, _, conn) in self.conns().filter(|(id, _, _)| Some(*id) != skip) {
             self.deliver(player_id, conn, ServerMsg::event(event.clone()));
         }
@@ -300,13 +300,13 @@ impl Room {
     }
 
     pub fn send_to(&self, player_id: PlayerId, event: ServerEvent) {
-        debug!("Sending to player {:?}: {:?}", player_id, event);
+        debug!("room={} to player={player_id}: {event:?}", self.game_id.short());
         self.send_msg(player_id, ServerMsg::event(event));
     }
 
     /// Answers a request on the player's socket.
     fn reply(&self, player_id: PlayerId, req_id: Option<ReqId>, result: Result<(), ReplyError>) {
-        debug!("Replying to {:?} ({:?}): {:?}", player_id, req_id, result);
+        debug!("room={} reply to player={player_id} req_id={req_id:?}: {result:?}", self.game_id.short());
         self.send_msg(player_id, ServerMsg::reply(req_id, result));
     }
 
@@ -317,7 +317,7 @@ impl Room {
             .or_else(|| self.visitor(player_id).map(|watcher| &watcher.conn));
         match conn {
             Some(conn) => self.deliver(player_id, conn, msg),
-            None => warn!("Cannot send to {:?}: not connected", player_id),
+            None => debug!("room={} player={player_id} is not connected, message dropped", self.game_id.short()),
         }
     }
 
@@ -335,10 +335,10 @@ impl Room {
         match conn.tx.try_send(msg) {
             Ok(()) => {}
             Err(mpsc::error::TrySendError::Full(_)) => {
-                warn!("Outbox full for {:?}, disconnecting the slow socket", player_id);
+                warn!("room={} player={player_id} too slow, disconnecting", self.game_id.short());
                 let _ = self.cmd_tx.send(RoomCommand::NetworkDisconnect { player_id, conn_id: conn.id });
             }
-            Err(mpsc::error::TrySendError::Closed(_)) => warn!("Socket of {:?} is closed", player_id),
+            Err(mpsc::error::TrySendError::Closed(_)) => debug!("room={} player={player_id} socket already closed", self.game_id.short()),
         }
     }
 
@@ -359,7 +359,6 @@ impl Room {
     /// Handles every deadline that has passed by `now`.
     pub fn on_deadline(&mut self, phase: &mut Phase, now: Instant) {
         if self.expires_at.is_some_and(|expiry| expiry <= now) {
-            info!("Room {} expired", self.game_id);
             self.expires_at = None;
             self.shutdown("Room expired");
             return;
@@ -424,6 +423,7 @@ impl Room {
 
     /// Closes every socket with `reason`, then stops the room.
     pub fn shutdown(&self, reason: &'static str) {
+        info!("room={} closing: {reason}", self.game_id.short());
         self.close_all(reason);
         let _ = self.cmd_tx.send(RoomCommand::Shutdown);
     }
@@ -431,7 +431,7 @@ impl Room {
     // ── Commands ──
 
     pub fn handle(&mut self, phase: &mut Phase, cmd: RoomCommand) {
-        debug!("Room {} handling {:?}", self.game_id, cmd);
+        debug!("room={} handling {cmd:?}", self.game_id.short());
 
         let next = match cmd {
             RoomCommand::Attach { player_id, username, key, conn_id, sender } => {
@@ -524,6 +524,7 @@ impl Room {
             self.cancel_grace(player_id);
             self.welcome(phase, player_id);
             if old.is_none() {
+                info!("room={} player={player_id} reconnected", self.game_id.short());
                 let seat = self.seat_idx(player_id).expect("seated");
                 let event = ServerEvent::Connection { seat, connected: true, grace_until: None };
                 self.broadcast_except(&event, Some(player_id));
@@ -544,11 +545,12 @@ impl Room {
             let _ = conn.tx.try_send(ServerMsg::Close { code: close_code::NO_HOST, reason: "Nobody is in the room to let you in" });
             None
         } else if self.spectators.contains_key(&player_id) || self.can_spectate() {
+            info!("room={} player={player_id} watching", self.game_id.short());
             let old = self.spectators.insert(player_id, Watcher { name: username, conn });
             self.welcome(phase, player_id);
             old.map(|watcher| watcher.conn)
         } else {
-            warn!("{:?} can't join: no seat and no room to watch", player_id);
+            info!("room={} player={player_id} turned away: full", self.game_id.short());
             let _ = conn.tx.try_send(ServerMsg::Close { code: close_code::ROOM_FULL, reason: "Room is full" });
             None
         };
@@ -609,7 +611,9 @@ impl Room {
         seat.conn = None;
         // The turn clock keeps running: a disconnected player's turns time out as usual.
 
-        let deadline = self.start_grace(player_id, grace_seconds(phase));
+        let grace = grace_seconds(phase);
+        info!("room={} player={player_id} lost connection, seat kept for {grace}s", self.game_id.short());
+        let deadline = self.start_grace(player_id, grace);
         self.broadcast(&ServerEvent::Connection { seat: idx, connected: false, grace_until: Some(unix_ms(deadline)) });
         // Before a game, someone who is gone is not ready: a game never starts without them.
         match phase {
@@ -630,9 +634,10 @@ impl Room {
         }
 
         let Some(idx) = self.seat_idx(player_id) else {
-            warn!("{:?} for unknown player {:?}", reason, player_id);
+            warn!("room={} player={player_id} is not here but {reason:?}", self.game_id.short());
             return None;
         };
+        info!("room={} player={player_id} gave up seat={} reason={reason:?}", self.game_id.short(), idx.as_usize());
         self.seats[idx.as_usize()] = None;
 
         match phase {
