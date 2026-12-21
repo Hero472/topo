@@ -29,6 +29,10 @@ src/
 ├── app_state.rs        what all requests share: rooms, sessions, limits
 ├── core/               the rules of the game; knows nothing about the network
 │   └── game/           cards, deck, board, scales, actions, state
+├── ai/                 bots, and a fast copy of the rules for them to play on; the server doesn't use it yet
+│   ├── bot.rs          the contract every bot follows
+│   ├── sim/            the copy of the rules; tests check it against core/
+│   └── bots/           one file per bot
 └── infrastructure/     everything around the rules
     ├── background.rs   tasks that run all the time: clean-up and the status log
     ├── http/           the list of routes, their handlers, and request logs
