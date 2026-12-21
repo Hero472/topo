@@ -42,6 +42,8 @@ jobs:
       - uses: superfly/flyctl-actions/setup-flyctl@ed8efb33836e8b2096c7fd3ba1c8afe303ebbff1 # 1.6
       # --ha=false: exactly one machine. Rooms live in memory, so two players sent to
       # different machines would never meet.
-      - run: flyctl deploy --remote-only --ha=false --build-arg GIT_SHA=${{ github.sha }}
+      # --local-only: the image is built here, with the runner's Docker, and only the result
+      # goes to Fly. Fly's own builder (Depot) rejected this app's builds.
+      - run: flyctl deploy --local-only --ha=false --build-arg GIT_SHA=${{ github.sha }}
         env:
           FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
