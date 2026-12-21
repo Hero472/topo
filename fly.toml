@@ -4,7 +4,7 @@
 #
 
 app = 'topo'
-primary_region = 'gru'
+primary_region = 'iad'
 
 [build]
 
@@ -16,7 +16,15 @@ primary_region = 'gru'
   min_machines_running = 1
   processes = ['app']
 
+  # A new version that can't answer this is reported as a failed deploy.
+  [[http_service.checks]]
+    method = 'GET'
+    path = '/health'
+    interval = '15s'
+    timeout = '3s'
+    grace_period = '10s'
+
 [[vm]]
-  memory = '1gb'
+  memory = '256mb'
   cpu_kind = 'shared'
   cpus = 1

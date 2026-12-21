@@ -9,13 +9,15 @@ use crate::core::game_id::GameId;
 use crate::core::player::PlayerId;
 use crate::infrastructure::allowed_origins::AllowedOrigins;
 use crate::infrastructure::invite_code_store::InviteCodeStore;
-use crate::infrastructure::rate_limit::{KeyedLimiter, client_ip};
+use crate::infrastructure::open_sockets::OpenSockets;
+use crate::infrastructure::rate_limit::{KeyedLimiter, ProxySecret, client_ip};
 use crate::infrastructure::room::room_handler::RoomHandle;
 use crate::infrastructure::room::room_registry::RoomRegistry;
 use crate::utils::invite_code::InviteCode;
 use crate::infrastructure::session_store::SessionStore;
 
 pub struct AppState {
+    pub started_at: Instant,
     pub rooms: RoomRegistry,
     pub room_shutdown_tx: mpsc::UnboundedSender<GameId>,
     pub invite_codes: Arc<Mutex<InviteCodeStore>>,
@@ -25,6 +27,12 @@ pub struct AppState {
     pub session_limiter: Arc<Mutex<KeyedLimiter<IpAddr>>>,
     /// Limits how many wrong invite codes each IP tries.
     pub code_limiter: Arc<Mutex<KeyedLimiter<IpAddr>>>,
+    /// Limits how often each player opens a WebSocket.
+    pub connect_limiter: Arc<Mutex<KeyedLimiter<PlayerId>>>,
+    /// Limits how many WebSockets each IP has open.
+    pub open_sockets: OpenSockets,
+    /// Proves that a request comes through the site's proxy, which then says who the player is.
+    pub proxy_secret: Option<ProxySecret>,
 }
 
 /// This IP tried too many wrong invite codes.
@@ -32,9 +40,14 @@ pub struct AppState {
 pub struct TooManyWrongCodes;
 
 impl AppState {
+    /// The caller's IP, for the limits per IP.
+    pub fn client_ip(&self, req: &HttpRequest) -> Option<IpAddr> {
+        client_ip(req, self.proxy_secret.as_ref())
+    }
+
     /// Whether this caller's IP may create one more session right now.
     pub fn may_create_session(&self, req: &HttpRequest) -> bool {
-        let Some(ip) = client_ip(req) else { return true };
+        let Some(ip) = self.client_ip(req) else { return true };
         self.session_limiter.lock().unwrap().allow(ip, Instant::now())
     }
 
@@ -42,7 +55,7 @@ impl AppState {
     /// against the caller's IP; once it has none left, every lookup is refused, right
     /// or wrong, so a guesser can't tell them apart.
     pub fn room_by_code(&self, req: &HttpRequest, code: &str) -> Result<Option<Arc<RoomHandle>>, TooManyWrongCodes> {
-        let (ip, now) = (client_ip(req), Instant::now());
+        let (ip, now) = (self.client_ip(req), Instant::now());
         if ip.is_some_and(|ip| !self.code_limiter.lock().unwrap().has_left(&ip, now)) {
             return Err(TooManyWrongCodes);
         }
@@ -63,6 +76,7 @@ impl AppState {
     pub fn for_tests(session_limiter: KeyedLimiter<IpAddr>) -> Self {
         let (room_shutdown_tx, _) = mpsc::unbounded_channel();
         Self {
+            started_at: Instant::now(),
             rooms: Arc::new(Mutex::new(std::collections::HashMap::new())),
             room_shutdown_tx,
             invite_codes: Arc::new(Mutex::new(InviteCodeStore::new())),
@@ -70,6 +84,9 @@ impl AppState {
             allowed_origins: AllowedOrigins::from_env(),
             session_limiter: Arc::new(Mutex::new(session_limiter)),
             code_limiter: Arc::new(Mutex::new(KeyedLimiter::new(crate::infrastructure::rate_limit::WRONG_CODES_PER_SECOND, crate::infrastructure::rate_limit::WRONG_CODE_BURST))),
+            connect_limiter: Arc::new(Mutex::new(KeyedLimiter::new(crate::infrastructure::rate_limit::CONNECTS_PER_SECOND, crate::infrastructure::rate_limit::CONNECT_BURST))),
+            open_sockets: OpenSockets::default(),
+            proxy_secret: None,
         }
     }
 }

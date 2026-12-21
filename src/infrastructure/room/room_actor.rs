@@ -47,7 +47,11 @@ impl Drop for Unregister {
     fn drop(&mut self) {
         *self.listed.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
         let _ = self.shutdown_tx.send(self.game_id.clone());
-        log::info!("Room actor shut down");
+        if std::thread::panicking() {
+            log::error!("room={} crashed, its game is lost", self.game_id.short());
+        } else {
+            log::info!("room={} closed", self.game_id.short());
+        }
     }
 }
 

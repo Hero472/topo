@@ -31,7 +31,7 @@ pub fn remove(room: &mut Room, phase: &mut Phase, host: PlayerId, target: Player
     if let Some(conn) = &seat.conn {
         let _ = conn.tx.try_send(ServerMsg::Close { code: close_code::TURNED_AWAY, reason: REMOVED });
     }
-    info!("The host removed {:?}", target);
+    info!("room={} player={target} removed by the host", room.game_id.short());
     room.removed.insert(target);
     Ok(room.leave(phase, target, LeaveReason::Left))
 }

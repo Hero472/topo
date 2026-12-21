@@ -1,3 +1,5 @@
+use std::net::IpAddr;
+
 use actix_web::{web, HttpRequest, HttpResponse};
 use serde::{Deserialize, Serialize};
 
@@ -8,6 +10,9 @@ use crate::{
 /// Open rooms one session may have created. A room counts until it closes
 /// (everyone left, or it expired).
 const MAX_ROOMS_PER_CREATOR: usize = 3;
+/// Open rooms created from one IP, whatever the session: a new session is free, so the
+/// limit above alone would let one machine take every room. Loose, since a school shares one.
+const MAX_ROOMS_PER_IP: usize = 50;
 /// Most rooms the server runs at once, whoever created them: the last guard for memory.
 const MAX_ROOMS: usize = 5_000;
 /// Most rooms `GET /api/rooms` returns.
@@ -40,7 +45,7 @@ pub async fn create_game(
         Ok(settings) => settings,
         Err(error) => return HttpResponse::BadRequest().json(serde_json::json!({ "error": error })),
     };
-    match open_room(&state, creator, settings) {
+    match open_room(&state, creator, state.client_ip(&req), settings) {
         Ok(created) => HttpResponse::Ok().json(created),
         Err(refused) => refused,
     }
@@ -82,7 +87,7 @@ pub async fn quick_match(
     if let Some(invite_code) = own_waiting_room(&state, player, &settings).await {
         return HttpResponse::Ok().json(QuickMatchResponse { invite_code, created: true });
     }
-    match open_room(&state, player, settings) {
+    match open_room(&state, player, state.client_ip(&req), settings) {
         Ok(created) => HttpResponse::Ok().json(QuickMatchResponse { invite_code: created.invite_code, created: true }),
         Err(refused) => refused,
     }
@@ -104,14 +109,15 @@ async fn own_waiting_room(state: &AppState, player: PlayerId, settings: &RoomSet
     None
 }
 
-/// Starts a room for `creator`, within the server's room limits.
-fn open_room(state: &AppState, creator: PlayerId, settings: RoomSettings) -> Result<CreateGameResponse, HttpResponse> {
+/// Starts a room for `creator`, calling from `ip`, within the server's room limits.
+fn open_room(state: &AppState, creator: PlayerId, ip: Option<IpAddr>, settings: RoomSettings) -> Result<CreateGameResponse, HttpResponse> {
     let game_id = GameId::new();
 
     {
         // Checked and inserted under one lock, so two requests can't both take the last place.
         let mut rooms = state.rooms.lock().unwrap();
         if rooms.len() >= MAX_ROOMS {
+            log::error!("the server is full: {MAX_ROOMS} rooms open");
             return Err(HttpResponse::ServiceUnavailable().json(serde_json::json!({ "error": "Server busy, try again later" })));
         }
         if rooms.values().filter(|room| room.creator == Some(creator)).count() >= MAX_ROOMS_PER_CREATOR {
@@ -119,10 +125,20 @@ fn open_room(state: &AppState, creator: PlayerId, settings: RoomSettings) -> Res
                 "error": "You already have too many open games"
             })));
         }
+        if ip.is_some() && rooms.values().filter(|room| room.creator_ip == ip).count() >= MAX_ROOMS_PER_IP {
+            return Err(HttpResponse::TooManyRequests().json(serde_json::json!({
+                "error": "Too many open games from your network, try again later"
+            })));
+        }
+        log::info!(
+            "room={} created player={creator} visibility={:?} turn_seconds={} rooms={}",
+            game_id.short(), settings.visibility, settings.turn_seconds.0, rooms.len() + 1
+        );
         let room = RoomHandle::new_arc(
             game_id.clone(),
             settings,
             creator,
+            ip,
             state.room_shutdown_tx.clone(),
         );
         rooms.insert(game_id.clone(), room);
@@ -233,6 +249,18 @@ mod tests {
         assert_eq!(create!(app, Some(&bob)), 200);
     }
 
+    #[actix_web::test]
+    async fn new_sessions_do_not_get_one_ip_more_rooms() {
+        let state = AppState::for_tests(KeyedLimiter::new(1.0, 10.0));
+        let (ip, other) = ("203.0.113.1".parse().ok(), "203.0.113.2".parse().ok());
+        let open = |n: usize, ip| open_room(&state, PlayerId(uuid::Uuid::from_u128(n as u128)), ip, RoomSettings::default());
+
+        // A new player for every room, as someone filling the server would do.
+        assert!((0..MAX_ROOMS_PER_IP).all(|n| open(n, ip).is_ok()));
+        assert_eq!(open(1000, ip).err().unwrap().status().as_u16(), 429);
+        assert!(open(1000, other).is_ok(), "other IPs are not affected");
+    }
+
     /// Puts a room in the registry with an invite code and, if given, a listing.
     fn add_room(state: &AppState, n: u64, host: Option<&str>) -> String {
         add_room_with(state, n, host, RoomSettings::default(), None)
@@ -253,7 +281,7 @@ mod tests {
     async fn an_invite_shows_its_room_and_wrong_codes_are_limited_per_ip() {
         let state = web::Data::new(AppState::for_tests(KeyedLimiter::new(1.0, 10.0)));
         let (_, alice) = state.sessions.lock().unwrap().create(Instant::now(), crate::infrastructure::session_store::guest_name());
-        let code = open_room(&state, alice, RoomSettings::default()).ok().unwrap().invite_code;
+        let code = open_room(&state, alice, None, RoomSettings::default()).ok().unwrap().invite_code;
         let app = test::init_service(App::new().app_data(state.clone()).route("/api/games/{code}", web::get().to(get_game_status))).await;
         let get = |code: &str, ip: &str| test::TestRequest::get()
             .uri(&format!("/api/games/{code}"))

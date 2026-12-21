@@ -41,7 +41,7 @@ pub async fn ws_handler(
 
     let origin = req.headers().get(actix_web::http::header::ORIGIN).and_then(|v| v.to_str().ok());
     if !state.allowed_origins.allows(origin) {
-        log::warn!("WebSocket refused for origin {:?}", origin);
+        log::warn!("socket refused: origin {origin:?} is not allowed");
         return Err(actix_web::error::ErrorForbidden("Origin not allowed"));
     }
 
@@ -54,14 +54,21 @@ pub async fn ws_handler(
         return refuse(&req, body, close_code::BAD_SESSION, "Unknown session");
     };
 
+    if !state.connect_limiter.lock().unwrap().allow(player_id, Instant::now()) {
+        return refuse(&req, body, CloseCode::Policy.into(), "Connecting too often, try again later");
+    }
+    let ip = state.client_ip(&req);
+    let socket = ip.map(|ip| state.open_sockets.open(ip));
+    if let Some(None) = socket {
+        return refuse(&req, body, CloseCode::Policy.into(), "Too many connections from your network");
+    }
+
     let Ok(room) = state.room_by_code(&req, &path) else {
         return refuse(&req, body, CloseCode::Policy.into(), "Too many wrong invite codes, try again later");
     };
     let Some(room) = room else {
         return refuse(&req, body, close_code::ROOM_CLOSED, "Room not found");
     };
-
-    log::info!("ws_handler code={}, player={:?}, username={}", path.as_str(), player_id, username);
 
     // ── 1. Check there's a place for this player ──
     match room.preview(Some(player_id), query.key.clone()).await.map(|preview| preview.join) {
@@ -74,7 +81,7 @@ pub async fn ws_handler(
     // ── 2. Upgrade, then attach: the room seats, reconnects or lets the player watch ──
     let (response, mut session, msg_stream) = actix_ws::handle(&req, body)
         .map_err(|e| {
-            log::error!("WebSocket upgrade failed: {}", e);
+            log::warn!("room={} player={player_id} socket upgrade failed: {e}", room.game_id.short());
             actix_web::error::ErrorInternalServerError(e)
         })?;
 
@@ -84,36 +91,35 @@ pub async fn ws_handler(
 
     // ── 3. Spawn the WebSocket handling task ──
     actix_rt::spawn(async move {
-        log::debug!("Spawned WebSocket task for player {:?}", player_id);
+        let _socket = socket; // Counted as open until this task ends.
+        let (room_id, opened) = (room_clone.game_id.short(), Instant::now());
+        log::info!("room={room_id} player={player_id} socket opened");
 
         let mut heartbeat = tokio::time::interval(PING_EVERY);
         let mut last_heard = Instant::now();
         let mut rate = TokenBucket::new(MSGS_PER_SECOND, MSG_BURST, Instant::now());
         let mut seq = 0;
 
-        loop {
+        let why: String = loop {
             tokio::select! {
                 // ── Incoming Server Events ──
                 maybe_event = event_rx.recv() => {
                     match maybe_event {
                         Some(ServerMsg::Close { code, reason }) => {
-                            log::info!("Closing the socket of player {:?}: {}", player_id, reason);
                             let _ = session.close(Some(close_reason(code, reason))).await;
-                            break;
+                            break format!("by the server, {code} {reason}");
                         }
                         Some(msg) => {
                             if !send(&mut session, &mut seq, &msg).await {
-                                log::debug!("Failed to send message to player {:?}, breaking loop", player_id);
-                                break;
+                                break "could not send".into();
                             }
                         }
                         None => {
                             // The room dropped this socket without a word: it fell too far behind,
                             // or the room's actor stopped. Reconnecting gets a fresh snapshot, or
                             // 4002 if the room is really gone.
-                            log::info!("Room channel closed for player {:?}", player_id);
                             let _ = session.close(Some(close_reason(CloseCode::Again, "Lost the room, reconnect"))).await;
-                            break;
+                            break "the room let go of it".into();
                         }
                     }
                 }
@@ -121,13 +127,11 @@ pub async fn ws_handler(
                 // ── Heartbeat ──
                 _ = heartbeat.tick() => {
                     if last_heard.elapsed() > SILENCE_LIMIT {
-                        log::info!("No pong from player {:?}, closing", player_id);
                         let _ = session.close(Some(close_reason(CloseCode::Away, "No response to ping"))).await;
-                        break;
+                        break "no answer to pings".into();
                     }
                     if session.ping(b"").await.is_err() {
-                        log::debug!("Heartbeat ping failed for player {:?}", player_id);
-                        break;
+                        break "could not ping".into();
                     }
                 }
 
@@ -139,9 +143,8 @@ pub async fn ws_handler(
                     match maybe_msg {
                         Some(Ok(msg)) => match msg {
                             Message::Text(_) if !rate.try_take(Instant::now()) => {
-                                log::warn!("Player {:?} sends too fast, closing", player_id);
                                 let _ = session.close(Some(close_reason(CloseCode::Policy, "Too many messages"))).await;
-                                break;
+                                break "too many messages".into();
                             }
                             Message::Text(text) => {
                                 // The room replies to a request it receives; the rest is answered here.
@@ -151,7 +154,9 @@ pub async fn ws_handler(
                                         Err(_) => Some((req_id, ReplyError::new(ErrorCode::RoomClosed, "The room is closed"))),
                                     },
                                     Err(e) => {
-                                        log::warn!("Failed to parse client message from {:?}: {}", player_id, e);
+                                        // Quoted and cut: the error repeats the player's own text, which could fake log lines.
+                                        let error: String = e.to_string().chars().take(200).collect();
+                                        log::warn!("room={room_id} player={player_id} sent a message we can't read: {error:?}");
                                         let req_id = serde_json::from_str::<ReqIdOnly>(&text).ok().and_then(|r| r.req_id);
                                         Some((req_id, ReplyError::new(ErrorCode::BadMessage, e.to_string())))
                                     }
@@ -159,43 +164,32 @@ pub async fn ws_handler(
                                 if let Some((req_id, error)) = reply
                                     && !send(&mut session, &mut seq, &ServerMsg::reply(req_id, Err(error))).await
                                 {
-                                    break;
+                                    break "could not send".into();
                                 }
                             }
                             Message::Ping(bytes) => {
                                 if session.pong(&bytes).await.is_err() {
-                                    break;
+                                    break "could not answer a ping".into();
                                 }
                             }
                             Message::Pong(_) => {}
                             Message::Close(reason) => {
-                                log::info!("Client sent Close frame for player {:?}: {:?}", player_id, reason);
-                                break;
+                                break format!("by the player, {}", reason.map_or("no code".into(), |r| u16::from(r.code).to_string()));
                             }
                             _ => {}
                         },
                         Some(Err(e)) => {
-                            if let actix_ws::ProtocolError::Io(ref io_err) = e {
-                                log::info!(
-                                    "Client disconnected (I/O: {:?}) for player {:?}", 
-                                    io_err, 
-                                    player_id
-                                );
-                            } else {
-                                log::error!("WebSocket protocol error for player {:?}: {}", player_id, e);
-                            }
-                            break;
+                            break format!("connection error, {e}");
                         }
                         None => {
-                            log::info!("WebSocket stream ended for player {:?}", player_id);
-                            break;
+                            break "the stream ended".into();
                         }
                     }
                 }
             }
-        }
+        };
 
-        log::info!("Player {:?} network disconnected, starting grace period", player_id);
+        log::info!("room={room_id} player={player_id} socket closed after {}s: {why}", opened.elapsed().as_secs());
         let _ = room_clone.network_disconnect(player_id, conn_id);
     });
 
@@ -207,7 +201,7 @@ async fn send(session: &mut Session, seq: &mut u64, msg: &ServerMsg) -> bool {
     match serde_json::to_string(&Envelope { seq: *seq, msg }) {
         Ok(json) => session.text(json).await.is_ok(),
         Err(e) => {
-            log::error!("Could not serialize {:?}: {}", msg, e);
+            log::error!("could not serialize a message: {e}");
             true
         }
     }
@@ -220,7 +214,7 @@ fn close_reason(code: impl Into<CloseCode>, description: &str) -> CloseReason {
 /// Accepts the WebSocket only to close it straight away with `code`. Browsers can't read the
 /// HTTP status of a refused handshake, but they can read a close code.
 fn refuse(req: &HttpRequest, body: web::Payload, code: u16, description: &str) -> Result<HttpResponse, actix_web::Error> {
-    log::info!("WebSocket refused with {}: {}", code, description);
+    log::info!("socket refused: {code} {description}");
     let (response, session, _msg_stream) = actix_ws::handle(req, body)?;
     let reason = close_reason(code, description);
     actix_rt::spawn(async move {

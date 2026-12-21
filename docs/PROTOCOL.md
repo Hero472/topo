@@ -21,7 +21,7 @@ WS   /ws/{invite_code}?token=…&v=1&key=…
 - `POST /api/games` takes `{ "settings": { "name": "", "turn_seconds": 60, "allow_spectators": false, "chat": true, "visibility": "private" } }`.
   Any field left out (or the whole `settings`) keeps the default shown. `turn_seconds` is 30–300;
   a bad value gets a 400 that says which field is wrong. `name` (at most 40 characters,
-  trimmed, control characters dropped) shows in the room list and the preview; empty means
+  cleaned like a player's name) shows in the room list and the preview; empty means
   none, so show something like "Alice's room".
 - `GET /api/games/{invite_code}` previews an invite before joining (`InvitePreview`).
   `join` is how you would join right now: `new` (a free seat), `knock` (a private room
@@ -54,8 +54,8 @@ WS   /ws/{invite_code}?token=…&v=1&key=…
 - `token` is secret; `player_id` is public. Keep the token to come back to the same seat.
 - **Names** belong to the session; rooms take them from it. Without a `name`, the server
   picks one like `guest-k3m9p`. Keep the name on the device and send it when you need a new
-  session (a server restart forgets sessions). A name is 2–20 characters, trimmed, without
-  control characters (400 otherwise). `PUT /api/session/name` renames at once, in every
+  session (a server restart forgets sessions). A name is 2–20 characters (400 otherwise),
+  after dropping invisible characters and extra spaces. `PUT /api/session/name` renames at once, in every
   room you are in (`player_renamed`): 3 renames, then one every 5 minutes (429).
   In a room, a name equal to a seated player's (ignoring case) is shown with " (2)".
 - `v` must be `1`. A client built for another version is closed with 4004.
@@ -67,7 +67,7 @@ WS   /ws/{invite_code}?token=…&v=1&key=…
 | Code | Meaning | The client should |
 |---|---|---|
 | 1000 | You left the room | go back to the menu |
-| 1008 | Too many messages | wait, then reconnect |
+| 1008 | Too many messages or connections | wait, then reconnect |
 | 1013 | The socket fell behind and was dropped | reconnect; you get a fresh `welcome` |
 | 4001 | Unknown or missing session | get a new session |
 | 4002 | The room doesn't exist or has closed (the reason says why) | go back to the menu |
@@ -120,8 +120,8 @@ sees card backs, `{ "deck": "red" }`. A face-up card is `{ "suit", "value", "dec
 | `game_started {game}` | A game (or rematch) began |
 | `card_moved {from, to, card}` | One card moved (see below) |
 | `personal_pile_updated {seat, pile}` | A personal pile lost its top card; the next one shows |
-| `scale_completed {scale}` | A scale took its last card and was cleared |
-| `dealer_updated {dealer}` | Cards were drawn; the dealer's count and preview changed |
+| `scale_completed {scale}` | A scale took its last card and was cleared; its cards are in the discard of the `dealer_updated` that follows |
+| `dealer_updated {dealer}` | Cards were drawn or a scale was finished. `discard` holds the cards of finished scales, oldest first; a draw that finds 10 cards or fewer shuffles them back under the draw pile, so it is empty again |
 | `turn {seat, number, ends_at, ended_by}` | A new turn began. `number` counts from 1; `ended_by` says how the last turn ended: `move`, `timeout` or `stuck` |
 | `game_over {result, score}` | The game ended (see below); the room is back in the lobby |
 | `settings_changed {settings}` | The host changed the settings; every ready flag is cleared |
@@ -199,8 +199,8 @@ Error codes in a failed reply: `not_your_turn`, `invalid_move`, `card_not_found`
   or the host's yes after knocking; the room's creator never knocks.
 - **Removing:** whoever the host removes is closed with 4006 and can't come back with
   the same session. A removed player's seat frees as if they had left.
-- **Room lifetime:** a room closes after 30 minutes in the lobby, counted again each time
-  someone takes a seat or a game ends. A running game has no limit.
+- **Room lifetime:** a new room closes after 5 minutes if nobody connects. Then, a room closes
+  after 30 minutes in the lobby, counted again each time someone takes a seat or a game ends. A running game has no limit.
 - **After a game:** the room is a lobby again. A rematch is both players getting ready,
   with the same countdown as the first game. Seats free up and fill like any lobby seat.
   The score counts wins and draws while the same two play; it starts over when someone new
@@ -215,6 +215,12 @@ Error codes in a failed reply: `not_your_turn`, `invalid_move`, `card_not_found`
   (`game_over` reason `missed_turns`). Moving a card resets the count; drawing alone does not.
 - **Disconnects:** a player who drops keeps the seat for the grace period (10 minutes in
   the lobby, 2 during a game). The turn clock does not stop for them.
+- **Limits per IP:** 50 open rooms (429) and 200 open sockets (close 1008). An IPv6 /64 counts
+  as one IP. A session may have 3 open rooms (429), and open 20 sockets, then one every 3 s
+  (close 1008).
+- **Behind a proxy:** the server knows a player's own IP only if the proxy sends it in
+  `X-Topo-Client-IP`, with `X-Topo-Proxy-Secret` equal to the server's `PROXY_SECRET` (32 or
+  more characters). Without it, everyone behind the proxy shares the limits per IP.
 - **Limits:** 10 messages a second (20 at once), 4 KB per message. HTTP request bodies
   are capped at 1 KB (413). A socket that stops
   reading for too long is dropped, and can reconnect for a fresh `welcome`.
