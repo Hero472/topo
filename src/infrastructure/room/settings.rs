@@ -5,7 +5,7 @@ use crate::infrastructure::protocol::{error::ErrorCode, message::ReplyError, ser
 
 use crate::utils::clean_text::clean_name;
 
-use super::{room_phase::Phase, state::Room};
+use super::{phase::Phase, room::Room};
 
 /// Shortest and longest turn a room may have.
 const TURN_SECONDS: std::ops::RangeInclusive<u64> = 30..=300;

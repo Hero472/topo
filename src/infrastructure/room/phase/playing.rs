@@ -11,7 +11,7 @@ use crate::infrastructure::protocol::error::ErrorCode;
 use crate::infrastructure::protocol::message::ReplyError;
 use crate::infrastructure::room::moves;
 use crate::infrastructure::room::result::{EndReason, GameResult, PlayerStats};
-use crate::infrastructure::room::state::{LeaveReason, Room};
+use crate::infrastructure::room::room::{LeaveReason, Room};
 use crate::infrastructure::protocol::server_event::{ServerEvent, TurnEnd};
 use crate::infrastructure::protocol::views::{GameView, TurnView, final_view, game_view};
 

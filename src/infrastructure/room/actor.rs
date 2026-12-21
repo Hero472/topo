@@ -4,10 +4,10 @@ use tokio::time::{Instant, sleep_until};
 use crate::core::game_id::GameId;
 use crate::core::player::PlayerId;
 use crate::infrastructure::room::listing::{SharedListing, listing};
-use crate::infrastructure::room::room_command::RoomCommand;
-use crate::infrastructure::room::room_phase::Phase;
+use crate::infrastructure::room::command::RoomCommand;
+use crate::infrastructure::room::phase::Phase;
 use crate::infrastructure::room::settings::RoomSettings;
-use crate::infrastructure::room::state::Room;
+use crate::infrastructure::room::room::Room;
 
 pub async fn room_actor(
     game_id: GameId,

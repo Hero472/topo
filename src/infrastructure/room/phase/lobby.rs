@@ -11,7 +11,7 @@ use crate::{
             server_event::ServerEvent,
         },
         clock::unix_ms,
-        room::{result::Score, seat::{Conn, Seat}, state::Room},
+        room::{result::Score, seat::{Conn, Seat}, room::Room},
     },
 };
 

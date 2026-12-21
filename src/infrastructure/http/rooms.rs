@@ -4,7 +4,7 @@ use actix_web::{web, HttpRequest, HttpResponse};
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    app_state::AppState, core::{game_id::GameId, player::PlayerId}, infrastructure::room::{listing::{Listed, PublicRoom}, room_handler::RoomHandle, seat::JoinStatus, settings::{RoomSettings, Visibility}},
+    app_state::AppState, core::{game_id::GameId, player::PlayerId}, infrastructure::room::{listing::{Listed, PublicRoom}, handle::RoomHandle, seat::JoinStatus, settings::{RoomSettings, Visibility}},
 };
 
 /// Open rooms one session may have created. A room counts until it closes

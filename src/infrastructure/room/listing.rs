@@ -9,7 +9,7 @@ use crate::infrastructure::clock::UnixMs;
 
 use crate::core::player::PlayerId;
 
-use super::{room_phase::Phase, seat::JoinStatus, settings::{RoomSettings, Visibility}, state::Room};
+use super::{phase::Phase, seat::JoinStatus, settings::{RoomSettings, Visibility}, room::Room};
 
 /// A room's entry, or `None` while it is not open to strangers.
 pub type SharedListing = Arc<Mutex<Option<Listed>>>;

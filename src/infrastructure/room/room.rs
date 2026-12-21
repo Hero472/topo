@@ -20,8 +20,8 @@ use crate::infrastructure::{
 };
 
 use super::{
-    room_command::{LobbyAction, Request, RoomCommand},
-    room_phase::{Phase, lobby, playing},
+    command::{LobbyAction, Request, RoomCommand},
+    phase::{Phase, lobby, playing},
     result::{GameResult, Score},
     seat::{Conn, ConnId, JoinStatus, Seat, Watcher},
     listing,
