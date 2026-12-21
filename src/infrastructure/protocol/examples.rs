@@ -17,14 +17,16 @@ use crate::core::{
     player::{PlayerId, PlayerIdx},
 };
 use crate::infrastructure::{
-    error::ErrorCode,
-    message::{ClientMsg, Envelope, ReplyError, ServerMsg},
-    room::{chat::Reaction, result::{EndReason, GameResult, PlayerStats, Score}, room_command::{LobbyAction, Request}, settings::RoomSettings},
-    server_event::{ServerEvent, TurnEnd},
-    views::{
-        CardView, ChatLine, DealerView, PersonalPileView, PhaseView, RoomView, SeatView, TurnView, You, Zone,
-        dealer_view, final_view, game_view,
+    protocol::{
+        error::ErrorCode,
+        message::{ClientMsg, Envelope, ReplyError, ServerMsg},
+        server_event::{ServerEvent, TurnEnd},
+        views::{
+            CardView, ChatLine, DealerView, PersonalPileView, PhaseView, RoomView, SeatView, TurnView, You, Zone,
+            dealer_view, final_view, game_view,
+        },
     },
+    room::{chat::Reaction, result::{EndReason, GameResult, PlayerStats, Score}, room_command::{LobbyAction, Request}, settings::RoomSettings},
 };
 
 const NOW: u64 = 1_800_000_000_000;

@@ -2,8 +2,8 @@
 
 How a client talks to the server. The exact types are generated as TypeScript in
 [`bindings/`](../bindings) and an example of every message is in the snapshots
-[server messages](../src/infrastructure/snapshots/topo__infrastructure__protocol_examples__server_messages_on_the_wire.snap)
-and [client requests](../src/infrastructure/snapshots/topo__infrastructure__protocol_examples__client_requests_on_the_wire.snap).
+[server messages](../src/infrastructure/protocol/snapshots/topo__infrastructure__protocol__examples__server_messages_on_the_wire.snap)
+and [client requests](../src/infrastructure/protocol/snapshots/topo__infrastructure__protocol__examples__client_requests_on_the_wire.snap).
 `cargo test` keeps both up to date and fails when a message changes without them.
 
 ## Connecting

@@ -7,13 +7,13 @@ use crate::core::game::actions::{Action, MoveError, MoveSuccess};
 use crate::core::game::state::{GameState, Seconds, state_types::Seed};
 use crate::core::player::{PlayerId, PlayerIdx};
 use crate::infrastructure::clock::unix_ms;
-use crate::infrastructure::error::ErrorCode;
-use crate::infrastructure::message::ReplyError;
+use crate::infrastructure::protocol::error::ErrorCode;
+use crate::infrastructure::protocol::message::ReplyError;
 use crate::infrastructure::room::moves;
 use crate::infrastructure::room::result::{EndReason, GameResult, PlayerStats};
 use crate::infrastructure::room::state::{LeaveReason, Room};
-use crate::infrastructure::server_event::{ServerEvent, TurnEnd};
-use crate::infrastructure::views::{GameView, TurnView, final_view, game_view};
+use crate::infrastructure::protocol::server_event::{ServerEvent, TurnEnd};
+use crate::infrastructure::protocol::views::{GameView, TurnView, final_view, game_view};
 
 use super::Phase;
 

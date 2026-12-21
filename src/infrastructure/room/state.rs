@@ -11,10 +11,12 @@ use crate::core::{
 };
 use crate::infrastructure::{
     clock::{now_ms, unix_ms},
-    error::ErrorCode,
-    message::{PROTOCOL_VERSION, ReplyError, ReqId, ServerMsg, close_code},
-    server_event::ServerEvent,
-    views::{PhaseView, RoomView, SeatRequestView, SeatView, You},
+    protocol::{
+        error::ErrorCode,
+        message::{PROTOCOL_VERSION, ReplyError, ReqId, ServerMsg, close_code},
+        server_event::ServerEvent,
+        views::{PhaseView, RoomView, SeatRequestView, SeatView, You},
+    },
 };
 
 use super::{

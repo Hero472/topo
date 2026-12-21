@@ -56,7 +56,7 @@ mod tests {
     use actix_web::{App, test};
 
     use super::*;
-    use crate::infrastructure::rate_limit::KeyedLimiter;
+    use crate::infrastructure::limits::rate_limit::KeyedLimiter;
 
     #[actix_web::test]
     async fn says_ok_with_counts_until_a_crash_breaks_the_room_list() {

@@ -216,7 +216,7 @@ mod tests {
 
     use super::*;
     use crate::core::game::state::Seconds;
-    use crate::infrastructure::rate_limit::{KeyedLimiter, WRONG_CODE_BURST};
+    use crate::infrastructure::limits::rate_limit::{KeyedLimiter, WRONG_CODE_BURST};
 
     /// POSTs a new game with an optional session token and returns the status code.
     macro_rules! create {
@@ -232,8 +232,8 @@ mod tests {
     #[actix_web::test]
     async fn games_need_a_session_and_are_limited_per_session() {
         let state = web::Data::new(AppState::for_tests(KeyedLimiter::new(1.0, 10.0)));
-        let (alice, _) = state.sessions.lock().unwrap().create(Instant::now(), crate::infrastructure::session_store::guest_name());
-        let (bob, _) = state.sessions.lock().unwrap().create(Instant::now(), crate::infrastructure::session_store::guest_name());
+        let (alice, _) = state.sessions.lock().unwrap().create(Instant::now(), crate::infrastructure::stores::session_store::guest_name());
+        let (bob, _) = state.sessions.lock().unwrap().create(Instant::now(), crate::infrastructure::stores::session_store::guest_name());
         let app = test::init_service(
             App::new().app_data(state.clone()).route("/api/games", web::post().to(create_game)),
         ).await;
@@ -280,7 +280,7 @@ mod tests {
     #[actix_web::test]
     async fn an_invite_shows_its_room_and_wrong_codes_are_limited_per_ip() {
         let state = web::Data::new(AppState::for_tests(KeyedLimiter::new(1.0, 10.0)));
-        let (_, alice) = state.sessions.lock().unwrap().create(Instant::now(), crate::infrastructure::session_store::guest_name());
+        let (_, alice) = state.sessions.lock().unwrap().create(Instant::now(), crate::infrastructure::stores::session_store::guest_name());
         let code = open_room(&state, alice, None, RoomSettings::default()).ok().unwrap().invite_code;
         let app = test::init_service(App::new().app_data(state.clone()).route("/api/games/{code}", web::get().to(get_game_status))).await;
         let get = |code: &str, ip: &str| test::TestRequest::get()
@@ -318,7 +318,7 @@ mod tests {
     #[actix_web::test]
     async fn quick_match_joins_the_longest_waiting_room_with_the_same_settings() {
         let state = web::Data::new(AppState::for_tests(KeyedLimiter::new(1.0, 10.0)));
-        let (carol, carol_id) = state.sessions.lock().unwrap().create(Instant::now(), crate::infrastructure::session_store::guest_name());
+        let (carol, carol_id) = state.sessions.lock().unwrap().create(Instant::now(), crate::infrastructure::stores::session_store::guest_name());
         let public = |turn| RoomSettings { turn_seconds: Seconds(turn), visibility: Visibility::Public, ..RoomSettings::default() };
         add_room_with(&state, 1, Some("Alice"), public(90), None);
         let _older_own = add_room_with(&state, 2, Some("Carol"), public(60), Some(carol_id));

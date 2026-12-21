@@ -11,17 +11,17 @@ use crate::core::game::state::{Seconds, state_types::Seed};
 use crate::core::game_id::GameId;
 use crate::core::game_index::{HandIdx, StackIdx};
 use crate::core::player::{PlayerId, PlayerIdx};
-use crate::infrastructure::error::ErrorCode;
-use crate::infrastructure::message::{ReqId, Reply, ServerMsg, close_code};
+use crate::infrastructure::protocol::error::ErrorCode;
+use crate::infrastructure::protocol::message::{ReqId, Reply, ServerMsg, close_code};
 use crate::infrastructure::room::room_actor::room_actor;
 use crate::infrastructure::room::room_command::{LobbyAction, Request, RoomCommand};
 use crate::infrastructure::room::seat::{ConnId, JoinStatus, OUTBOX};
 use crate::infrastructure::room::listing::{Listed, SharedListing};
 use crate::infrastructure::room::result::{EndReason, GameResult, Score};
 use crate::infrastructure::room::settings::{RoomSettings, Visibility};
-use crate::infrastructure::server_event::{ServerEvent, TurnEnd};
+use crate::infrastructure::protocol::server_event::{ServerEvent, TurnEnd};
 use crate::infrastructure::clock::now_ms;
-use crate::infrastructure::views::{CardView, PhaseView, RoomView, You, Zone};
+use crate::infrastructure::protocol::views::{CardView, PhaseView, RoomView, You, Zone};
 
 const TURN: u64 = 60;
 /// Grace period while playing.

@@ -5,7 +5,7 @@ use rand::RngExt;
 use uuid::Uuid;
 
 use crate::core::player::PlayerId;
-use crate::infrastructure::rate_limit::TokenBucket;
+use crate::infrastructure::limits::rate_limit::TokenBucket;
 use crate::utils::clean_text::clean_name;
 use crate::utils::invite_code::random_string;
 

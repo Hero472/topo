@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use crate::{
     app_state::{AppState, bearer_token},
     core::player::PlayerId,
-    infrastructure::session_store::{RenameRefused, clean_player_name, guest_name},
+    infrastructure::stores::session_store::{RenameRefused, clean_player_name, guest_name},
 };
 
 /// Most sessions the server keeps, whatever their IPs: the last guard for memory.
@@ -77,7 +77,7 @@ mod tests {
     use actix_web::{test, App};
 
     use super::*;
-    use crate::infrastructure::rate_limit::KeyedLimiter;
+    use crate::infrastructure::limits::rate_limit::KeyedLimiter;
 
     #[actix_web::test]
     async fn post_session_returns_a_token_the_server_knows() {
