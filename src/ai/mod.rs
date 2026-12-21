@@ -10,7 +10,9 @@ pub mod arena;
 pub mod bot;
 pub mod bots;
 pub mod play;
+pub mod show;
 pub mod sim;
+pub mod terminal;
 pub mod view;
 
 pub use bot::Bot;

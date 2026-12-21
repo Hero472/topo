@@ -22,6 +22,7 @@ COPY Cargo.toml Cargo.lock ./
 RUN mkdir -p src/bin && \
     echo "fn main() {}" > src/main.rs && \
     echo "fn main() {}" > src/bin/arena.rs && \
+    echo "fn main() {}" > src/bin/play.rs && \
     echo "" > src/lib.rs
 
 # 3. Build the server's dependencies (cached unless Cargo.toml changes). The bot tools and

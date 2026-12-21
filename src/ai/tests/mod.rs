@@ -3,6 +3,7 @@ mod contract;
 mod engine;
 mod legal;
 mod play;
+mod terminal;
 mod view;
 
 use rand::{RngExt, SeedableRng, rngs::StdRng};
