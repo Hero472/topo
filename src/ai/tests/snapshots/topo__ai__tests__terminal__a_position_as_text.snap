@@ -1,0 +1,16 @@
+---
+source: src/ai/tests/terminal.rs
+expression: "show::position(&game.view(seat), [\"you\", \"random\"])"
+---
+Scales
+  1: needs 3 (top K)
+  2: needs 4 (top K)
+  6 free, an Ace opens one
+Draw pile 10, discard 0
+
+random: 4 cards in hand, pile 13 left, top J
+  side stacks (top last): 1: J J 9 K 4 7 8 Q 4 9 J | 2: 10 J 4 3 6 8 7 8 | 3: 10 Q 7 6 K | 4: J 10 3 4
+
+you: pile 13 left, top 8
+  side stacks (top last): 1: 5 3 10 4 10 5 6 2 9 | 2: 2 5 9 7 Q Q Q | 3: 5 A 2 5 5 8 J | 4: 9 10 6
+  hand: Q Q 5 K A

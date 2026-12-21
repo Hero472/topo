@@ -43,3 +43,8 @@ lab = ["dep:rayon", "dep:clap", "dep:indicatif"]
 name = "arena"
 path = "src/bin/arena.rs"
 required-features = ["lab"]
+
+[[bin]]
+name = "play"
+path = "src/bin/play.rs"
+required-features = ["lab"]
