@@ -2,6 +2,8 @@
 name = "topo"
 version = "0.1.0"
 edition = "2024"
+# `cargo run` starts the server; the tools in src/bin/ need `--bin`.
+default-run = "topo"
 
 [dependencies]
 # Only what the server uses: without `compress-*` it never unpacks a compressed body, and
@@ -18,6 +20,10 @@ env_logger = "0.11.9"
 log = "0.4"
 futures-util = "0.3.32"
 actix-cors = "0.7"
+# Only for the bot tools (see `lab` below); the server never compiles them.
+rayon = { version = "1.12.0", optional = true }
+clap = { version = "4.6.10", features = ["derive"], optional = true }
+indicatif = { version = "0.18.6", optional = true }
 
 [dev-dependencies]
 insta = { version = "1.49.0", features = ["json"] }
@@ -27,3 +33,13 @@ ts-rs = { version = "12.0.1", features = ["uuid-impl"] }
 [lib]
 name = "topo"
 path = "src/lib.rs"
+
+[features]
+# The bot tools in src/bin/, run on a computer and never on the server: games on all cores,
+# command-line options and a progress bar.
+lab = ["dep:rayon", "dep:clap", "dep:indicatif"]
+
+[[bin]]
+name = "arena"
+path = "src/bin/arena.rs"
+required-features = ["lab"]
