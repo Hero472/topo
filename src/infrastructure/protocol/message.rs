@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-use crate::infrastructure::{error::ErrorCode, server_event::ServerEvent};
+use crate::infrastructure::protocol::{error::ErrorCode, server_event::ServerEvent};
 
 /// Clients must connect with `?v=` set to this. Bumped on every breaking protocol change,
 /// so a stale frontend is told to reload instead of misreading messages.

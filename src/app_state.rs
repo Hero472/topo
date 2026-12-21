@@ -7,14 +7,14 @@ use tokio::sync::mpsc;
 
 use crate::core::game_id::GameId;
 use crate::core::player::PlayerId;
-use crate::infrastructure::allowed_origins::AllowedOrigins;
-use crate::infrastructure::invite_code_store::InviteCodeStore;
-use crate::infrastructure::open_sockets::OpenSockets;
-use crate::infrastructure::rate_limit::{KeyedLimiter, ProxySecret, client_ip};
+use crate::infrastructure::limits::allowed_origins::AllowedOrigins;
+use crate::infrastructure::stores::invite_code_store::InviteCodeStore;
+use crate::infrastructure::ws::open_sockets::OpenSockets;
+use crate::infrastructure::limits::rate_limit::{KeyedLimiter, ProxySecret, client_ip};
 use crate::infrastructure::room::room_handler::RoomHandle;
 use crate::infrastructure::room::room_registry::RoomRegistry;
 use crate::utils::invite_code::InviteCode;
-use crate::infrastructure::session_store::SessionStore;
+use crate::infrastructure::stores::session_store::SessionStore;
 
 pub struct AppState {
     pub started_at: Instant,
@@ -83,8 +83,8 @@ impl AppState {
             sessions: Arc::new(Mutex::new(SessionStore::new())),
             allowed_origins: AllowedOrigins::from_env(),
             session_limiter: Arc::new(Mutex::new(session_limiter)),
-            code_limiter: Arc::new(Mutex::new(KeyedLimiter::new(crate::infrastructure::rate_limit::WRONG_CODES_PER_SECOND, crate::infrastructure::rate_limit::WRONG_CODE_BURST))),
-            connect_limiter: Arc::new(Mutex::new(KeyedLimiter::new(crate::infrastructure::rate_limit::CONNECTS_PER_SECOND, crate::infrastructure::rate_limit::CONNECT_BURST))),
+            code_limiter: Arc::new(Mutex::new(KeyedLimiter::new(crate::infrastructure::limits::rate_limit::WRONG_CODES_PER_SECOND, crate::infrastructure::limits::rate_limit::WRONG_CODE_BURST))),
+            connect_limiter: Arc::new(Mutex::new(KeyedLimiter::new(crate::infrastructure::limits::rate_limit::CONNECTS_PER_SECOND, crate::infrastructure::limits::rate_limit::CONNECT_BURST))),
             open_sockets: OpenSockets::default(),
             proxy_secret: None,
         }

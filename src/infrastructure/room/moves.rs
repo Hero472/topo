@@ -11,8 +11,10 @@ use crate::core::{
 };
 use crate::infrastructure::{
     room::state::Room,
-    server_event::ServerEvent,
-    views::{CardView, Zone, dealer_view, personal_pile_view},
+    protocol::{
+        server_event::ServerEvent,
+        views::{CardView, Zone, dealer_view, personal_pile_view},
+    },
 };
 
 /// One card going from one place to another.

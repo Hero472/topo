@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 use tokio::sync::mpsc;
 
-use crate::{core::{game::{actions::Action, state::state_types::Seed}, player::PlayerId}, infrastructure::{message::{ReqId, ServerMsg}, room::{chat::Reaction, listing::InvitePreview, seat::ConnId, settings::RoomSettings}}};
+use crate::{core::{game::{actions::Action, state::state_types::Seed}, player::PlayerId}, infrastructure::{protocol::message::{ReqId, ServerMsg}, room::{chat::Reaction, listing::InvitePreview, seat::ConnId, settings::RoomSettings}}};
 use tokio::sync::oneshot;
 
 #[cfg_attr(test, derive(ts_rs::TS), ts(export))]

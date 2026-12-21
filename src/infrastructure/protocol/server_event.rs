@@ -5,7 +5,7 @@ use crate::{
     infrastructure::{
         clock::UnixMs,
         room::{chat::Reaction, result::{GameResult, Score}, settings::RoomSettings},
-        views::{CardView, ChatLine, DealerView, GameView, PersonalPileView, RoomView, You, Zone},
+        protocol::views::{CardView, ChatLine, DealerView, GameView, PersonalPileView, RoomView, You, Zone},
     },
 };
 

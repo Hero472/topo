@@ -3,7 +3,7 @@
 use serde::Serialize;
 
 use crate::core::player::PlayerIdx;
-use crate::infrastructure::views::GameView;
+use crate::infrastructure::protocol::views::GameView;
 
 #[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]

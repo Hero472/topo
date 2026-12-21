@@ -4,7 +4,7 @@
 use log::info;
 
 use crate::core::player::PlayerId;
-use crate::infrastructure::{error::ErrorCode, message::{ReplyError, ServerMsg, close_code}, server_event::ServerEvent};
+use crate::infrastructure::protocol::{error::ErrorCode, message::{ReplyError, ServerMsg, close_code}, server_event::ServerEvent};
 
 use super::{room_phase::{Phase, lobby}, seat::{Conn, Watcher}, state::Room};
 

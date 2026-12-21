@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::core::{game::state::Seconds, player::PlayerId};
-use crate::infrastructure::{error::ErrorCode, message::ReplyError, server_event::ServerEvent};
+use crate::infrastructure::protocol::{error::ErrorCode, message::ReplyError, server_event::ServerEvent};
 
 use crate::utils::clean_text::clean_name;
 

@@ -6,9 +6,9 @@ use futures_util::StreamExt;
 use serde::Deserialize;
 
 use crate::app_state::AppState;
-use crate::infrastructure::error::ErrorCode;
-use crate::infrastructure::message::{ClientMsg, Envelope, PROTOCOL_VERSION, ReplyError, ReqIdOnly, ServerMsg, close_code};
-use crate::infrastructure::rate_limit::TokenBucket;
+use crate::infrastructure::protocol::error::ErrorCode;
+use crate::infrastructure::protocol::message::{ClientMsg, Envelope, PROTOCOL_VERSION, ReplyError, ReqIdOnly, ServerMsg, close_code};
+use crate::infrastructure::limits::rate_limit::TokenBucket;
 use crate::infrastructure::room::room_command::Request;
 use crate::infrastructure::room::seat::JoinStatus;
 

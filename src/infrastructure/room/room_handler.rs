@@ -12,7 +12,7 @@ use crate::infrastructure::room::listing::InvitePreview;
 use crate::infrastructure::room::seat::{ConnId, OUTBOX};
 use crate::infrastructure::room::room_command::{Request, RoomCommand};
 use crate::infrastructure::{
-    message::{ReqId, ServerMsg},
+    protocol::message::{ReqId, ServerMsg},
     room::room_actor::room_actor,
 };
 
@@ -94,7 +94,7 @@ impl RoomHandle {
 mod unit_tests {
     use crate::{
         core::{game::actions::Action, player::PlayerIdx},
-        infrastructure::{room::room_command::LobbyAction, server_event::ServerEvent},
+        infrastructure::{room::room_command::LobbyAction, protocol::server_event::ServerEvent},
     };
 
     use super::*;

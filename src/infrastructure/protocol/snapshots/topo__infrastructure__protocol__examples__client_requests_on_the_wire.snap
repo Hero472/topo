@@ -1,5 +1,5 @@
 ---
-source: src/infrastructure/protocol_examples.rs
+source: src/infrastructure/protocol/examples.rs
 expression: wire
 ---
 [
