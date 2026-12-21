@@ -35,7 +35,7 @@ src/
     ├── protocol/       the messages and views sent to clients
     │   └── snapshots/  an example of every message
     ├── room/           one task per room: seats, chat, settings
-    │   └── room_phase/ lobby, countdown and the game being played
+    │   └── phase/      lobby, countdown and the game being played
     ├── limits/         rate limits and allowed origins
     └── stores/         sessions and invite codes, kept in memory
 docs/PROTOCOL.md        the messages between the site and the server

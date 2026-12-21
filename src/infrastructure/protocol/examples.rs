@@ -26,7 +26,7 @@ use crate::infrastructure::{
             dealer_view, final_view, game_view,
         },
     },
-    room::{chat::Reaction, result::{EndReason, GameResult, PlayerStats, Score}, room_command::{LobbyAction, Request}, settings::RoomSettings},
+    room::{chat::Reaction, result::{EndReason, GameResult, PlayerStats, Score}, command::{LobbyAction, Request}, settings::RoomSettings},
 };
 
 const NOW: u64 = 1_800_000_000_000;

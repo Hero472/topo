@@ -10,10 +10,10 @@ use crate::infrastructure::room::listing::SharedListing;
 use crate::infrastructure::room::settings::RoomSettings;
 use crate::infrastructure::room::listing::InvitePreview;
 use crate::infrastructure::room::seat::{ConnId, OUTBOX};
-use crate::infrastructure::room::room_command::{Request, RoomCommand};
+use crate::infrastructure::room::command::{Request, RoomCommand};
 use crate::infrastructure::{
     protocol::message::{ReqId, ServerMsg},
-    room::room_actor::room_actor,
+    room::actor::room_actor,
 };
 
 pub struct RoomHandle {
@@ -94,7 +94,7 @@ impl RoomHandle {
 mod unit_tests {
     use crate::{
         core::{game::actions::Action, player::PlayerIdx},
-        infrastructure::{room::room_command::LobbyAction, protocol::server_event::ServerEvent},
+        infrastructure::{room::command::LobbyAction, protocol::server_event::ServerEvent},
     };
 
     use super::*;

@@ -11,8 +11,8 @@ use crate::infrastructure::limits::allowed_origins::AllowedOrigins;
 use crate::infrastructure::stores::invite_code_store::InviteCodeStore;
 use crate::infrastructure::ws::open_sockets::OpenSockets;
 use crate::infrastructure::limits::rate_limit::{KeyedLimiter, ProxySecret, client_ip};
-use crate::infrastructure::room::room_handler::RoomHandle;
-use crate::infrastructure::room::room_registry::RoomRegistry;
+use crate::infrastructure::room::handle::RoomHandle;
+use crate::infrastructure::room::registry::RoomRegistry;
 use crate::utils::invite_code::InviteCode;
 use crate::infrastructure::stores::session_store::SessionStore;
 

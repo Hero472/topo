@@ -20,7 +20,7 @@ use crate::infrastructure::{
 };
 use crate::utils::clean_text::clean_line;
 
-use super::{room_phase::Phase, state::Room};
+use super::{phase::Phase, room::Room};
 
 /// Longest chat message, in characters.
 pub const MAX_CHAT_CHARS: usize = 200;

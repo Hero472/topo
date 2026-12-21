@@ -9,7 +9,7 @@ use crate::app_state::AppState;
 use crate::infrastructure::protocol::error::ErrorCode;
 use crate::infrastructure::protocol::message::{ClientMsg, Envelope, PROTOCOL_VERSION, ReplyError, ReqIdOnly, ServerMsg, close_code};
 use crate::infrastructure::limits::rate_limit::TokenBucket;
-use crate::infrastructure::room::room_command::Request;
+use crate::infrastructure::room::command::Request;
 use crate::infrastructure::room::seat::JoinStatus;
 
 /// How often the server pings, and how long a silent client is kept.

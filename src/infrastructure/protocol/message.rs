@@ -110,7 +110,7 @@ mod tests {
 
     use super::*;
     use crate::core::game::actions::Action;
-    use crate::infrastructure::room::room_command::{LobbyAction, Request};
+    use crate::infrastructure::room::command::{LobbyAction, Request};
 
     fn wire(seq: u64, msg: &ServerMsg) -> serde_json::Value {
         serde_json::to_value(Envelope { seq, msg }).unwrap()

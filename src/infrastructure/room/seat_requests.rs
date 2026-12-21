@@ -6,7 +6,7 @@ use log::info;
 use crate::core::player::PlayerId;
 use crate::infrastructure::protocol::{error::ErrorCode, message::{ReplyError, ServerMsg, close_code}, server_event::ServerEvent};
 
-use super::{room_phase::{Phase, lobby}, seat::{Conn, Watcher}, state::Room};
+use super::{phase::{Phase, lobby}, seat::{Conn, Watcher}, room::Room};
 
 /// Most visitors waiting at a room's door at once.
 const MAX_KNOCKING: usize = 20;

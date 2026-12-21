@@ -6,7 +6,7 @@ use log::info;
 use crate::core::player::PlayerId;
 use crate::infrastructure::protocol::{error::ErrorCode, message::{ReplyError, ServerMsg, close_code}};
 
-use super::{room_phase::Phase, state::{LeaveReason, Room}};
+use super::{phase::Phase, room::{LeaveReason, Room}};
 
 const REMOVED: &str = "The host removed you";
 

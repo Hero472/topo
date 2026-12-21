@@ -10,7 +10,7 @@ use crate::core::{
     player::PlayerIdx,
 };
 use crate::infrastructure::{
-    room::state::Room,
+    room::room::Room,
     protocol::{
         server_event::ServerEvent,
         views::{CardView, Zone, dealer_view, personal_pile_view},
