@@ -43,7 +43,8 @@ struct Args {
     #[arg(long, value_delimiter = ',', num_args = 1.., conflicts_with = "resume")]
     layers: Option<Vec<usize>>,
     /// Starts from the weights of this trained bot, instead of the hand-picked (formula) or
-    /// random (network) ones. With --layers, it must have the same layers.
+    /// random (network) ones. With bigger --layers, a network is grown: it plays like the old
+    /// one at first, with room to learn more.
     #[arg(long, conflicts_with = "resume")]
     from: Option<String>,
     /// Picks the training deals, and a network's starting weights.
@@ -66,6 +67,13 @@ struct Args {
     /// Games played before the weights change.
     #[arg(long, default_value_t = Settings::default().batch, conflicts_with = "resume")]
     batch: u64,
+    /// TD(λ), from 0 to 1: how far ahead each position learns from. 0 only from the next
+    /// position, 1 straight from the game's result.
+    #[arg(long, default_value_t = 0.7, conflicts_with = "resume")]
+    lambda: f32,
+    /// Minutes between checks and saves. Fewer checks leave more time for training.
+    #[arg(long, default_value_t = 1)]
+    check_every: u64,
     /// Games against `rules` each check, on deals never used for training. 0 skips them.
     #[arg(long, default_value_t = 400)]
     test_games: u64,
@@ -84,7 +92,6 @@ enum Optimizer {
 }
 
 const DEFAULT_GAMES: u64 = 1_000_000;
-const SAVE_EVERY: Duration = Duration::from_secs(60);
 
 fn main() -> ExitCode {
     match run(Args::parse()) {
@@ -115,7 +122,10 @@ fn run(args: Args) -> Result<(), String> {
         if path.exists() {
             return Err(format!("{} already exists: --resume goes on with it, or pick another name", path.display()));
         }
-        let brain = starting_brain(&args, &dir)?;
+        let (brain, grown) = starting_brain(&args, &dir)?;
+        if let Some(grown) = grown {
+            println!("{grown}");
+        }
         let adam = match (&brain, args.optimizer) {
             (Brain::Formula(_), Some(Optimizer::Adam)) => return Err("--optimizer adam is only for networks: add --layers".into()),
             (Brain::Network(network), None | Some(Optimizer::Adam)) => Some(Adam::new(network)),
@@ -132,6 +142,7 @@ fn run(args: Args) -> Result<(), String> {
             explore: args.explore.clamp(0.0, 1.0),
             limit: args.limit.max(1),
             batch: args.batch.max(1),
+            lambda: args.lambda.clamp(0.0, 1.0),
             ..Settings::default()
         };
         let model = Model { brain, settings, games: 0, target: args.games.unwrap_or(DEFAULT_GAMES), adam };
@@ -151,8 +162,8 @@ fn run(args: Args) -> Result<(), String> {
     let stop = Arc::new(AtomicBool::new(false));
     stop_on_ctrl_c(stop.clone(), progress.clone());
     say(&progress, &format!(
-        "{name} ({}, {} rate {}): games {} to {} on {threads} threads, saved to {}",
-        model.brain.describe(), if model.adam.is_some() { "adam" } else { "sgd" }, model.settings.rate,
+        "{name} ({}, {} rate {}, λ {}): games {} to {} on {threads} threads, saved to {}",
+        model.brain.describe(), if model.adam.is_some() { "adam" } else { "sgd" }, model.settings.rate, model.settings.lambda,
         thousands(model.games), thousands(model.target), path.display()
     ));
 
@@ -170,6 +181,7 @@ fn run(args: Args) -> Result<(), String> {
     };
     // Measured at once, a resumed run too, so the bar shows where it stands
     check(&model, &progress)?;
+    let check_every = Duration::from_secs(60 * args.check_every.max(1));
     let mut saved = Instant::now();
     for games in topo::ai::train::batches(model.games, model.target, model.settings.batch) {
         if stop.load(Ordering::Relaxed) {
@@ -185,7 +197,7 @@ fn run(args: Args) -> Result<(), String> {
         if !model.brain.is_finite() {
             return Err(format!("the weights blew up after {} games: try a smaller --rate", thousands(model.games)));
         }
-        if saved.elapsed() >= SAVE_EVERY {
+        if saved.elapsed() >= check_every {
             check(&model, &progress)?;
             saved = Instant::now();
         }
@@ -205,11 +217,11 @@ fn run(args: Args) -> Result<(), String> {
     Ok(())
 }
 
-/// What a new bot starts with: `--from`'s weights, else a new network for `--layers`, else
-/// the hand-picked formula.
-fn starting_brain(args: &Args, dir: &Path) -> Result<Brain, String> {
+/// What a new bot starts with: `--from`'s weights, grown if `--layers` is bigger, else a new
+/// network for `--layers`, else the hand-picked formula. With a line to say when it grew.
+fn starting_brain(args: &Args, dir: &Path) -> Result<(Brain, Option<String>), String> {
     let Some(from) = &args.from else {
-        return Ok(match &args.layers {
+        return Ok((match &args.layers {
             Some(layers) => {
                 if layers.is_empty() || layers.iter().any(|&size| !(1..=4096).contains(&size)) || layers.len() > 16 {
                     return Err("--layers takes up to 16 sizes from 1 to 4096, such as 64,32".into());
@@ -217,19 +229,22 @@ fn starting_brain(args: &Args, dir: &Path) -> Result<Brain, String> {
                 Brain::Network(Network::new(layers, args.seed))
             }
             None => Brain::Formula(Formula::default()),
-        });
+        }, None));
     };
     let from_path = model::path(dir, from);
     let brain = Model::load(&from_path).map_err(|e| format!("can't start from {}: {e}", from_path.display()))?.brain;
-    let fits = match (&args.layers, &brain) {
-        (None, _) => true,
-        (Some(layers), Brain::Network(network)) => network.hidden() == *layers,
-        (Some(_), Brain::Formula(_)) => false,
-    };
-    if !fits {
-        return Err(format!("{from} is a {}, not the layers --layers asks for", brain.describe()));
+    match (&args.layers, brain) {
+        (Some(layers), Brain::Network(network)) if network.hidden() != *layers => {
+            if layers.iter().any(|&size| !(1..=4096).contains(&size)) || layers.len() > 16 {
+                return Err("--layers takes up to 16 sizes from 1 to 4096, such as 64,32".into());
+            }
+            let grown = network.grown(layers, args.seed).map_err(|why| format!("can't grow {from}: {why}"))?;
+            let said = format!("grown from {from} ({}): it plays like {from} at first", Brain::Network(network).describe());
+            Ok((Brain::Network(grown), Some(said)))
+        }
+        (Some(_), Brain::Formula(_)) => Err(format!("{from} is a formula: --layers needs a network to start from")),
+        (_, brain) => Ok((brain, None)),
     }
-    Ok(brain)
 }
 
 /// Plays one batch of games in parallel, then learns from them.

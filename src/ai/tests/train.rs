@@ -56,6 +56,78 @@ fn a_position_learns_from_the_next_one() {
     assert_eq!(unfinished.positions, 1, "an unfinished game teaches nothing at the end");
 }
 
+/// A formula that gives positions [`only`] 0, 1 and 2 different chances.
+fn three_chances() -> Formula {
+    let mut weights = [0.0; FEATURES];
+    weights[..3].copy_from_slice(&[0.5, -0.5, 1.0]);
+    Formula { weights, bias: 0.0 }
+}
+
+/// Three positions with different chances, and what `lambda` teaches each one.
+fn sums_with(lambda: f32, result: Option<f32>) -> (Change<Formula>, [f32; 3]) {
+    let formula = three_chances();
+    let positions = [only(0), only(1), only(2)];
+    let chances = positions.map(|position| formula.win_chance(&position));
+    let mut change = Change::new(&formula);
+    change.learn_with(&formula, &positions, result, lambda);
+    (change, chances)
+}
+
+fn close(a: f32, b: f32) -> bool {
+    (a - b).abs() < 1e-6
+}
+
+#[test]
+fn lambda_mixes_every_later_position_into_the_targets() {
+    // λ = 0: the next position only, as plain TD
+    let (change, [v0, v1, v2]) = sums_with(0.0, Some(1.0));
+    let formula = three_chances();
+    let mut plain = Change::new(&formula);
+    plain.learn(&formula, &[only(0), only(1), only(2)], Some(1.0));
+    assert_eq!(change, plain, "learn is λ = 0");
+    assert_eq!(change.sums[..3], [v1 - v0, v2 - v1, 1.0 - v2]);
+    // λ = 1: the result for every position
+    let (change, [v0, v1, v2]) = sums_with(1.0, Some(1.0));
+    assert!(close(change.sums[0], 1.0 - v0) && close(change.sums[1], 1.0 - v1) && close(change.sums[2], 1.0 - v2));
+    // λ = ½, worked by hand from the end
+    let (change, [v0, v1, v2]) = sums_with(0.5, Some(1.0));
+    let g2 = 1.0;
+    let g1 = 0.5 * v2 + 0.5 * g2;
+    let g0 = 0.5 * v1 + 0.5 * g1;
+    assert!(close(change.sums[0], g0 - v0) && close(change.sums[1], g1 - v1) && close(change.sums[2], g2 - v2));
+    assert_eq!(change.positions, 3);
+}
+
+#[test]
+fn an_unfinished_game_with_lambda_learns_toward_its_last_chance() {
+    let (change, [v0, v1, v2]) = sums_with(0.5, None);
+    assert_eq!(change.positions, 2, "the last position has nothing to learn toward");
+    assert!(close(change.sums[1], v2 - v1));
+    assert!(close(change.sums[0], 0.5 * v1 + 0.5 * v2 - v0));
+    assert_eq!(change.sums[2], 0.0);
+}
+
+#[test]
+fn stopping_and_going_on_with_lambda_trains_the_same_bot() {
+    let settings = Settings { lambda: 0.7, ..quick() };
+    let mut straight = Formula::default();
+    train(&mut straight, &settings, 0, 8);
+
+    let mut stopped = Formula::default();
+    train(&mut stopped, &settings, 0, 4);
+    let saved = Model { brain: stopped.into(), settings, games: 4, target: 8, adam: None }.to_bytes();
+    assert_eq!(saved[8..10], [4, 0], "format 4 holds λ");
+    let mut resumed = Model::from_bytes(&saved).unwrap();
+    assert_eq!(resumed.settings.lambda, 0.7);
+    let Brain::Formula(formula) = &mut resumed.brain else { panic!("it was a formula") };
+    train(formula, &resumed.settings, 4, 8);
+
+    assert_eq!(*formula, straight);
+    let mut plain = Formula::default();
+    train(&mut plain, &quick(), 0, 8);
+    assert_ne!(straight, plain, "λ must change what it learns");
+}
+
 #[test]
 fn batches_start_at_multiples_of_the_batch_size() {
     let all = |from, to| batches(from, to, 4).collect::<Vec<_>>();
