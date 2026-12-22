@@ -9,6 +9,7 @@
 pub mod arena;
 pub mod bot;
 pub mod bots;
+pub mod eval;
 pub mod play;
 pub mod show;
 pub mod sim;

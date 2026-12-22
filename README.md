@@ -23,10 +23,17 @@ Commit `bindings/` when it changes; CI refuses a PR where it is out of date.
 
 ## Bots
 
-Bots play on a computer, never on the server. To see which of two is better:
+Bots play on a computer, never on the server. There are four, weakest first:
+
+- `random` plays any legal move.
+- `scales-first` is random, but plays on the scales whenever it can.
+- `rules` follows tips a good player would give, such as emptying the pile first.
+- `search` tries every way to play its turn and keeps the one a formula scores best.
+
+To see which of two is better:
 
 ```sh
-cargo arena scales-first random --games 10000
+cargo arena search rules --games 10000
 ```
 
 Each deal is played twice, with the bots in swapped seats, and the same options always play the
@@ -37,8 +44,8 @@ and options.
 To play against a bot, or watch two of them:
 
 ```sh
-cargo play random                 # you against the random bot
-cargo play scales-first random    # watch, one turn each time you press Enter
+cargo play search                 # you against the search bot
+cargo play search rules           # watch, one turn each time you press Enter
 ```
 
 The long check that the bots' copy of the rules matches the real ones:
@@ -60,6 +67,7 @@ src/
 │   ├── show.rs         positions and moves as text
 │   ├── terminal.rs     a person as a bot, and bots whose moves are printed
 │   ├── sim/            the copy of the rules; tests check it against core/
+│   ├── eval/           scores positions for bots that look ahead
 │   └── bots/           one file per bot
 └── infrastructure/     everything around the rules
     ├── background.rs   tasks that run all the time: clean-up and the status log

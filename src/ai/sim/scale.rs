@@ -4,7 +4,7 @@ use super::{ACE, KING, Value};
 const COMPLETE: u8 = 12;
 
 /// One of the shared scales. With no cards it is a free place, which only an Ace opens.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Scale {
     len: u8,
     /// Bit `i` is set when the card at position `i` is a King standing in for that value.
@@ -36,6 +36,14 @@ impl Scale {
     /// The cards on it, first to last.
     pub fn cards(self) -> impl Iterator<Item = Value> {
         (0..self.len).map(move |i| if self.is_king(i) { KING } else { i + ACE })
+    }
+
+    /// A scale that needs `next` now, built from plain cards: Ace to the one before.
+    #[cfg(test)]
+    pub(in crate::ai) fn needing(next: Value) -> Self {
+        let mut scale = Self::default();
+        (ACE..next).for_each(|card| scale.push(card));
+        scale
     }
 
     pub(super) fn push(&mut self, card: Value) {

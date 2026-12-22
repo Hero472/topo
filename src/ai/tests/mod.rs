@@ -1,4 +1,5 @@
 mod arena;
+mod bots;
 mod contract;
 mod engine;
 mod legal;

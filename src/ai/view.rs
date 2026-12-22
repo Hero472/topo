@@ -1,4 +1,4 @@
-use super::sim::{Board, COPIES, KING, SCALES, SIDE_STACKS, Scale, Value};
+use super::sim::{Board, COPIES, KING, SCALES, SIDE_STACKS, Scale, UNKNOWN, Value};
 
 /// Everything a player can see, and nothing else: hidden cards are only counted, so a bot
 /// can't look at them by accident.
@@ -23,6 +23,7 @@ pub struct BotView<'a> {
 /// What both players can see of one player's cards.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SideView<'a> {
+    /// `None` when the pile is empty, or, in a game a bot made up, when its top is not known.
     pub personal_top: Option<Value>,
     /// Cards left in the personal pile, the top one included.
     pub personal_left: usize,
@@ -32,7 +33,7 @@ pub struct SideView<'a> {
 
 impl<'a> SideView<'a> {
     pub(super) fn of(board: &'a Board) -> Self {
-        Self { personal_top: board.personal.last().copied(), personal_left: board.personal.len(), side: &board.side }
+        Self { personal_top: board.personal.last().copied().filter(|card| *card != UNKNOWN), personal_left: board.personal.len(), side: &board.side }
     }
 }
 
@@ -46,7 +47,8 @@ impl BotView<'_> {
             .chain(sides.iter().flat_map(|side| side.side.iter().flatten()))
             .copied()
             .chain(sides.iter().filter_map(|side| side.personal_top))
-            .chain(self.scales.iter().flat_map(|scale| scale.cards()));
+            .chain(self.scales.iter().flat_map(|scale| scale.cards()))
+            .filter(|card| *card != UNKNOWN);
         for card in seen {
             unseen[card as usize - 1] -= 1;
         }

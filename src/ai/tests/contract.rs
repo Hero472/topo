@@ -1,6 +1,6 @@
 //! What every bot has to respect. A new bot gets one test here that calls [`check`].
 
-use crate::ai::{Bot, BotView, bots::{RandomBot, ScalesFirstBot}, play::{BadAnswer, Finished, play}, sim::{Game, Rules}};
+use crate::ai::{Bot, BotView, bots::{RandomBot, RulesBot, ScalesFirstBot, SearchBot}, play::{BadAnswer, Finished, play}, sim::{Game, Rules}};
 use crate::core::game::actions::Action;
 
 const GAMES: u64 = 100;
@@ -8,8 +8,13 @@ const MAX_TURNS: u32 = 500;
 
 /// Plays the bot against the random one from both seats. `new` makes it from a seed.
 fn check<B: Bot>(new: impl Fn(u64) -> B) {
+    check_games(new, GAMES);
+}
+
+/// [`check`] with fewer games, for a slow bot.
+fn check_games<B: Bot>(new: impl Fn(u64) -> B, games: u64) {
     assert!(!new(0).name().is_empty());
-    for seed in 0..GAMES {
+    for seed in 0..games {
         for seat in 0..2 {
             let game = || -> Result<(Finished, Game), BadAnswer> {
                 let mut game = Game::new(seed, Rules::default());
@@ -31,6 +36,17 @@ fn random_bot_follows_the_contract() {
 #[test]
 fn scales_first_bot_follows_the_contract() {
     check(ScalesFirstBot::new);
+}
+
+#[test]
+fn rules_bot_follows_the_contract() {
+    check(|_| RulesBot);
+}
+
+#[test]
+fn search_bot_follows_the_contract() {
+    // Looking at fewer positions finds other moves, but plays by the same contract
+    check_games(|_| SearchBot { limit: 200, ..SearchBot::default() }, 20);
 }
 
 /// Always answers with an action that is never on the list.
