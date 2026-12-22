@@ -2,6 +2,7 @@ mod arena;
 mod bots;
 mod contract;
 mod engine;
+mod ladder;
 mod legal;
 mod live;
 mod network;
