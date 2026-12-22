@@ -61,6 +61,62 @@ impl Network {
         Self { layers }
     }
 
+    /// A bigger network with these hidden layer sizes that gives the same win chances as this
+    /// one, so training it goes on from what this one learned, with room to learn more.
+    ///
+    /// Each old layer may get wider: its new neurons get random weights in, picked by `seed`,
+    /// and weights of 0 out, so they change nothing until training gives them a use. Layers
+    /// may be added after the old ones, each at least as big as the one before it: they pass
+    /// the old values through unchanged, which ReLU keeps exact, as its values are never
+    /// below 0. Fewer or smaller layers would lose what it learned, so they are refused.
+    pub fn grown(&self, hidden: &[usize], seed: u64) -> Result<Self, String> {
+        let old = self.hidden();
+        let wider = hidden.len() >= old.len() && old.iter().zip(hidden).all(|(was, now)| now >= was);
+        let added = &hidden[old.len().min(hidden.len())..];
+        let mut before = match old.len().checked_sub(1) {
+            Some(last) if wider => hidden[last],
+            _ => INPUTS,
+        };
+        let deeper = wider && added.iter().all(|&size| {
+            let fits = size >= before;
+            before = size;
+            fits
+        });
+        if !deeper {
+            return Err(format!("{old:?} can't grow into {hidden:?}: keep every layer and make each one the same size or bigger, and add layers only after them, each at least as big as the one before"));
+        }
+        let mut grown = Self::new(hidden, seed);
+        // How many of the previous layer's values are the old network's
+        let mut real = INPUTS;
+        let mut olds = self.layers[..old.len()].iter();
+        let count = grown.layers.len();
+        for (index, layer) in grown.layers.iter_mut().enumerate() {
+            let was = if index + 1 == count { self.layers.last() } else { olds.next() };
+            let outputs = layer.outputs;
+            match was {
+                // An old layer, maybe wider: its old weights, and nothing in from new neurons
+                Some(was) => {
+                    for input in 0..layer.inputs {
+                        for output in 0..was.outputs {
+                            layer.weights[input * outputs + output] = if input < real { was.weights[input * was.outputs + output] } else { 0.0 };
+                        }
+                    }
+                    layer.bias[..was.outputs].copy_from_slice(&was.bias);
+                    real = was.outputs;
+                }
+                // An added layer: passes the old values through
+                None => {
+                    for input in 0..layer.inputs {
+                        for output in 0..real {
+                            layer.weights[input * outputs + output] = if input == output { 1.0 } else { 0.0 };
+                        }
+                    }
+                }
+            }
+        }
+        Ok(grown)
+    }
+
     /// The same shape, every weight 0: for adding up changes.
     pub fn zero_like(&self) -> Self {
         Self { layers: self.layers.iter().map(|layer| Layer::zero(layer.inputs, layer.outputs)).collect() }

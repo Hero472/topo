@@ -303,6 +303,89 @@ fn wrong_adam_files_are_refused() {
     assert!(matches!(Model::from_bytes(&formula_with_adam), Err(LoadError::Mismatch(_))));
 }
 
+#[test]
+fn networks_with_lambda_save_it_with_how_they_learn() {
+    for model in [network_sample(), adam_sample()] {
+        let model = Model { settings: Settings { lambda: 0.7, ..model.settings }, ..model };
+        let bytes = model.to_bytes();
+        assert_eq!(bytes[8..11], [4, 0, 2], "format 4, a network");
+        assert_eq!(Model::from_bytes(&bytes).unwrap(), model);
+    }
+    // λ = 0 keeps the older formats, so older code reads them
+    assert_eq!(network_sample().to_bytes()[8..10], [2, 0]);
+    assert_eq!(adam_sample().to_bytes()[8..10], [3, 0]);
+}
+
+#[test]
+fn wrong_lambda_files_are_refused() {
+    let model = Model { settings: Settings { lambda: 0.7, ..network_sample().settings }, ..network_sample() };
+    let bytes = model.to_bytes();
+    // After the magic, format, kind, inputs, 2 layer sizes, 4 u64, 2 u32 and 2 f32
+    let lambda = 8 + 2 + 1 + 2 + 2 + 1 + 2 * 2 + 4 * 8 + 2 * 4 + 2 * 4;
+    assert_eq!(bytes[lambda..lambda + 4], 0.7f32.to_le_bytes());
+    assert_eq!(bytes[lambda + 4], 0, "learns with plain steps");
+    let too_big = changed(bytes.clone(), |b| b[lambda..lambda + 4].copy_from_slice(&1.5f32.to_le_bytes()));
+    assert!(matches!(Model::from_bytes(&too_big), Err(LoadError::Damaged)));
+    let unknown = changed(bytes.clone(), |b| b[lambda + 4] = 7);
+    assert!(matches!(Model::from_bytes(&unknown), Err(LoadError::Mismatch(_))));
+    let future = changed(bytes, |b| b[8] = 5);
+    assert!(matches!(Model::from_bytes(&future), Err(LoadError::Mismatch(_))));
+}
+
+/// A small network with every weight and bias set, so growing must keep all of them.
+fn trained_looking() -> Network {
+    let mut network = Network::new(&[8, 4], 1);
+    for layer in &mut network.layers {
+        layer.bias.iter_mut().enumerate().for_each(|(i, b)| *b = 0.1 * i as f32 - 0.2);
+    }
+    network
+}
+
+#[test]
+fn a_grown_network_gives_the_same_chances() {
+    let small = trained_looking();
+    for layers in [vec![16, 8], vec![8, 4, 4], vec![12, 6, 10, 10], vec![8, 4]] {
+        let grown = small.grown(&layers, 2).unwrap();
+        assert_eq!(grown.hidden(), layers);
+        for game in positions().take(20) {
+            let active = inputs(&game.view(game.turn()), true);
+            let (was, now) = (small.win_chance(&active), grown.win_chance(&active));
+            assert!((was - now).abs() < 1e-6, "{layers:?}: {was} became {now}");
+        }
+    }
+}
+
+#[test]
+fn a_grown_network_still_learns() {
+    let won: Active = vec![(3, 1.0), (700, 1.0)];
+    let lost: Active = vec![(4, 1.0), (700, 1.0)];
+    let mut network = trained_looking().grown(&[16, 8, 8], 3).unwrap();
+    let start = network.clone();
+    let mut adam = Adam::new(&network);
+    for _ in 0..300 {
+        let mut change = Change::new(&network);
+        change.learn(&network, std::slice::from_ref(&won), Some(1.0));
+        change.learn(&network, std::slice::from_ref(&lost), Some(0.0));
+        adam.apply(&mut network, &change, 0.05);
+    }
+    assert!(network.win_chance(&won) > 0.9);
+    assert!(network.win_chance(&lost) < 0.1);
+    // The first layer's new neurons (8 to 15) start with weights of 0 into the old ones (0 to 3)
+    let into_old = |network: &Network| -> Vec<f32> {
+        (8..16).flat_map(|input| (0..4).map(move |output| (input, output))).map(|(i, o)| network.layers[1].weights[i * 8 + o]).collect()
+    };
+    assert!(into_old(&start).iter().all(|&w| w == 0.0));
+    assert!(into_old(&network).iter().any(|&w| w != 0.0), "then they found a use");
+}
+
+#[test]
+fn a_network_never_shrinks() {
+    let small = trained_looking();
+    for layers in [vec![4, 4], vec![8, 2], vec![8], vec![8, 4, 2], vec![16, 8, 4]] {
+        assert!(small.grown(&layers, 0).is_err(), "{layers:?}");
+    }
+}
+
 fn network_sample() -> Model {
     Model { brain: Network::new(&[16, 8], 5).into(), ..sample() }
 }
@@ -345,7 +428,7 @@ fn wrong_network_files_are_refused() {
     assert!(matches!(Model::from_bytes(&empty_layer), Err(LoadError::Damaged)));
     let bigger_layer = changed(bytes.clone(), |b| b[16] += 1);
     assert!(matches!(Model::from_bytes(&bigger_layer), Err(LoadError::Damaged)), "then the weights don't fit");
-    let future = changed(bytes, |b| b[8] = 4);
+    let future = changed(bytes, |b| b[8] = 5);
     assert!(matches!(Model::from_bytes(&future), Err(LoadError::Mismatch(_))));
 }
 

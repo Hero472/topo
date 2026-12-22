@@ -77,12 +77,15 @@ impl fmt::Display for LoadError {
 impl std::error::Error for LoadError {}
 
 const MAGIC: &[u8; 8] = b"TOPOBOT\0";
-/// Format 1 files hold a formula. Format 2 added networks, and format 3 networks trained with
-/// Adam. Each bot is written in the oldest format that holds it, so older code reads it.
+/// Format 1 files hold a formula. Format 2 added networks, format 3 networks trained with
+/// Adam, and format 4 any bot trained with TD(λ) above 0, saying λ and how it learns. Each bot
+/// is written in the oldest format that holds it, so older code reads it.
 const FORMAT_FORMULA: u16 = 1;
 const FORMAT_NETWORK: u16 = 2;
 const FORMAT_ADAM: u16 = 3;
-/// How a format 3 network learns.
+const FORMAT_LAMBDA: u16 = 4;
+/// How a format 3 or 4 bot learns: format 3 is always Adam.
+const PLAIN: u8 = 0;
 const ADAM: u8 = 1;
 /// The kinds of bot, each with [`crate::ai::bots::SearchBot`]: a [`Formula`], or a [`Network`].
 const FORMULA: u8 = 1;
@@ -115,6 +118,7 @@ impl Model {
             _ => None,
         };
         let format = match (&self.brain, adam) {
+            _ if s.lambda != 0.0 => FORMAT_LAMBDA,
             (Brain::Formula(_), _) => FORMAT_FORMULA,
             (Brain::Network(_), None) => FORMAT_NETWORK,
             (Brain::Network(_), Some(_)) => FORMAT_ADAM,
@@ -145,6 +149,12 @@ impl Model {
         }
         for x in [s.rate, s.explore] {
             bytes.extend(x.to_le_bytes());
+        }
+        if format == FORMAT_LAMBDA {
+            bytes.extend(s.lambda.to_le_bytes());
+            if adam.is_none() {
+                bytes.push(PLAIN);
+            }
         }
         if let Some(adam) = adam {
             bytes.push(ADAM);
@@ -177,13 +187,13 @@ impl Model {
         }
         let mut r = Reader(&body[MAGIC.len()..]);
         let format = r.u16()?;
-        if !(FORMAT_FORMULA..=FORMAT_ADAM).contains(&format) {
-            return Err(LoadError::Mismatch(format!("file format {format}, this code reads up to {FORMAT_ADAM}")));
+        if !(FORMAT_FORMULA..=FORMAT_LAMBDA).contains(&format) {
+            return Err(LoadError::Mismatch(format!("file format {format}, this code reads up to {FORMAT_LAMBDA}")));
         }
         let kind = r.take(1)?[0];
         let (expected_version, expected_count, what) = match (format, kind) {
-            (FORMAT_FORMULA | FORMAT_NETWORK, FORMULA) => (FEATURES_VERSION, FEATURES, "counts"),
-            (FORMAT_NETWORK | FORMAT_ADAM, NETWORK) => (INPUTS_VERSION, INPUTS, "inputs"),
+            (FORMAT_FORMULA | FORMAT_NETWORK | FORMAT_LAMBDA, FORMULA) => (FEATURES_VERSION, FEATURES, "counts"),
+            (FORMAT_NETWORK | FORMAT_ADAM | FORMAT_LAMBDA, NETWORK) => (INPUTS_VERSION, INPUTS, "inputs"),
             _ => return Err(LoadError::Mismatch("an unknown kind of bot".into())),
         };
         let (version, count) = (r.u16()?, r.u16()?);
@@ -205,13 +215,17 @@ impl Model {
         let (games, target, seed, batch) = (r.u64()?, r.u64()?, r.u64()?, r.u64()?);
         let (limit, max_turns) = (r.u32()?, r.u32()?);
         let (rate, explore) = (r.f32()?, r.f32()?);
-        let updates = if format == FORMAT_ADAM {
-            if r.take(1)?[0] != ADAM {
-                return Err(LoadError::Mismatch("an unknown way of learning".into()));
-            }
-            Some(r.u64()?)
-        } else {
-            None
+        let lambda = if format == FORMAT_LAMBDA { r.f32()? } else { 0.0 };
+        if !(0.0..=1.0).contains(&lambda) {
+            return Err(LoadError::Damaged);
+        }
+        let updates = match format {
+            FORMAT_ADAM | FORMAT_LAMBDA => match r.take(1)?[0] {
+                PLAIN if format == FORMAT_LAMBDA => None,
+                ADAM if kind == NETWORK => Some(r.u64()?),
+                _ => return Err(LoadError::Mismatch("an unknown way of learning".into())),
+            },
+            _ => None,
         };
         let mut adam = None;
         let brain = match hidden {
@@ -240,7 +254,7 @@ impl Model {
         if !r.0.is_empty() {
             return Err(LoadError::Damaged);
         }
-        Ok(Self { brain, settings: Settings { seed, rate, explore, limit, max_turns, batch }, games, target, adam })
+        Ok(Self { brain, settings: Settings { seed, rate, explore, limit, max_turns, batch, lambda }, games, target, adam })
     }
 }
 

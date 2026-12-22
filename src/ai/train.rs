@@ -2,8 +2,9 @@
 //!
 //! A bot plays itself. After each action, the win chance it gave its position is nudged toward
 //! the one it gives its next position, and at the end toward what really happened: 1 for a
-//! win, 0 for a loss, ½ for a draw. Better guesses make better moves, which make better games
-//! to learn from.
+//! win, 0 for a loss, ½ for a draw. With TD(λ) it is nudged toward a mix of every later
+//! position too, so the result reaches early moves sooner. Better guesses make better moves,
+//! which make better games to learn from.
 //!
 //! Games are played in batches with the weights fixed, so they can run on any number of
 //! threads. Each game depends only on the weights, the seed and its number, and a batch's
@@ -36,11 +37,14 @@ pub struct Settings {
     pub max_turns: u32,
     /// Games played with the same weights, before they change.
     pub batch: u64,
+    /// How far ahead a position learns from, from 0 to 1: 0 only from the next position, 1
+    /// straight from the result. See [`Change::learn_with`].
+    pub lambda: f32,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { seed: 0, rate: 0.5, explore: 0.05, limit: 1_000, max_turns: 500, batch: 64 }
+        Self { seed: 0, rate: 0.5, explore: 0.05, limit: 1_000, max_turns: 500, batch: 64, lambda: 0.0 }
     }
 }
 
@@ -149,10 +153,27 @@ impl<L: Learner> Change<L> {
     }
 
     /// Adds what one player's positions, in order, teach. `result` is how the game ended for
-    /// them, or `None` if it didn't end.
+    /// them, or `None` if it didn't end. Each position learns only from the next one.
     pub fn learn(&mut self, learner: &L, positions: &[L::Position], result: Option<f32>) {
+        self.learn_with(learner, positions, result, 0.0);
+    }
+
+    /// [`Self::learn`] with TD(λ): each position's target is `(1 − λ)` times the next
+    /// position's chance plus `λ` times the next position's own target, and the last one's is
+    /// the result. So λ = 0 learns from the next position only, and λ = 1 from the result only.
+    /// A game that didn't end has no result: its last position teaches nothing, and the one
+    /// before it learns toward the last one's chance.
+    pub fn learn_with(&mut self, learner: &L, positions: &[L::Position], result: Option<f32>, lambda: f32) {
         let chances: Vec<f32> = positions.iter().map(|position| learner.chance(position)).collect();
-        let targets = chances.iter().skip(1).copied().map(Some).chain([result]);
+        let mut targets = vec![None; positions.len()];
+        let mut later = result;
+        for t in (0..positions.len()).rev() {
+            if t + 1 < positions.len() {
+                let next = chances[t + 1];
+                later = Some((1.0 - lambda) * next + lambda * later.unwrap_or(next));
+            }
+            targets[t] = later;
+        }
         for ((position, chance), target) in positions.iter().zip(&chances).zip(targets) {
             let Some(target) = target else { continue };
             learner.push(&mut self.sums, position, target - chance);
@@ -197,7 +218,7 @@ pub fn play_game<L: Learner>(learner: &L, settings: &Settings, game: u64) -> Cha
     };
     let mut change = Change::new(learner);
     for (seat, positions) in positions.iter().enumerate() {
-        change.learn(learner, positions, result(seat));
+        change.learn_with(learner, positions, result(seat), settings.lambda);
     }
     change
 }
