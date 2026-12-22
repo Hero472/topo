@@ -5,6 +5,7 @@ mod engine;
 mod legal;
 mod play;
 mod terminal;
+mod train;
 mod view;
 
 use rand::{RngExt, SeedableRng, rngs::StdRng};

@@ -18,20 +18,28 @@ const ME: usize = 0;
 /// the pile, or the cards drawn into an emptied hand. Choosing again once the card is known
 /// takes it into account. It doesn't think about what the opponent does next.
 pub struct SearchBot<E: Evaluator = Formula> {
+    pub name: String,
     pub evaluator: E,
     /// See [`LIMIT`].
     pub limit: usize,
 }
 
+impl<E: Evaluator> SearchBot<E> {
+    pub fn new(name: &str, evaluator: E) -> Self {
+        Self { name: name.into(), evaluator, limit: LIMIT }
+    }
+}
+
+/// `search`: the hand-picked [`Formula`].
 impl Default for SearchBot {
     fn default() -> Self {
-        Self { evaluator: Formula::default(), limit: LIMIT }
+        Self::new("search", Formula::default())
     }
 }
 
 impl<E: Evaluator> Bot for SearchBot<E> {
     fn name(&self) -> &str {
-        "search"
+        &self.name
     }
 
     fn choose(&mut self, view: &BotView, legal: &[Action]) -> Action {
@@ -71,11 +79,11 @@ impl<E: Evaluator> Search<'_, E> {
         let mut next = game.clone();
         match next.apply(action).expect("only legal actions are tried") {
             Step::Won => f32::INFINITY,
-            Step::TurnEnded => self.score(&next),
+            Step::TurnEnded => self.score(&next, false),
             Step::Continues if reveals => {
                 // A refill can bring back cards of finished scales, in a made-up order
                 next.boards[ME].hand.fill(UNKNOWN);
-                self.score(&next)
+                self.score(&next, true)
             }
             Step::Continues => self.best(next),
         }
@@ -88,7 +96,7 @@ impl<E: Evaluator> Search<'_, E> {
         }
         let legal = game.view(ME).legal_actions();
         let score = if legal.is_empty() || self.left == 0 {
-            self.score(&game)
+            self.score(&game, true)
         } else {
             self.left -= 1;
             legal.iter().map(|action| self.after(&game, action)).fold(f32::NEG_INFINITY, f32::max)
@@ -97,7 +105,7 @@ impl<E: Evaluator> Search<'_, E> {
         score
     }
 
-    fn score(&self, game: &Game) -> f32 {
-        self.evaluator.score(&game.view(ME))
+    fn score(&self, game: &Game, still_mine: bool) -> f32 {
+        self.evaluator.score(&game.view(ME), still_mine)
     }
 }

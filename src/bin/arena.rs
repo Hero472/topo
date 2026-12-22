@@ -13,7 +13,7 @@ use clap::builder::PossibleValuesParser;
 use indicatif::{ProgressBar, ProgressStyle};
 use rayon::prelude::*;
 use topo::ai::arena::{Arena, DealError, Tally, thousands};
-use topo::ai::bots::{NAMES, by_name};
+use topo::ai::bots::{all_names, by_name};
 use topo::ai::sim::Rules;
 
 /// Plays two bots against each other and says whether one is really better.
@@ -22,9 +22,9 @@ use topo::ai::sim::Rules;
 /// the same games.
 #[derive(Parser)]
 struct Args {
-    #[arg(value_parser = PossibleValuesParser::new(NAMES))]
+    #[arg(value_parser = PossibleValuesParser::new(bot_names()))]
     first: String,
-    #[arg(value_parser = PossibleValuesParser::new(NAMES))]
+    #[arg(value_parser = PossibleValuesParser::new(bot_names()))]
     second: String,
     /// How many games, two per deal. An odd number is rounded up.
     #[arg(long, default_value_t = 10_000)]
@@ -49,7 +49,7 @@ fn main() -> ExitCode {
     let deals = args.games.div_ceil(2);
     let names = [args.first.as_str(), args.second.as_str()];
     let arena = Arena {
-        bots: names.map(|name| by_name(name).expect("clap only accepts known names")),
+        bots: names.map(|name| by_name(name).unwrap_or_else(|e| fail(&e))),
         rules: Rules::default(),
         max_turns: args.max_turns,
     };
@@ -154,4 +154,15 @@ fn stop_on_ctrl_c(stop: Arc<AtomicBool>, progress: ProgressBar) {
             }
         });
     });
+}
+
+/// The built-in bots and the trained ones, for clap to check and list.
+fn bot_names() -> Vec<&'static str> {
+    all_names().into_iter().map(|name| &*name.leak()).collect()
+}
+
+/// For a trained bot whose file can't be read.
+fn fail(error: &str) -> ! {
+    eprintln!("{error}");
+    std::process::exit(1)
 }

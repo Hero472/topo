@@ -5,7 +5,8 @@ TS_RS_EXPORT_DIR = { value = "bindings", relative = true }
 TS_RS_LARGE_INT = "number"
 
 # Bot tools, built with the `lab` feature and in release: `cargo arena scales-first random`
-# compares two bots, `cargo play random` plays against one.
+# compares two bots, `cargo play random` plays against one, `cargo train hopper` trains one.
 [alias]
 arena = "run --release --features lab --bin arena --"
 play = "run --release --features lab --bin play --"
+train = "run --release --features lab --bin train --"

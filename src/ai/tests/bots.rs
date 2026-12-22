@@ -129,13 +129,22 @@ fn the_formula_counts_what_it_says() {
     game.scales[0] = Scale::needing(7);
     game.scales[1] = Scale::needing(3);
     let expected: [f32; FEATURES] = [
-        3.0, // pile
-        3.0, // hand, the unknown card included
-        2.0, // the 2 and 3 under the 4
-        2.0, // the 9 waits for the 7 and the 8
-        1.0, // the 5 waits for the 3 and the 4, and a King goes anywhere: (2 + 0) / 2
-        4.0, // their pile
-        2.0, // their 7 and their King fit now
+        3.0 / 13.0,             // pile
+        3.0 / 5.0,              // hand, the unknown card included
+        2.0 / 10.0,             // the 2 and 3 under the 4
+        2.0 / 12.0,             // the 9 waits for the 7 and the 8
+        (2.0 / 12.0 + 0.0) / 2.0, // the 5 waits for the 3 and the 4, and a King goes anywhere
+        4.0 / 13.0,             // their pile
+        2.0 / 5.0,              // their 7 and their King fit now
+        1.0 / 2.0,              // a King in hand
+        0.0,                    // no Ace
+        2.0 / 5.0,              // their hand
+        0.0,                    // their 7 fits now
+        6.0 / 8.0,              // 6 of the 8 scales are free
+        0.0,                    // neither the 4 nor the 6 fits now
+        2.0 / 4.0,              // 2 empty side stacks
+        1.0,                    // still my turn
     ];
-    assert_eq!(features(&game.view(0)), expected);
+    assert_eq!(features(&game.view(0), true), expected);
+    assert_eq!(features(&game.view(0), false)[14], 0.0);
 }

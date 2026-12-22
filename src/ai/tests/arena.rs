@@ -141,7 +141,7 @@ fn every_named_bot_can_be_made() {
     for name in crate::ai::bots::NAMES {
         assert_eq!(by_name(name).unwrap()(0).name(), *name);
     }
-    assert!(by_name("nobody").is_none());
+    assert!(by_name("nobody").is_err());
 }
 
 #[test]

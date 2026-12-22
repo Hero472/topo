@@ -48,3 +48,8 @@ required-features = ["lab"]
 name = "play"
 path = "src/bin/play.rs"
 required-features = ["lab"]
+
+[[bin]]
+name = "train"
+path = "src/bin/train.rs"
+required-features = ["lab"]
