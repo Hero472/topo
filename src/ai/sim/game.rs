@@ -1,7 +1,7 @@
 use crate::ai::view::{BotView, SideView};
 use crate::core::game::actions::Action;
 
-use super::{ACE, KING, SCALES, SIDE_STACKS, Scale, Value, dealer::Dealer};
+use super::{ACE, KING, SCALES, SIDE_STACKS, Scale, UNKNOWN, Value, dealer::Dealer};
 
 /// How many cards are dealt.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -19,7 +19,7 @@ impl Default for Rules {
 }
 
 /// One player's cards. The top of a pile is its last card.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]
 pub struct Board {
     pub hand: Vec<Value>,
     pub personal: Vec<Value>,
@@ -27,7 +27,7 @@ pub struct Board {
 }
 
 /// A whole game, hidden cards included. Bots never get this, only a [`BotView`] of it.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Game {
     pub(in crate::ai) boards: [Board; 2],
     pub(in crate::ai) scales: [Scale; SCALES],
@@ -84,6 +84,31 @@ impl Game {
             drawn: false,
             over: false,
             hand_size: rules.hand,
+        }
+    }
+
+    /// The game as the player of `view` knows it, for a bot to try out what it could do this
+    /// turn. Every card it can't see is [`UNKNOWN`]. The player is in seat 0 and has drawn, and
+    /// a hand they empty is refilled up to `hand_size`.
+    ///
+    /// The game can go on until a hidden card would show up: the next card of a personal pile,
+    /// or the cards drawn when a hand is emptied. What shows up then is made up.
+    pub fn from_view(view: &BotView, hand_size: usize) -> Self {
+        let board = |side: &SideView, hand: Vec<Value>| {
+            let mut personal = vec![UNKNOWN; side.personal_left];
+            if let (Some(top), Some(last)) = (side.personal_top, personal.last_mut()) {
+                *last = top;
+            }
+            Board { hand, personal, side: side.side.clone() }
+        };
+        Self {
+            boards: [board(&view.me, view.hand.to_vec()), board(&view.opponent, vec![UNKNOWN; view.opponent_hand])],
+            scales: *view.scales,
+            dealer: Dealer::unknown(view.draw_pile, view.discard),
+            turn: 0,
+            drawn: true,
+            over: false,
+            hand_size,
         }
     }
 

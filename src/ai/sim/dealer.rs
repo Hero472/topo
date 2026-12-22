@@ -1,13 +1,13 @@
 use rand::{SeedableRng, rngs::StdRng, seq::SliceRandom};
 
-use super::{COPIES, KING, Value};
+use super::{COPIES, KING, UNKNOWN, Value};
 
 /// A draw that finds this many cards or fewer first shuffles the discard back in.
 const RECYCLE_AT: usize = 10;
 
 /// The draw pile and the cards of finished scales. It shuffles like the engine's
 /// `CardDealer`, so the same seed deals the same game.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Dealer {
     /// The next card is the last one.
     pub(in crate::ai) pile: Vec<Value>,
@@ -21,6 +21,11 @@ impl Dealer {
         let mut pile: Vec<Value> = (0..COPIES).flat_map(|_| 1..=KING).collect();
         shuffle(&mut pile, seed);
         Self { pile, discard: Vec::with_capacity(pile_capacity()), seed, recycled: 0 }
+    }
+
+    /// A draw pile of `pile` cards nobody knows, for [`super::Game::from_view`].
+    pub fn unknown(pile: usize, discard: &[Value]) -> Self {
+        Self { pile: vec![UNKNOWN; pile], discard: discard.to_vec(), seed: 0, recycled: 0 }
     }
 
     /// The first `n` cards. The engine deals from the other end than it draws from.

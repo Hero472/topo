@@ -75,6 +75,18 @@ fn scales_first_clearly_beats_random() {
 }
 
 #[test]
+fn the_rules_bot_clearly_beats_scales_first() {
+    let score = tally(&arena("rules", "scales-first"), 0..100).score().unwrap();
+    assert!(score.share > 0.7 && score.is_clear(), "{score:?}");
+}
+
+#[test]
+fn the_search_bot_clearly_beats_scales_first() {
+    let score = tally(&arena("search", "scales-first"), 0..30).score().unwrap();
+    assert!(score.share > 0.7 && score.is_clear(), "{score:?}");
+}
+
+#[test]
 fn the_margin_shrinks_with_more_deals() {
     let half_points = |deals: &[u64]| Tally {
         deals: deals.len() as u64,

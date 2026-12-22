@@ -15,6 +15,9 @@ pub use scale::Scale;
 /// A card's value, 1 (Ace) to 13 (King).
 pub type Value = u8;
 
+/// A card nobody knows yet, in a game made from what one player can see: see
+/// [`Game::from_view`]. Real games never hold one.
+pub const UNKNOWN: Value = 0;
 pub const ACE: Value = 1;
 pub const KING: Value = 13;
 /// How many cards of each value there are: two decks of four suits.
