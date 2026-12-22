@@ -52,9 +52,11 @@ pub fn by_name_in(dir: &Path, name: &str) -> Result<MakeBot, String> {
             if !model::is_valid_name(name) || !path.exists() {
                 return Err(format!("no bot named {name:?}: the bots are {}", all_names_in(dir).join(", ")));
             }
-            let formula = Model::load(&path).map_err(|e| format!("{}: {e}", path.display()))?.formula;
+            let brain = Model::load(&path).map_err(|e| format!("{}: {e}", path.display()))?.brain;
+            // Shared, so a network's weights are not copied for every game
+            let brain = std::sync::Arc::new(brain);
             let name = name.to_string();
-            Box::new(move |_| Box::new(SearchBot::new(&name, formula.clone())))
+            Box::new(move |_| Box::new(SearchBot::new(&name, brain.clone())))
         }
     };
     Ok(make)

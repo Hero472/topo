@@ -57,7 +57,12 @@ cargo train hopper                # 1,000,000 games, saved as src/ai/models/hopp
 cargo train hopper --resume       # goes on after Ctrl+C
 cargo train hopper --resume --games 2000000   # trains it further
 cargo arena hopper search         # did it get better?
+cargo train net-64-32 --layers 64,32   # a neural network with hidden layers of 64 and 32
 ```
+
+Without `--layers` a bot learns the 15 weights of a formula. With it, it is a neural network
+that reads 903 numbers about the position (both players' cards, the scales and the cards not
+seen yet). Its rate starts at 0.01, and `--from` needs a bot with the same layers.
 
 The bar shows the games, how fast they go, the time left and how it does against `rules`, on
 deals it never trains on. It saves every minute and when stopped with Ctrl+C, and adds a line

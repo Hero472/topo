@@ -36,6 +36,12 @@ fn a_trained_bot_follows_the_contract() {
 }
 
 #[test]
+fn a_network_bot_follows_the_contract() {
+    let network = std::sync::Arc::new(crate::ai::eval::Network::new(&[8, 4], 1));
+    check_games(|_| SearchBot { limit: 200, ..SearchBot::new("network", network.clone()) }, 20);
+}
+
+#[test]
 fn random_bot_follows_the_contract() {
     check(RandomBot::new);
 }

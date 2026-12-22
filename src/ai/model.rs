@@ -1,20 +1,21 @@
 //! Trained bots, saved as `src/ai/models/<name>_bot.bin`.
 //!
-//! A file holds a short header, the training settings and the weights, then a checksum. A
-//! file from other code, or a damaged one, is refused with a reason, never misread.
+//! A file holds a short header, the kind of bot (a formula, or a network and its layer sizes),
+//! the training settings and the weights, then a checksum. A file from other code, or a
+//! damaged one, is refused with a reason, never misread.
 
 use std::fmt;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use super::eval::{FEATURES, FEATURES_VERSION, Formula};
+use super::eval::{Brain, FEATURES, FEATURES_VERSION, Formula, INPUTS, INPUTS_VERSION, Layer, Network};
 use super::train::Settings;
 
 /// A trained bot, and how far its training got.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Model {
-    pub formula: Formula,
+    pub brain: Brain,
     pub settings: Settings,
     /// Training games played.
     pub games: u64,
@@ -73,9 +74,16 @@ impl fmt::Display for LoadError {
 impl std::error::Error for LoadError {}
 
 const MAGIC: &[u8; 8] = b"TOPOBOT\0";
-const FORMAT: u16 = 1;
-/// The kind of bot: a [`Formula`] with [`crate::ai::bots::SearchBot`].
+/// Format 1 files hold a formula. Format 2 added networks; a formula is still written as
+/// format 1, so older code reads it.
+const FORMAT_FORMULA: u16 = 1;
+const FORMAT_NETWORK: u16 = 2;
+/// The kinds of bot, each with [`crate::ai::bots::SearchBot`]: a [`Formula`], or a [`Network`].
 const FORMULA: u8 = 1;
+const NETWORK: u8 = 2;
+/// Hidden layers a network may have, and their largest size: more is surely a damaged file.
+const MOST_LAYERS: usize = 16;
+const BIGGEST_LAYER: usize = 4096;
 
 impl Model {
     pub fn load(path: &Path) -> Result<Self, LoadError> {
@@ -96,18 +104,48 @@ impl Model {
     pub fn to_bytes(&self) -> Vec<u8> {
         let s = &self.settings;
         let mut bytes = MAGIC.to_vec();
-        bytes.extend(FORMAT.to_le_bytes());
-        bytes.push(FORMULA);
-        bytes.extend(FEATURES_VERSION.to_le_bytes());
-        bytes.extend((FEATURES as u16).to_le_bytes());
+        let format = match self.brain {
+            Brain::Formula(_) => FORMAT_FORMULA,
+            Brain::Network(_) => FORMAT_NETWORK,
+        };
+        bytes.extend(format.to_le_bytes());
+        match &self.brain {
+            Brain::Formula(_) => {
+                bytes.push(FORMULA);
+                bytes.extend(FEATURES_VERSION.to_le_bytes());
+                bytes.extend((FEATURES as u16).to_le_bytes());
+            }
+            Brain::Network(network) => {
+                bytes.push(NETWORK);
+                bytes.extend(INPUTS_VERSION.to_le_bytes());
+                bytes.extend((INPUTS as u16).to_le_bytes());
+                let hidden = network.hidden();
+                bytes.push(hidden.len() as u8);
+                for size in hidden {
+                    bytes.extend((size as u16).to_le_bytes());
+                }
+            }
+        }
         for n in [self.games, self.target, s.seed, s.batch] {
             bytes.extend(n.to_le_bytes());
         }
         for n in [s.limit, s.max_turns] {
             bytes.extend(n.to_le_bytes());
         }
-        for x in [s.rate, s.explore].iter().chain(&self.formula.weights).chain([&self.formula.bias]) {
+        for x in [s.rate, s.explore] {
             bytes.extend(x.to_le_bytes());
+        }
+        match &self.brain {
+            Brain::Formula(formula) => {
+                for x in formula.weights.iter().chain([&formula.bias]) {
+                    bytes.extend(x.to_le_bytes());
+                }
+            }
+            Brain::Network(network) => {
+                for x in network.layers.iter().flat_map(|layer| layer.weights.iter().chain(&layer.bias)) {
+                    bytes.extend(x.to_le_bytes());
+                }
+            }
         }
         bytes.extend(checksum(&bytes).to_le_bytes());
         bytes
@@ -123,30 +161,57 @@ impl Model {
         }
         let mut r = Reader(&body[MAGIC.len()..]);
         let format = r.u16()?;
-        if format != FORMAT {
-            return Err(LoadError::Mismatch(format!("file format {format}, this code reads {FORMAT}")));
+        if !(FORMAT_FORMULA..=FORMAT_NETWORK).contains(&format) {
+            return Err(LoadError::Mismatch(format!("file format {format}, this code reads up to {FORMAT_NETWORK}")));
         }
-        if r.take(1)?[0] != FORMULA {
-            return Err(LoadError::Mismatch("an unknown kind of bot".into()));
-        }
+        let kind = r.take(1)?[0];
+        let (expected_version, expected_count, what) = match (format, kind) {
+            (_, FORMULA) => (FEATURES_VERSION, FEATURES, "counts"),
+            (FORMAT_NETWORK, NETWORK) => (INPUTS_VERSION, INPUTS, "inputs"),
+            _ => return Err(LoadError::Mismatch("an unknown kind of bot".into())),
+        };
         let (version, count) = (r.u16()?, r.u16()?);
-        if version != FEATURES_VERSION || usize::from(count) != FEATURES {
+        if version != expected_version || usize::from(count) != expected_count {
             return Err(LoadError::Mismatch(format!(
-                "counts version {version} with {count} counts, this code has version {FEATURES_VERSION} with {FEATURES}"
+                "{what} version {version} with {count} {what}, this code has version {expected_version} with {expected_count}"
             )));
         }
+        let hidden = if kind == NETWORK {
+            let layers = usize::from(r.take(1)?[0]);
+            let hidden = (0..layers).map(|_| r.u16().map(usize::from)).collect::<Result<Vec<_>, _>>()?;
+            if layers > MOST_LAYERS || hidden.iter().any(|size| !(1..=BIGGEST_LAYER).contains(size)) {
+                return Err(LoadError::Damaged);
+            }
+            Some(hidden)
+        } else {
+            None
+        };
         let (games, target, seed, batch) = (r.u64()?, r.u64()?, r.u64()?, r.u64()?);
         let (limit, max_turns) = (r.u32()?, r.u32()?);
         let (rate, explore) = (r.f32()?, r.f32()?);
-        let mut weights = [0.0; FEATURES];
-        for weight in &mut weights {
-            *weight = r.f32()?;
-        }
-        let bias = r.f32()?;
+        let brain = match hidden {
+            None => {
+                let mut weights = [0.0; FEATURES];
+                for weight in &mut weights {
+                    *weight = r.f32()?;
+                }
+                Brain::Formula(Formula { weights, bias: r.f32()? })
+            }
+            Some(hidden) => {
+                let mut network = Network::new(&hidden, 0).zero_like();
+                for layer in &mut network.layers {
+                    let Layer { weights, bias, .. } = layer;
+                    for x in weights.iter_mut().chain(bias.iter_mut()) {
+                        *x = r.f32()?;
+                    }
+                }
+                Brain::Network(network)
+            }
+        };
         if !r.0.is_empty() {
             return Err(LoadError::Damaged);
         }
-        Ok(Self { formula: Formula { weights, bias }, settings: Settings { seed, rate, explore, limit, max_turns, batch }, games, target })
+        Ok(Self { brain, settings: Settings { seed, rate, explore, limit, max_turns, batch }, games, target })
     }
 }
 

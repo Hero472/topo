@@ -1,8 +1,14 @@
 //! How good a position is, for bots that look ahead, such as [`crate::ai::bots::SearchBot`].
 
 mod formula;
+mod inputs;
+mod network;
 
 pub use formula::{FEATURES, FEATURES_VERSION, Formula, features};
+pub use inputs::{Active, DEPTH, INPUTS, INPUTS_VERSION, inputs};
+pub use network::{Layer, Network};
+
+use std::sync::Arc;
 
 use super::BotView;
 use super::sim::{KING, SCALES, Scale, Value};
@@ -20,6 +26,60 @@ pub trait Evaluator {
 impl<E: Evaluator> Evaluator for &E {
     fn score(&self, view: &BotView, still_mine: bool) -> f32 {
         (*self).score(view, still_mine)
+    }
+}
+
+impl<E: Evaluator> Evaluator for Arc<E> {
+    fn score(&self, view: &BotView, still_mine: bool) -> f32 {
+        (**self).score(view, still_mine)
+    }
+}
+
+/// What a trained bot thinks with: a [`Formula`] or a [`Network`].
+#[derive(Debug, Clone, PartialEq)]
+pub enum Brain {
+    Formula(Formula),
+    Network(Network),
+}
+
+impl Brain {
+    /// `formula`, or `network 64,32`.
+    pub fn describe(&self) -> String {
+        match self {
+            Self::Formula(_) => "formula".into(),
+            Self::Network(network) => {
+                let hidden: Vec<String> = network.hidden().iter().map(usize::to_string).collect();
+                format!("network {}", hidden.join(","))
+            }
+        }
+    }
+
+    pub fn is_finite(&self) -> bool {
+        match self {
+            Self::Formula(formula) => formula.weights.iter().chain([&formula.bias]).all(|w| w.is_finite()),
+            Self::Network(network) => network.is_finite(),
+        }
+    }
+}
+
+impl Evaluator for Brain {
+    fn score(&self, view: &BotView, still_mine: bool) -> f32 {
+        match self {
+            Self::Formula(formula) => formula.score(view, still_mine),
+            Self::Network(network) => network.score(view, still_mine),
+        }
+    }
+}
+
+impl From<Formula> for Brain {
+    fn from(formula: Formula) -> Self {
+        Self::Formula(formula)
+    }
+}
+
+impl From<Network> for Brain {
+    fn from(network: Network) -> Self {
+        Self::Network(network)
     }
 }
 
