@@ -1,0 +1,104 @@
+---
+source: src/infrastructure/protocol/examples.rs
+expression: wire
+---
+[
+  {
+    "req_id": 1,
+    "type": "player_ready"
+  },
+  {
+    "req_id": 2,
+    "type": "play_again"
+  },
+  {
+    "req_id": 3,
+    "type": "not_ready"
+  },
+  {
+    "req_id": 4,
+    "type": "leave"
+  },
+  {
+    "req_id": 5,
+    "type": "resync"
+  },
+  {
+    "req_id": 6,
+    "type": "request_seat"
+  },
+  {
+    "accept": true,
+    "player_id": "00000000-0000-0000-0000-000000000003",
+    "req_id": 7,
+    "type": "answer_seat_request"
+  },
+  {
+    "req_id": 8,
+    "text": "good game",
+    "type": "chat"
+  },
+  {
+    "reaction": "good_game",
+    "req_id": 9,
+    "type": "react"
+  },
+  {
+    "req_id": 10,
+    "settings": {
+      "allow_spectators": false,
+      "bot": null,
+      "chat": true,
+      "name": "",
+      "turn_seconds": 90,
+      "visibility": "private"
+    },
+    "type": "update_settings"
+  },
+  {
+    "req_id": 11,
+    "type": "new_invite_link"
+  },
+  {
+    "player_id": "00000000-0000-0000-0000-000000000002",
+    "req_id": 12,
+    "type": "remove"
+  },
+  {
+    "req_id": 13,
+    "type": "draw"
+  },
+  {
+    "hand_idx": 0,
+    "req_id": 14,
+    "type": "open_scale"
+  },
+  {
+    "hand_idx": 1,
+    "req_id": 15,
+    "scale_idx": 2,
+    "type": "play_hand"
+  },
+  {
+    "req_id": 16,
+    "scale_idx": 0,
+    "type": "play_personal"
+  },
+  {
+    "req_id": 17,
+    "scale_idx": 1,
+    "stack_idx": 3,
+    "type": "play_side"
+  },
+  {
+    "hand_idx": 4,
+    "req_id": 18,
+    "stack_idx": 0,
+    "type": "move_to_side"
+  },
+  {
+    "req_id": 19,
+    "stack_idx": 2,
+    "type": "move_personal_to_side"
+  }
+]

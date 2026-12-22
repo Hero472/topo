@@ -1,5 +1,5 @@
 use tokio::sync::mpsc;
-use crate::{core::player::PlayerId, infrastructure::message::ServerMsg};
+use crate::{core::player::PlayerId, infrastructure::{protocol::message::ServerMsg, room::bot::BotChoice}};
 
 /// Identifies one WebSocket connection. A new socket for the same player gets a new id,
 /// so events from an old socket (like its disconnect) can be recognised and ignored.
@@ -41,6 +41,9 @@ pub struct Seat {
     /// `None` while the player is disconnected.
     pub conn: Option<Conn>,
     pub ready: bool,
+    /// Set when a bot sits here. A bot is always connected and ready, has no socket, and
+    /// can't be removed: changing the room's `bot` setting swaps it.
+    pub bot: Option<BotChoice>,
 }
 
 /// Someone watching without a seat.

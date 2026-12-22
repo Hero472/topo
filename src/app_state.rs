@@ -7,14 +7,17 @@ use tokio::sync::mpsc;
 
 use crate::core::game_id::GameId;
 use crate::core::player::PlayerId;
-use crate::infrastructure::allowed_origins::AllowedOrigins;
-use crate::infrastructure::invite_code_store::InviteCodeStore;
-use crate::infrastructure::open_sockets::OpenSockets;
-use crate::infrastructure::rate_limit::{KeyedLimiter, ProxySecret, client_ip};
-use crate::infrastructure::room::room_handler::RoomHandle;
-use crate::infrastructure::room::room_registry::RoomRegistry;
+use crate::infrastructure::limits::allowed_origins::AllowedOrigins;
+use crate::infrastructure::stores::invite_code_store::InviteCodeStore;
+use crate::infrastructure::ws::open_sockets::OpenSockets;
+use crate::infrastructure::limits::rate_limit::{
+    CONNECT_BURST, CONNECTS_PER_SECOND, KeyedLimiter, ProxySecret, SESSION_BURST, SESSIONS_PER_SECOND,
+    WRONG_CODE_BURST, WRONG_CODES_PER_SECOND, client_ip,
+};
+use crate::infrastructure::room::handle::RoomHandle;
+use crate::infrastructure::room::registry::RoomRegistry;
 use crate::utils::invite_code::InviteCode;
-use crate::infrastructure::session_store::SessionStore;
+use crate::infrastructure::stores::session_store::SessionStore;
 
 pub struct AppState {
     pub started_at: Instant,
@@ -40,6 +43,24 @@ pub struct AppState {
 pub struct TooManyWrongCodes;
 
 impl AppState {
+    /// The state of a server that just started, set up from the environment variables.
+    /// Rooms send their id to `room_shutdown_tx` when they shut down.
+    pub fn from_env(room_shutdown_tx: mpsc::UnboundedSender<GameId>) -> Self {
+        Self {
+            started_at: Instant::now(),
+            rooms: Default::default(),
+            room_shutdown_tx,
+            invite_codes: Arc::new(Mutex::new(InviteCodeStore::new())),
+            sessions: Arc::new(Mutex::new(SessionStore::new())),
+            allowed_origins: AllowedOrigins::from_env(),
+            session_limiter: Arc::new(Mutex::new(KeyedLimiter::new(SESSIONS_PER_SECOND, SESSION_BURST))),
+            code_limiter: Arc::new(Mutex::new(KeyedLimiter::new(WRONG_CODES_PER_SECOND, WRONG_CODE_BURST))),
+            connect_limiter: Arc::new(Mutex::new(KeyedLimiter::new(CONNECTS_PER_SECOND, CONNECT_BURST))),
+            open_sockets: OpenSockets::default(),
+            proxy_secret: ProxySecret::from_env(),
+        }
+    }
+
     /// The caller's IP, for the limits per IP.
     pub fn client_ip(&self, req: &HttpRequest) -> Option<IpAddr> {
         client_ip(req, self.proxy_secret.as_ref())
@@ -83,8 +104,8 @@ impl AppState {
             sessions: Arc::new(Mutex::new(SessionStore::new())),
             allowed_origins: AllowedOrigins::from_env(),
             session_limiter: Arc::new(Mutex::new(session_limiter)),
-            code_limiter: Arc::new(Mutex::new(KeyedLimiter::new(crate::infrastructure::rate_limit::WRONG_CODES_PER_SECOND, crate::infrastructure::rate_limit::WRONG_CODE_BURST))),
-            connect_limiter: Arc::new(Mutex::new(KeyedLimiter::new(crate::infrastructure::rate_limit::CONNECTS_PER_SECOND, crate::infrastructure::rate_limit::CONNECT_BURST))),
+            code_limiter: Arc::new(Mutex::new(KeyedLimiter::new(WRONG_CODES_PER_SECOND, WRONG_CODE_BURST))),
+            connect_limiter: Arc::new(Mutex::new(KeyedLimiter::new(CONNECTS_PER_SECOND, CONNECT_BURST))),
             open_sockets: OpenSockets::default(),
             proxy_secret: None,
         }

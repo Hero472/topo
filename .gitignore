@@ -19,3 +19,5 @@ target/
 *.env
 # insta: snapshots waiting for review
 *.snap.new
+# Saved halfway through by `cargo train`; never a finished bot
+*.bin.tmp

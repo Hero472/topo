@@ -18,12 +18,17 @@ WORKDIR /app
 COPY Cargo.toml Cargo.lock ./
 
 # 2. Create dummy source files to trick Cargo into downloading dependencies
-RUN mkdir src && \
+# (and the bot tools in src/bin/, which Cargo.toml names even though this image never builds them)
+RUN mkdir -p src/bin && \
     echo "fn main() {}" > src/main.rs && \
+    echo "fn main() {}" > src/bin/arena.rs && \
+    echo "fn main() {}" > src/bin/play.rs && \
+    echo "fn main() {}" > src/bin/train.rs && \
     echo "" > src/lib.rs
 
-# 3. Build the dependencies (This layer is cached unless Cargo.toml changes)
-RUN cargo build --release --locked
+# 3. Build the server's dependencies (cached unless Cargo.toml changes). The bot tools and
+#    their `lab` feature stay out of the image.
+RUN cargo build --release --locked --bin topo
 
 # 4. Remove dummy files and copy the actual source code
 RUN rm -rf src
@@ -35,7 +40,7 @@ RUN touch src/main.rs src/lib.rs
 # 6. Build the final application binary. /health reports the commit it came from.
 ARG GIT_SHA=""
 ENV GIT_SHA=$GIT_SHA
-RUN cargo build --release --locked
+RUN cargo build --release --locked --bin topo
 
 
 # ==========================================

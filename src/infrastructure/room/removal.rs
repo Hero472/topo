@@ -4,9 +4,9 @@
 use log::info;
 
 use crate::core::player::PlayerId;
-use crate::infrastructure::{error::ErrorCode, message::{ReplyError, ServerMsg, close_code}};
+use crate::infrastructure::protocol::{error::ErrorCode, message::{ReplyError, ServerMsg, close_code}};
 
-use super::{room_phase::Phase, state::{LeaveReason, Room}};
+use super::{phase::Phase, room::{LeaveReason, Room}};
 
 const REMOVED: &str = "The host removed you";
 
@@ -25,6 +25,9 @@ pub fn remove(room: &mut Room, phase: &mut Phase, host: PlayerId, target: Player
     let Some(seat) = room.seat(target) else {
         return Err(ReplyError::new(ErrorCode::NotAPlayer, "Nobody with that id is in the room"));
     };
+    if seat.bot.is_some() {
+        return Err(ReplyError::new(ErrorCode::NotAPlayer, "Change the room's bot setting to remove the bot"));
+    }
     if matches!(phase, Phase::Playing(_)) {
         return Err(ReplyError::new(ErrorCode::WrongPhase, "Players can't be removed during a game"));
     }

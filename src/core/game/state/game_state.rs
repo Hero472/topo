@@ -120,6 +120,16 @@ impl GameState {
         self.turn_seconds
     }
 
+    /// Whether the player whose turn it is still has to draw.
+    pub fn turn_phase(&self) -> TurnPhase {
+        self.turn_phase
+    }
+
+    /// The hand size refills go back up to.
+    pub fn hand_count(&self) -> usize {
+        self.hand_count
+    }
+
     pub fn card_dealer(&self) -> &CardDealer {
         &self.card_dealer
     }
