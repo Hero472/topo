@@ -58,19 +58,29 @@ cargo train hopper --resume       # goes on after Ctrl+C
 cargo train hopper --resume --games 2000000   # trains it further
 cargo arena hopper search         # did it get better?
 cargo train net-64-32 --layers 64,32   # a neural network with hidden layers of 64 and 32
+cargo train net-2 --from net-64-32 --seed 1   # a new network that starts where that one got to
 ```
 
 Without `--layers` a bot learns the 15 weights of a formula. With it, it is a neural network
 that reads 903 numbers about the position (both players' cards, the scales and the cards not
-seen yet). Its rate starts at 0.01, and `--from` needs a bot with the same layers.
+seen yet). `--from` needs a bot with the same layers.
 
-The bar shows the games, how fast they go, the time left and how it does against `rules`, on
-deals it never trains on. It saves every minute and when stopped with Ctrl+C, and adds a line
+A network learns with Adam, which gives every weight its own step size, at a rate of 0.001.
+`--optimizer sgd` moves every weight by the same rate instead, 0.01 unless `--rate` says
+otherwise: networks trained before Adam keep learning that way with `--resume`.
+
+The bar shows the games, how fast they go, the time left and how it does against `rules`
+(`--test-games`, 400) and `search` (`--search-games`, 200), on deals it never trains on. It saves every minute and when stopped with Ctrl+C, and adds a line
 to `src/ai/models/hopper_progress.csv` each time. The same options always train the same bot,
 stopped or not, on any number of threads. It never replaces a bot it didn't create: a name
 that is taken needs `--resume`. `--from` starts from another trained bot's weights, and
 `cargo train --help` lists the rest. A trained bot's name works in `cargo arena` and
 `cargo play` like any other.
+
+If it stops getting better, judge it after about 100,000 games rather than by one reading, which
+can be a few percent off. Then start a new bot `--from` it with another `--rate`, changing one
+setting at a time: a bigger one if it climbs too slowly, a smaller one if it gets worse or
+the weights blow up.
 
 The long checks: that the bots' copy of the rules matches the real ones, and that a short
 training run doesn't make a bot worse:

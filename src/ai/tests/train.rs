@@ -73,7 +73,7 @@ fn stopping_and_going_on_trains_the_same_bot() {
 
     let mut stopped = Formula::default();
     train(&mut stopped, &settings, 0, 4);
-    let saved = Model { brain: stopped.into(), settings, games: 4, target: 8 }.to_bytes();
+    let saved = Model { brain: stopped.into(), settings, games: 4, target: 8, adam: None }.to_bytes();
     let mut resumed = Model::from_bytes(&saved).unwrap();
     let Brain::Formula(formula) = &mut resumed.brain else { panic!("it was a formula") };
     train(formula, &resumed.settings, 4, 8);
@@ -112,7 +112,7 @@ pub(super) fn sample() -> Model {
     let mut formula = Formula::default();
     formula.weights[14] = 0.25;
     formula.bias = -1.5;
-    Model { brain: formula.into(), settings: Settings { seed: 7, ..quick() }, games: 1234, target: 1_000_000 }
+    Model { brain: formula.into(), settings: Settings { seed: 7, ..quick() }, games: 1234, target: 1_000_000, adam: None }
 }
 
 #[test]

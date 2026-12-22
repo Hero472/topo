@@ -1,7 +1,8 @@
 //! Trained bots, saved as `src/ai/models/<name>_bot.bin`.
 //!
 //! A file holds a short header, the kind of bot (a formula, or a network and its layer sizes),
-//! the training settings and the weights, then a checksum. A file from other code, or a
+//! the training settings and the weights, then a checksum. A network trained with [`Adam`]
+//! also keeps Adam's history after its weights, so `--resume` goes on exactly. A file from other code, or a
 //! damaged one, is refused with a reason, never misread.
 
 use std::fmt;
@@ -9,8 +10,8 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use super::eval::{Brain, FEATURES, FEATURES_VERSION, Formula, INPUTS, INPUTS_VERSION, Layer, Network};
-use super::train::Settings;
+use super::eval::{Brain, FEATURES, FEATURES_VERSION, Formula, INPUTS, INPUTS_VERSION, Network};
+use super::train::{Adam, Settings};
 
 /// A trained bot, and how far its training got.
 #[derive(Debug, Clone, PartialEq)]
@@ -21,6 +22,8 @@ pub struct Model {
     pub games: u64,
     /// Where the current run stops, for `--resume`.
     pub target: u64,
+    /// For a network that learns with Adam: its history. `None` learns with plain steps.
+    pub adam: Option<Adam>,
 }
 
 /// Where trained bots are kept. Inside `src/`, which is what the Docker build copies.
@@ -74,10 +77,13 @@ impl fmt::Display for LoadError {
 impl std::error::Error for LoadError {}
 
 const MAGIC: &[u8; 8] = b"TOPOBOT\0";
-/// Format 1 files hold a formula. Format 2 added networks; a formula is still written as
-/// format 1, so older code reads it.
+/// Format 1 files hold a formula. Format 2 added networks, and format 3 networks trained with
+/// Adam. Each bot is written in the oldest format that holds it, so older code reads it.
 const FORMAT_FORMULA: u16 = 1;
 const FORMAT_NETWORK: u16 = 2;
+const FORMAT_ADAM: u16 = 3;
+/// How a format 3 network learns.
+const ADAM: u8 = 1;
 /// The kinds of bot, each with [`crate::ai::bots::SearchBot`]: a [`Formula`], or a [`Network`].
 const FORMULA: u8 = 1;
 const NETWORK: u8 = 2;
@@ -104,9 +110,14 @@ impl Model {
     pub fn to_bytes(&self) -> Vec<u8> {
         let s = &self.settings;
         let mut bytes = MAGIC.to_vec();
-        let format = match self.brain {
-            Brain::Formula(_) => FORMAT_FORMULA,
-            Brain::Network(_) => FORMAT_NETWORK,
+        let adam = match (&self.brain, &self.adam) {
+            (Brain::Network(_), Some(adam)) => Some(adam),
+            _ => None,
+        };
+        let format = match (&self.brain, adam) {
+            (Brain::Formula(_), _) => FORMAT_FORMULA,
+            (Brain::Network(_), None) => FORMAT_NETWORK,
+            (Brain::Network(_), Some(_)) => FORMAT_ADAM,
         };
         bytes.extend(format.to_le_bytes());
         match &self.brain {
@@ -135,6 +146,10 @@ impl Model {
         for x in [s.rate, s.explore] {
             bytes.extend(x.to_le_bytes());
         }
+        if let Some(adam) = adam {
+            bytes.push(ADAM);
+            bytes.extend(adam.updates.to_le_bytes());
+        }
         match &self.brain {
             Brain::Formula(formula) => {
                 for x in formula.weights.iter().chain([&formula.bias]) {
@@ -142,7 +157,8 @@ impl Model {
                 }
             }
             Brain::Network(network) => {
-                for x in network.layers.iter().flat_map(|layer| layer.weights.iter().chain(&layer.bias)) {
+                let history = adam.into_iter().flat_map(|adam| adam.first.numbers().chain(adam.second.numbers()));
+                for x in network.numbers().chain(history) {
                     bytes.extend(x.to_le_bytes());
                 }
             }
@@ -161,13 +177,13 @@ impl Model {
         }
         let mut r = Reader(&body[MAGIC.len()..]);
         let format = r.u16()?;
-        if !(FORMAT_FORMULA..=FORMAT_NETWORK).contains(&format) {
-            return Err(LoadError::Mismatch(format!("file format {format}, this code reads up to {FORMAT_NETWORK}")));
+        if !(FORMAT_FORMULA..=FORMAT_ADAM).contains(&format) {
+            return Err(LoadError::Mismatch(format!("file format {format}, this code reads up to {FORMAT_ADAM}")));
         }
         let kind = r.take(1)?[0];
         let (expected_version, expected_count, what) = match (format, kind) {
-            (_, FORMULA) => (FEATURES_VERSION, FEATURES, "counts"),
-            (FORMAT_NETWORK, NETWORK) => (INPUTS_VERSION, INPUTS, "inputs"),
+            (FORMAT_FORMULA | FORMAT_NETWORK, FORMULA) => (FEATURES_VERSION, FEATURES, "counts"),
+            (FORMAT_NETWORK | FORMAT_ADAM, NETWORK) => (INPUTS_VERSION, INPUTS, "inputs"),
             _ => return Err(LoadError::Mismatch("an unknown kind of bot".into())),
         };
         let (version, count) = (r.u16()?, r.u16()?);
@@ -189,6 +205,15 @@ impl Model {
         let (games, target, seed, batch) = (r.u64()?, r.u64()?, r.u64()?, r.u64()?);
         let (limit, max_turns) = (r.u32()?, r.u32()?);
         let (rate, explore) = (r.f32()?, r.f32()?);
+        let updates = if format == FORMAT_ADAM {
+            if r.take(1)?[0] != ADAM {
+                return Err(LoadError::Mismatch("an unknown way of learning".into()));
+            }
+            Some(r.u64()?)
+        } else {
+            None
+        };
+        let mut adam = None;
         let brain = match hidden {
             None => {
                 let mut weights = [0.0; FEATURES];
@@ -199,11 +224,15 @@ impl Model {
             }
             Some(hidden) => {
                 let mut network = Network::new(&hidden, 0).zero_like();
-                for layer in &mut network.layers {
-                    let Layer { weights, bias, .. } = layer;
-                    for x in weights.iter_mut().chain(bias.iter_mut()) {
+                for x in network.numbers_mut() {
+                    *x = r.f32()?;
+                }
+                if let Some(updates) = updates {
+                    let mut history = Adam { updates, ..Adam::new(&network) };
+                    for x in history.first.numbers_mut().chain(history.second.numbers_mut()) {
                         *x = r.f32()?;
                     }
+                    adam = Some(history);
                 }
                 Brain::Network(network)
             }
@@ -211,7 +240,7 @@ impl Model {
         if !r.0.is_empty() {
             return Err(LoadError::Damaged);
         }
-        Ok(Self { brain, settings: Settings { seed, rate, explore, limit, max_turns, batch }, games, target })
+        Ok(Self { brain, settings: Settings { seed, rate, explore, limit, max_turns, batch }, games, target, adam })
     }
 }
 

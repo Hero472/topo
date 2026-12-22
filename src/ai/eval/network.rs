@@ -149,7 +149,17 @@ impl Network {
     }
 
     pub fn is_finite(&self) -> bool {
-        self.layers.iter().all(|layer| layer.weights.iter().chain(&layer.bias).all(|w| w.is_finite()))
+        self.numbers().all(|w| w.is_finite())
+    }
+
+    /// Every weight and bias, layer by layer: a layer's weights, then its biases.
+    pub fn numbers(&self) -> impl Iterator<Item = &f32> {
+        self.layers.iter().flat_map(|layer| layer.weights.iter().chain(&layer.bias))
+    }
+
+    /// [`Self::numbers`], to change them.
+    pub fn numbers_mut(&mut self) -> impl Iterator<Item = &mut f32> {
+        self.layers.iter_mut().flat_map(|layer| layer.weights.iter_mut().chain(layer.bias.iter_mut()))
     }
 }
 
