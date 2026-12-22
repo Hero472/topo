@@ -20,6 +20,7 @@ use crate::infrastructure::{
 };
 
 use super::{
+    bot::{self, BotChoice},
     command::{LobbyAction, Request, RoomCommand},
     phase::{Phase, lobby, playing},
     result::{GameResult, Score},
@@ -84,6 +85,8 @@ pub struct Room {
     grace_deadlines: HashMap<PlayerId, Instant>,
     /// When the room closes if it is still in this phase. None while a game runs.
     expires_at: Option<Instant>,
+    /// Numbers the bot's answers, so the room knows the one it waits for.
+    bot_tickets: u64,
 }
 
 impl Room {
@@ -93,11 +96,13 @@ impl Room {
         creator: Option<PlayerId>,
         cmd_tx: mpsc::UnboundedSender<RoomCommand>,
     ) -> Self {
+        // A bot takes the second seat at once, and the creator gets the first.
+        let seats = [None, settings.bot.map(BotChoice::seat)];
         Self {
             game_id,
             settings,
             creator,
-            seats: [None, None],
+            seats,
             spectators: HashMap::new(),
             knocking: HashMap::new(),
             seat_requests: Vec::new(),
@@ -111,6 +116,7 @@ impl Room {
             cmd_tx,
             grace_deadlines: HashMap::new(),
             expires_at: Some(Instant::now() + EMPTY_TTL),
+            bot_tickets: 0,
         }
     }
 
@@ -139,12 +145,56 @@ impl Room {
         self.seats.iter().flatten().count()
     }
 
+    /// Whether a bot sits in one of the seats.
+    pub fn has_bot(&self) -> bool {
+        self.seats.iter().flatten().any(|seat| seat.bot.is_some())
+    }
+
+    /// Seated people, bots left out.
+    fn people_seated(&self) -> usize {
+        self.seats.iter().flatten().filter(|seat| seat.bot.is_none()).count()
+    }
+
     /// The seat that may change the settings: the creator's, or if the creator has no
-    /// seat, whoever is seated, so a room is never left without a host.
+    /// seat, whichever person is seated, so a room is never left without a host.
     pub fn host(&self) -> Option<PlayerIdx> {
         self.creator
             .and_then(|creator| self.seat_idx(creator))
-            .or_else(|| self.seats.iter().position(Option::is_some).map(PlayerIdx))
+            .or_else(|| self.seats.iter().position(|seat| seat.as_ref().is_some_and(|s| s.bot.is_none())).map(PlayerIdx))
+    }
+
+    /// Takes back everyone's ready, after a game or a change of settings. A bot is ready again at once.
+    pub fn unready_people(&mut self) {
+        for seat in self.seats.iter_mut().flatten() {
+            seat.ready = seat.bot.is_some();
+        }
+    }
+
+    /// Puts the bot of the settings in its seat, after the setting changed between games:
+    /// the old bot, if any, goes, and the new one takes its seat or the free one. It is a new
+    /// pair, so the score starts over. Everyone gets the room again, as on a resync.
+    pub fn seat_bot(&mut self, phase: &Phase) {
+        let old = self.seats.iter().position(|seat| seat.as_ref().is_some_and(|s| s.bot.is_some()));
+        if let Some(old) = old {
+            self.seats[old] = None;
+        }
+        if let Some(choice) = self.settings.bot {
+            let free = old.or_else(|| self.seats.iter().rposition(Option::is_none)).expect("checked: a seat for the bot");
+            self.seats[free] = Some(choice.seat());
+            self.turn_away_knockers();
+        }
+        info!("room={} bot={}", self.game_id.short(), self.settings.bot.map_or("none", BotChoice::as_str));
+        self.score = Score::default();
+        self.last_starter = None;
+        let everyone: Vec<PlayerId> = self.conns().map(|(id, _, _)| id).collect();
+        for player_id in everyone {
+            self.welcome(phase, player_id);
+        }
+    }
+
+    pub(super) fn next_bot_ticket(&mut self) -> u64 {
+        self.bot_tickets += 1;
+        self.bot_tickets
     }
 
     /// Closes every spectator's socket and forgets them. Knocking visitors keep their requests.
@@ -198,8 +248,10 @@ impl Room {
         }
     }
 
+    /// Nobody is left to keep the room open. A bot alone doesn't, and in a room with a bot,
+    /// spectators don't either: they came to watch the person play.
     fn is_empty(&self) -> bool {
-        self.seated_count() == 0 && self.spectators.is_empty()
+        self.people_seated() == 0 && (self.spectators.is_empty() || self.has_bot())
     }
 
     /// Whether an unseated visitor can watch right now.
@@ -253,8 +305,9 @@ impl Room {
                 player_id: s.player_id,
                 name: s.username.clone(),
                 ready: s.ready,
-                connected: s.conn.is_some(),
+                connected: s.conn.is_some() || s.bot.is_some(),
                 grace_until: self.grace_deadlines.get(&s.player_id).map(|&deadline| unix_ms(deadline)),
+                bot: s.bot,
             })
         });
         let phase = match phase {
@@ -355,7 +408,11 @@ impl Room {
             Phase::Playing(playing) => Some(playing.turn_deadline),
             Phase::Lobby => None,
         };
-        self.grace_deadlines.values().copied().chain(phase_deadline).chain(self.expires_at).min()
+        let bot_due = match phase {
+            Phase::Playing(playing) => playing.bot.due,
+            _ => None,
+        };
+        self.grace_deadlines.values().copied().chain(phase_deadline).chain(bot_due).chain(self.expires_at).min()
     }
 
     /// Handles every deadline that has passed by `now`.
@@ -381,9 +438,21 @@ impl Room {
         let next = match phase {
             Phase::Countdown(countdown) if countdown.starts_at <= now => lobby::start(self),
             Phase::Playing(playing) if playing.turn_deadline <= now => playing::timeout(self, playing),
+            Phase::Playing(playing) if playing.bot.due.is_some_and(|due| due <= now) => {
+                bot::think(self, playing);
+                None
+            }
             _ => None,
         };
         if let Some(next) = next {
+            self.enter(phase, next);
+        }
+        self.bot_step(phase);
+    }
+
+    /// Lets a bot whose turn has begun draw and plan its first action.
+    fn bot_step(&mut self, phase: &mut Phase) {
+        if let Some(next) = bot::step(self, phase) {
             self.enter(phase, next);
         }
     }
@@ -454,12 +523,17 @@ impl Room {
                 None
             }
             RoomCommand::Request { player_id, req_id, request } => self.request(phase, player_id, req_id, request),
+            RoomCommand::BotAction { ticket, action, micros } => match phase {
+                Phase::Playing(playing) => bot::answer(self, playing, ticket, action, micros),
+                Phase::Lobby | Phase::Countdown(_) => None, // The game ended while it thought
+            },
             RoomCommand::Shutdown => None, // Handled by the actor loop
         };
 
         if let Some(next) = next {
             self.enter(phase, next);
         }
+        self.bot_step(phase);
     }
 
     /// Carries out a client request and sends its one reply, after the events it caused.
@@ -541,9 +615,10 @@ impl Room {
                 self.new_invite_key(); // Used up
             }
             old
-        } else if matches!(phase, Phase::Lobby) && self.seated_count() == 1 {
+        } else if matches!(phase, Phase::Lobby) && self.seated_count() == 1 && !self.has_bot() {
             seat_requests::knock(self, player_id, username, conn)
-        } else if matches!(phase, Phase::Lobby) && self.seated_count() == 0 {
+        } else if matches!(phase, Phase::Lobby) && self.seated_count() < 2 {
+            // Nobody is seated, or only a bot, which can't let anyone in.
             let _ = conn.tx.try_send(ServerMsg::Close { code: close_code::NO_HOST, reason: "Nobody is in the room to let you in" });
             None
         } else if self.spectators.contains_key(&player_id) || self.can_spectate() {
@@ -586,7 +661,7 @@ impl Room {
         } else if matches!(phase, Phase::Lobby) && self.seated_count() < 2 {
             if self.may_sit(player_id, key) {
                 JoinStatus::New
-            } else if self.seated_count() == 0 {
+            } else if self.people_seated() == 0 {
                 JoinStatus::NoHost
             } else {
                 JoinStatus::Knock
@@ -651,7 +726,14 @@ impl Room {
                 // A countdown can't go on with an empty seat.
                 matches!(phase, Phase::Countdown(_)).then_some(Phase::Lobby)
             }
-            Phase::Playing(game) => playing::on_leave(self, game, player_id, idx, reason),
+            Phase::Playing(game) => {
+                let next = playing::on_leave(self, game, player_id, idx, reason);
+                // The person left a bot: there is nobody to play with.
+                if self.is_empty() {
+                    self.shutdown("Everyone left");
+                }
+                next
+            }
         }
     }
 }

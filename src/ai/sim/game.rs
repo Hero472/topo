@@ -112,6 +112,13 @@ impl Game {
         }
     }
 
+    /// A game from what a room holds, for [`crate::ai::live`]. The draw pile is only counted:
+    /// its cards are [`UNKNOWN`], as no player sees them. `drawn` says whether the player whose
+    /// turn it is has drawn.
+    pub(in crate::ai) fn from_parts(boards: [Board; 2], scales: [Scale; SCALES], pile: usize, discard: &[Value], turn: usize, drawn: bool, hand_size: usize) -> Self {
+        Self { boards, scales, dealer: Dealer::unknown(pile, discard), turn, drawn, over: false, hand_size }
+    }
+
     /// The seat whose turn it is, 0 or 1.
     pub fn turn(&self) -> usize {
         self.turn

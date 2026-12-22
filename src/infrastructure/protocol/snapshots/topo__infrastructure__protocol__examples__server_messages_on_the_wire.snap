@@ -172,6 +172,7 @@ expression: wire
           ],
           "settings": {
             "allow_spectators": true,
+            "bot": null,
             "chat": true,
             "name": "",
             "turn_seconds": 60,
@@ -232,6 +233,7 @@ expression: wire
           ],
           "settings": {
             "allow_spectators": true,
+            "bot": null,
             "chat": true,
             "name": "",
             "turn_seconds": 60,
@@ -252,6 +254,61 @@ expression: wire
     }
   },
   {
+    "example": "welcome, to a player in a room with a bot",
+    "json": {
+      "event": {
+        "protocol": 1,
+        "room": {
+          "chat": [],
+          "host": 0,
+          "last_result": null,
+          "phase": "lobby",
+          "score": {
+            "draws": 0,
+            "wins": [
+              1,
+              2
+            ]
+          },
+          "seat_requests": [],
+          "seats": [
+            {
+              "connected": true,
+              "name": "Alice",
+              "player_id": "00000000-0000-0000-0000-000000000001",
+              "ready": true
+            },
+            {
+              "bot": "search",
+              "connected": true,
+              "name": "Search bot",
+              "player_id": "00000000-0000-0000-0000-000000000009",
+              "ready": true
+            }
+          ],
+          "settings": {
+            "allow_spectators": false,
+            "bot": "search",
+            "chat": true,
+            "name": "",
+            "turn_seconds": 60,
+            "visibility": "private"
+          },
+          "spectators": 0,
+          "watchers": []
+        },
+        "server_now": 1800000000000,
+        "type": "welcome",
+        "you": {
+          "player_id": "00000000-0000-0000-0000-000000000001",
+          "seat": 0
+        }
+      },
+      "kind": "event",
+      "seq": 3
+    }
+  },
+  {
     "example": "player_joined",
     "json": {
       "event": {
@@ -260,7 +317,7 @@ expression: wire
         "type": "player_joined"
       },
       "kind": "event",
-      "seq": 3
+      "seq": 4
     }
   },
   {
@@ -271,7 +328,7 @@ expression: wire
         "type": "player_left"
       },
       "kind": "event",
-      "seq": 4
+      "seq": 5
     }
   },
   {
@@ -283,7 +340,7 @@ expression: wire
         "type": "player_ready"
       },
       "kind": "event",
-      "seq": 5
+      "seq": 6
     }
   },
   {
@@ -296,7 +353,7 @@ expression: wire
         "type": "connection"
       },
       "kind": "event",
-      "seq": 6
+      "seq": 7
     }
   },
   {
@@ -308,7 +365,7 @@ expression: wire
         "type": "connection"
       },
       "kind": "event",
-      "seq": 7
+      "seq": 8
     }
   },
   {
@@ -319,7 +376,7 @@ expression: wire
         "type": "countdown"
       },
       "kind": "event",
-      "seq": 8
+      "seq": 9
     }
   },
   {
@@ -457,7 +514,7 @@ expression: wire
         "type": "game_started"
       },
       "kind": "event",
-      "seq": 9
+      "seq": 10
     }
   },
   {
@@ -480,7 +537,7 @@ expression: wire
         "type": "card_moved"
       },
       "kind": "event",
-      "seq": 10
+      "seq": 11
     }
   },
   {
@@ -501,7 +558,7 @@ expression: wire
         "type": "card_moved"
       },
       "kind": "event",
-      "seq": 11
+      "seq": 12
     }
   },
   {
@@ -525,7 +582,7 @@ expression: wire
         "type": "card_moved"
       },
       "kind": "event",
-      "seq": 12
+      "seq": 13
     }
   },
   {
@@ -549,7 +606,7 @@ expression: wire
         "type": "card_moved"
       },
       "kind": "event",
-      "seq": 13
+      "seq": 14
     }
   },
   {
@@ -573,7 +630,7 @@ expression: wire
         "type": "personal_pile_updated"
       },
       "kind": "event",
-      "seq": 14
+      "seq": 15
     }
   },
   {
@@ -584,7 +641,7 @@ expression: wire
         "type": "scale_completed"
       },
       "kind": "event",
-      "seq": 15
+      "seq": 16
     }
   },
   {
@@ -668,7 +725,7 @@ expression: wire
         "type": "dealer_updated"
       },
       "kind": "event",
-      "seq": 16
+      "seq": 17
     }
   },
   {
@@ -682,7 +739,7 @@ expression: wire
         "type": "turn"
       },
       "kind": "event",
-      "seq": 17
+      "seq": 18
     }
   },
   {
@@ -853,7 +910,7 @@ expression: wire
         "type": "game_over"
       },
       "kind": "event",
-      "seq": 18
+      "seq": 19
     }
   },
   {
@@ -862,6 +919,7 @@ expression: wire
       "event": {
         "settings": {
           "allow_spectators": false,
+          "bot": null,
           "chat": false,
           "name": "",
           "turn_seconds": 60,
@@ -870,7 +928,7 @@ expression: wire
         "type": "settings_changed"
       },
       "kind": "event",
-      "seq": 19
+      "seq": 20
     }
   },
   {
@@ -882,7 +940,7 @@ expression: wire
         "type": "seat_requested"
       },
       "kind": "event",
-      "seq": 20
+      "seq": 21
     }
   },
   {
@@ -892,7 +950,7 @@ expression: wire
         "type": "seat_request_declined"
       },
       "kind": "event",
-      "seq": 21
+      "seq": 22
     }
   },
   {
@@ -902,7 +960,7 @@ expression: wire
         "type": "knocking"
       },
       "kind": "event",
-      "seq": 22
+      "seq": 23
     }
   },
   {
@@ -915,7 +973,7 @@ expression: wire
         "type": "player_renamed"
       },
       "kind": "event",
-      "seq": 23
+      "seq": 24
     }
   },
   {
@@ -926,7 +984,7 @@ expression: wire
         "type": "invite_link"
       },
       "kind": "event",
-      "seq": 24
+      "seq": 25
     }
   },
   {
@@ -940,7 +998,7 @@ expression: wire
         "type": "chat"
       },
       "kind": "event",
-      "seq": 25
+      "seq": 26
     }
   },
   {
@@ -953,7 +1011,7 @@ expression: wire
         "type": "reaction"
       },
       "kind": "event",
-      "seq": 26
+      "seq": 27
     }
   },
   {
@@ -962,7 +1020,7 @@ expression: wire
       "kind": "reply",
       "ok": true,
       "req_id": 4,
-      "seq": 27
+      "seq": 28
     }
   },
   {
@@ -975,7 +1033,7 @@ expression: wire
       "kind": "reply",
       "ok": false,
       "req_id": 5,
-      "seq": 28
+      "seq": 29
     }
   },
   {
@@ -984,7 +1042,7 @@ expression: wire
       "kind": "reply",
       "ok": true,
       "req_id": null,
-      "seq": 29
+      "seq": 30
     }
   }
 ]

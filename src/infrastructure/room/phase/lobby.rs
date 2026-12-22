@@ -29,7 +29,7 @@ pub struct Countdown {
 pub fn join(room: &mut Room, player_id: PlayerId, username: String, conn: Conn) {
     let free = room.seats.iter().position(Option::is_none).expect("fewer than 2 seated");
     log::info!("room={} player={player_id} sat down seat={free}", room.game_id.short());
-    room.seats[free] = Some(Seat { player_id, username: username.clone(), conn: Some(conn), ready: false });
+    room.seats[free] = Some(Seat { player_id, username: username.clone(), conn: Some(conn), ready: false, bot: None });
     room.broadcast_except(&ServerEvent::PlayerJoined { seat: PlayerIdx(free), name: username }, Some(player_id));
     // A new pair: the score and who started last start over.
     room.score = Score::default();

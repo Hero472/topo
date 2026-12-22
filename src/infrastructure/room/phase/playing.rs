@@ -9,6 +9,7 @@ use crate::core::player::{PlayerId, PlayerIdx};
 use crate::infrastructure::clock::unix_ms;
 use crate::infrastructure::protocol::error::ErrorCode;
 use crate::infrastructure::protocol::message::ReplyError;
+use crate::infrastructure::room::bot::{BotChoice, BotTurn};
 use crate::infrastructure::room::moves;
 use crate::infrastructure::room::result::{EndReason, GameResult, PlayerStats};
 use crate::infrastructure::room::room::{LeaveReason, Room};
@@ -33,6 +34,8 @@ pub struct PlayingState {
     /// Cards each seat put on scales.
     played: [u32; 2],
     started_at: Instant,
+    /// Where a bot is in its turn, in a room with a bot.
+    pub bot: BotTurn,
 }
 
 impl PlayingState {
@@ -74,14 +77,25 @@ impl PlayingState {
             result.duration_ms / 1000,
             self.game.seed().as_u64(),
         );
+        let thought = self.bot.thought;
+        if thought.moves > 0 {
+            info!(
+                "room={} bot thought moves={} average_us={} slowest_us={}",
+                room.game_id.short(), thought.moves, thought.total_micros / u64::from(thought.moves), thought.slowest_micros,
+            );
+        }
         match winner {
             Some(seat) => room.score.wins[seat.as_usize()] += 1,
             None => room.score.draws += 1,
         }
-        for seat in room.seats.iter_mut().flatten() {
-            seat.ready = false;
-        }
+        room.unready_people();
         room.broadcast(&ServerEvent::GameOver { result: result.clone(), score: room.score });
+        // A bot wants the rematch at once.
+        for (i, seat) in room.seats.iter().enumerate() {
+            if seat.as_ref().is_some_and(|s| s.bot.is_some()) {
+                room.broadcast(&ServerEvent::PlayerReady { seat: PlayerIdx(i), ready: true });
+            }
+        }
         room.last_result = Some(result);
         Phase::Lobby
     }
@@ -120,9 +134,14 @@ pub fn start(room: &mut Room) -> PlayingState {
         }
     }
 
-    let mut playing = PlayingState { game, turn_deadline: Instant::now(), turn_number: 0, missed: [0, 0], played: [0, 0], started_at: Instant::now() };
+    let mut playing = PlayingState {
+        game, turn_deadline: Instant::now(), turn_number: 0, missed: [0, 0], played: [0, 0], started_at: Instant::now(), bot: BotTurn::default(),
+    };
     playing.start_turn(room.settings.turn_seconds);
-    info!("room={} game started first_seat={}", room.game_id.short(), playing.game.current_turn().as_usize());
+    info!(
+        "room={} game started first_seat={} bot={}",
+        room.game_id.short(), playing.game.current_turn().as_usize(), room.settings.bot.map_or("none", BotChoice::as_str),
+    );
     room.send_views(|seat| ServerEvent::GameStarted { game: playing.view(seat) });
 
     playing
@@ -262,7 +281,7 @@ mod tests {
         let mut dealer = CardDealer::new(Seed(0));
         dealer.draw_pile.cards.clear();
         let game = GameState::test_new(vec![seat_0, seat_1], PlayerIdx(0), dealer, Seconds(60));
-        let playing = PlayingState { game, turn_deadline: Instant::now(), turn_number: 1, missed: [0, 0], played: [0, 0], started_at: Instant::now() };
+        let playing = PlayingState { game, turn_deadline: Instant::now(), turn_number: 1, missed: [0, 0], played: [0, 0], started_at: Instant::now(), bot: BotTurn::default() };
         (room, playing)
     }
 

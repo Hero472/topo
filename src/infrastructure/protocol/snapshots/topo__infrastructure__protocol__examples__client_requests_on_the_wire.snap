@@ -47,6 +47,7 @@ expression: wire
     "req_id": 10,
     "settings": {
       "allow_spectators": false,
+      "bot": null,
       "chat": true,
       "name": "",
       "turn_seconds": 90,

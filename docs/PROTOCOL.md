@@ -18,11 +18,12 @@ POST /api/quick-match (Bearer token) → { invite_code, created }
 WS   /ws/{invite_code}?token=…&v=1&key=…
 ```
 
-- `POST /api/games` takes `{ "settings": { "name": "", "turn_seconds": 60, "allow_spectators": false, "chat": true, "visibility": "private" } }`.
+- `POST /api/games` takes `{ "settings": { "name": "", "turn_seconds": 60, "allow_spectators": false, "chat": true, "visibility": "private", "bot": null } }`.
   Any field left out (or the whole `settings`) keeps the default shown. `turn_seconds` is 30–300;
   a bad value gets a 400 that says which field is wrong. `name` (at most 40 characters,
   cleaned like a player's name) shows in the room list and the preview; empty means
-  none, so show something like "Alice's room".
+  none, so show something like "Alice's room". `bot` (`"rules"` or `"search"`) puts a bot
+  in the second seat to play alone; a room with a bot must be `private`.
 - `GET /api/games/{invite_code}` previews an invite before joining (`InvitePreview`).
   `join` is how you would join right now: `new` (a free seat), `knock` (a private room
   without a valid link: the host must let you in), `no_host` (the same, but nobody is in
@@ -102,7 +103,8 @@ may see it: settings, `host` (the seat that may change them), seats, spectator c
 `countdown`, or `playing` with the game), `last_result` (how the last game ended, until the
 next one starts) and the `score`. A seated player also sees pending
 `seat_requests`, and the host sees `invite_key` and `watchers` (who is watching, with their
-`player_id`). Every seat shows its `player_id`.
+`player_id`). Every seat shows its `player_id`. A bot's seat also has `bot` (which one); a
+bot is always `connected` and `ready`, so it has no ready button and no connection dot.
 
 Hidden cards are hidden here and in every event: you see your own hand, everyone else
 sees card backs, `{ "deck": "red" }`. A face-up card is `{ "suit", "value", "deck" }`.
@@ -178,7 +180,7 @@ read is answered at once, possibly before an earlier request's reply.
 | `answer_seat_request {player_id, accept}` | seated | also answers someone knocking |
 | `new_invite_link` | the host | replaces the invite link |
 | `remove {player_id}` | the host | a spectator, someone knocking, or the other player between games |
-| `update_settings {settings}` | the host, in the lobby or after the game | send every field: one left out goes back to its default |
+| `update_settings {settings}` | the host, in the lobby or after the game | send every field: one left out goes back to its default (so keep `bot`, or the bot leaves) |
 | `chat {text}` | anyone | at most 200 characters; `chat_disabled` if the room has chat off |
 | `react {reaction}` | anyone | `hello`, `good_game`, `well_played`, `thanks`, `oops`, `wow`, `thinking`, `laugh` |
 | `draw`, `open_scale`, `play_hand`, `play_personal`, `play_side`, `move_to_side`, `move_personal_to_side` | the player whose turn it is | game moves |
@@ -211,6 +213,14 @@ Error codes in a failed reply: `not_your_turn`, `invalid_move`, `card_not_found`
   empty hand they may still play whatever fits; once nothing does, their turn is skipped
   (`turn` with `ended_by: "stuck"`), and it doesn't count as a missed turn. If the next
   player is stuck too, nothing can change any more: the game is a draw (`no_moves_left`).
+- **Bots:** a room with `bot` set seats it in the second seat from the start. Its creator
+  is the only person who can sit: a bot never lets anyone in, so others get `no_host` (and
+  4007 if they connect) or `full`. The bot draws as soon as its turn starts, then waits
+  ¾ of a second before each move, so its moves are easy to follow. It is ready again after
+  every game; get ready for a rematch. Changing `bot` swaps the bot (everyone gets a new
+  `welcome`, and the score starts over), and `null` frees its seat for a friend. A bot
+  can't be `remove`d. The room closes when its person leaves, even mid-game: leaving loses
+  that game.
 - **Missed turns:** a player who lets 3 of their turns in a row run out loses the game
   (`game_over` reason `missed_turns`). Moving a card resets the count; drawing alone does not.
 - **Disconnects:** a player who drops keeps the seat for the grace period (10 minutes in

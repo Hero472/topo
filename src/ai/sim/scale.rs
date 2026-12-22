@@ -46,7 +46,7 @@ impl Scale {
         scale
     }
 
-    pub(super) fn push(&mut self, card: Value) {
+    pub(in crate::ai) fn push(&mut self, card: Value) {
         debug_assert!(self.accepts(card));
         if card == KING {
             self.kings |= 1 << self.len;

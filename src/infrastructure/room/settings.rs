@@ -5,7 +5,7 @@ use crate::infrastructure::protocol::{error::ErrorCode, message::ReplyError, ser
 
 use crate::utils::clean_text::clean_name;
 
-use super::{phase::Phase, room::Room};
+use super::{bot::BotChoice, phase::Phase, room::Room};
 
 /// Shortest and longest turn a room may have.
 const TURN_SECONDS: std::ops::RangeInclusive<u64> = 30..=300;
@@ -28,6 +28,8 @@ pub struct RoomSettings {
     pub chat: bool,
     /// Whether the room is listed for strangers to join.
     pub visibility: Visibility,
+    /// A bot in the second seat, to play alone. A room with a bot is private.
+    pub bot: Option<BotChoice>,
     /// Deal sizes. Not chosen by clients yet: game modes will set them.
     #[serde(skip)]
     pub rules: Rules,
@@ -53,7 +55,7 @@ pub struct Rules {
 
 impl Default for RoomSettings {
     fn default() -> Self {
-        Self { name: String::new(), turn_seconds: Seconds(60), allow_spectators: false, chat: true, visibility: Visibility::Private, rules: Rules::default() }
+        Self { name: String::new(), turn_seconds: Seconds(60), allow_spectators: false, chat: true, visibility: Visibility::Private, bot: None, rules: Rules::default() }
     }
 }
 
@@ -73,6 +75,9 @@ impl RoomSettings {
         if !TURN_SECONDS.contains(&self.turn_seconds.0) {
             return Err("turn_seconds must be between 30 and 300");
         }
+        if self.bot.is_some() && self.visibility == Visibility::Public {
+            return Err("a room with a bot must be private");
+        }
         Ok(self)
     }
 }
@@ -91,14 +96,21 @@ pub fn update(room: &mut Room, phase: &mut Phase, player_id: PlayerId, new: Room
         }
     }
 
-    for seat in room.seats.iter_mut().flatten() {
-        seat.ready = false;
+    let bot_changed = new.bot != room.settings.bot;
+    // Checked before anything changes: a new bot needs a seat, its old one or a free one.
+    if bot_changed && new.bot.is_some() && !room.seats.iter().any(|seat| seat.as_ref().is_none_or(|s| s.bot.is_some())) {
+        return Err(ReplyError::new(ErrorCode::NoFreeSeat, "Both seats are taken, so there is no seat for a bot"));
     }
+
+    room.unready_people();
     if !new.allow_spectators {
         room.dismiss_spectators("Spectators were turned off");
     }
     room.settings = RoomSettings { rules: room.settings.rules, ..new };
     room.broadcast(&ServerEvent::SettingsChanged { settings: room.settings.clone() });
+    if bot_changed {
+        room.seat_bot(phase);
+    }
     Ok(None)
 }
 

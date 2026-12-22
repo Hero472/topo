@@ -8,7 +8,7 @@ use crate::core::{
     game_index::{ScaleIdx, StackIdx},
     player::{PlayerId, PlayerIdx},
 };
-use crate::infrastructure::{clock::UnixMs, room::{result::{GameResult, Score}, settings::RoomSettings}};
+use crate::infrastructure::{clock::UnixMs, room::{bot::BotChoice, result::{GameResult, Score}, settings::RoomSettings}};
 
 const PERSONAL_PREVIEW_SIZE: usize = 7;
 const DEALER_PREVIEW_SIZE: usize = 7;
@@ -75,6 +75,10 @@ pub struct SeatView {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(test, ts(optional))]
     pub grace_until: Option<UnixMs>,
+    /// Which bot sits here, if it is a bot. A bot is always connected and ready.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub bot: Option<BotChoice>,
 }
 
 #[cfg_attr(test, derive(ts_rs::TS), ts(export))]
