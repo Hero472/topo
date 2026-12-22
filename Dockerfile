@@ -23,6 +23,7 @@ RUN mkdir -p src/bin && \
     echo "fn main() {}" > src/main.rs && \
     echo "fn main() {}" > src/bin/arena.rs && \
     echo "fn main() {}" > src/bin/play.rs && \
+    echo "fn main() {}" > src/bin/train.rs && \
     echo "" > src/lib.rs
 
 # 3. Build the server's dependencies (cached unless Cargo.toml changes). The bot tools and

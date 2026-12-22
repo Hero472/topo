@@ -2,19 +2,25 @@
 
 mod formula;
 
-pub use formula::{FEATURES, Formula, features};
+pub use formula::{FEATURES, FEATURES_VERSION, Formula, features};
 
 use super::BotView;
 use super::sim::{KING, SCALES, Scale, Value};
 
-/// Gives a position a score: the higher, the better for the player whose view it is. Only
-/// comparisons between scores matter, not their size.
+/// Gives a position a score: the higher, the better for the player whose view it is.
 ///
 /// The position can be from a game a bot made up with [`crate::ai::sim::Game::from_view`], so
 /// the player's hand can hold [`crate::ai::sim::UNKNOWN`] cards, and a personal pile can have
 /// cards left but no known top.
 pub trait Evaluator {
-    fn score(&self, view: &BotView) -> f32;
+    /// `still_mine` says whether the player goes on playing this turn, or the opponent is next.
+    fn score(&self, view: &BotView, still_mine: bool) -> f32;
+}
+
+impl<E: Evaluator> Evaluator for &E {
+    fn score(&self, view: &BotView, still_mine: bool) -> f32 {
+        (*self).score(view, still_mine)
+    }
 }
 
 /// How many cards have to go on the scales before `card` can: 0 if one takes it now, and

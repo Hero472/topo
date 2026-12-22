@@ -43,11 +43,23 @@ impl std::error::Error for BadAnswer {}
 /// It follows a live room, without what depends on time or connections: no turn clock, no
 /// missed turns, and nobody leaves.
 pub fn play(game: &mut Game, bots: [&mut dyn Bot; 2], max_turns: u32) -> Result<Finished, BadAnswer> {
+    play_watched(game, bots, max_turns, |_, _, _| {})
+}
+
+/// [`play`], calling `watch` after every action, the draws included, with the game, the seat
+/// that acted and what the action led to. Training uses it to learn from each position.
+pub fn play_watched(
+    game: &mut Game,
+    bots: [&mut dyn Bot; 2],
+    max_turns: u32,
+    mut watch: impl FnMut(&Game, usize, Step),
+) -> Result<Finished, BadAnswer> {
     let mut turns = 1;
     let mut action = Action::Draw;
     loop {
         let seat = game.turn();
         let step = game.apply(&action).map_err(|_| BadAnswer { bot: bots[seat].name().into(), seat, action })?;
+        watch(game, seat, step);
         if step == Step::Won {
             return Ok(Finished { outcome: Outcome::Won(seat), turns });
         }

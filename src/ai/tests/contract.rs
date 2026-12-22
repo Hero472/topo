@@ -29,6 +29,13 @@ fn check_games<B: Bot>(new: impl Fn(u64) -> B, games: u64) {
 }
 
 #[test]
+fn a_trained_bot_follows_the_contract() {
+    let mut formula = crate::ai::eval::Formula::default();
+    formula.weights[7..].copy_from_slice(&[0.3, -0.2, 0.1, -0.4, 0.5, 0.2, -0.1, 1.0]);
+    check_games(|_| SearchBot { limit: 200, ..SearchBot::new("trained", formula.clone()) }, 20);
+}
+
+#[test]
 fn random_bot_follows_the_contract() {
     check(RandomBot::new);
 }

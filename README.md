@@ -30,6 +30,8 @@ Bots play on a computer, never on the server. There are four, weakest first:
 - `rules` follows tips a good player would give, such as emptying the pile first.
 - `search` tries every way to play its turn and keeps the one a formula scores best.
 
+Trained bots come on top: `search` with a formula that learned its weights.
+
 To see which of two is better:
 
 ```sh
@@ -48,8 +50,26 @@ cargo play search                 # you against the search bot
 cargo play search rules           # watch, one turn each time you press Enter
 ```
 
-The long check that the bots' copy of the rules matches the real ones:
-`cargo test --release -- --ignored --nocapture engine`.
+To train a bot, which learns by playing itself:
+
+```sh
+cargo train hopper                # 1,000,000 games, saved as src/ai/models/hopper_bot.bin
+cargo train hopper --resume       # goes on after Ctrl+C
+cargo train hopper --resume --games 2000000   # trains it further
+cargo arena hopper search         # did it get better?
+```
+
+The bar shows the games, how fast they go, the time left and how it does against `rules`, on
+deals it never trains on. It saves every minute and when stopped with Ctrl+C, and adds a line
+to `src/ai/models/hopper_progress.csv` each time. The same options always train the same bot,
+stopped or not, on any number of threads. It never replaces a bot it didn't create: a name
+that is taken needs `--resume`. `--from` starts from another trained bot's weights, and
+`cargo train --help` lists the rest. A trained bot's name works in `cargo arena` and
+`cargo play` like any other.
+
+The long checks: that the bots' copy of the rules matches the real ones, and that a short
+training run doesn't make a bot worse:
+`cargo test --release -- --ignored --nocapture engine training`.
 
 ## Where things are
 
@@ -58,6 +78,7 @@ src/
 ├── main.rs             starts the server
 ├── bin/arena.rs        `cargo arena`: plays two bots against each other
 ├── bin/play.rs         `cargo play`: you against a bot, or watch two
+├── bin/train.rs        `cargo train`: a bot learns by playing itself
 ├── app_state.rs        what all requests share: rooms, sessions, limits
 ├── core/               the rules of the game; knows nothing about the network
 │   └── game/           cards, deck, board, scales, actions, state
@@ -68,6 +89,9 @@ src/
 │   ├── terminal.rs     a person as a bot, and bots whose moves are printed
 │   ├── sim/            the copy of the rules; tests check it against core/
 │   ├── eval/           scores positions for bots that look ahead
+│   ├── train.rs        how a formula learns from its games
+│   ├── model.rs        saving and loading trained bots
+│   ├── models/         the trained bots, made by `cargo train`
 │   └── bots/           one file per bot
 └── infrastructure/     everything around the rules
     ├── background.rs   tasks that run all the time: clean-up and the status log
