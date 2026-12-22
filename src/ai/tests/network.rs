@@ -8,7 +8,7 @@ use crate::ai::bots::{RulesBot, SearchBot, by_name_in};
 use crate::ai::eval::{Active, Brain, Evaluator, INPUTS, Network, inputs};
 use crate::ai::model::{self, LoadError, Model, checksum};
 use crate::ai::sim::{SCALES, Scale};
-use crate::ai::train::{Change, Settings, TEST_DEALS, learn};
+use crate::ai::train::{Adam, Change, Settings, TEST_DEALS, add_up, batches, learn, play_game};
 use crate::ai::Bot;
 
 /// Where each part starts, from the layout in [`inputs`].
@@ -183,13 +183,124 @@ fn stopping_and_going_on_trains_the_same_network() {
 
     let mut stopped = start.clone();
     train(&mut stopped, &settings, 0, 4);
-    let saved = Model { brain: stopped.into(), settings, games: 4, target: 8 }.to_bytes();
+    let saved = Model { brain: stopped.into(), settings, games: 4, target: 8, adam: None }.to_bytes();
     let mut resumed = Model::from_bytes(&saved).unwrap();
     let Brain::Network(network) = &mut resumed.brain else { panic!("it was a network") };
     train(network, &resumed.settings, 4, 8);
 
     assert_eq!(*network, straight);
     assert_ne!(straight, start, "the weights must have moved");
+}
+
+/// Trains with Adam on these games, one at a time.
+fn train_adam(network: &mut Network, adam: &mut Adam, settings: &Settings, from: u64, to: u64) {
+    for games in batches(from, to, settings.batch) {
+        let changes: Vec<Change<Network>> = games.map(|game| play_game(&*network, settings, game)).collect();
+        let total = add_up(&*network, changes);
+        adam.apply(network, &total, settings.rate);
+    }
+}
+
+/// A change that asks every weight to move by `g`.
+fn every_weight(network: &Network, g: f32) -> Change<Network> {
+    let mut sums = network.zero_like();
+    sums.numbers_mut().for_each(|x| *x = g);
+    Change { sums, positions: 1 }
+}
+
+#[test]
+fn adam_steps_match_the_hand_worked_ones() {
+    let start = Network::new(&[2], 3);
+    let mut network = start.clone();
+    let mut adam = Adam::new(&network);
+    // First step: both averages are exactly g and g², so every weight moves by the rate
+    adam.apply(&mut network, &every_weight(&start, 1.0), 0.01);
+    for (after, before) in network.numbers().zip(start.numbers()) {
+        assert!((after - before - 0.01).abs() < 1e-6, "{after} {before}");
+    }
+    // Then the other way: first = 0.9·0.1 − 0.1 = −0.01, over 1 − 0.9² = 0.19; second stays 1
+    let middle = network.clone();
+    adam.apply(&mut network, &every_weight(&start, -1.0), 0.01);
+    for (after, before) in network.numbers().zip(middle.numbers()) {
+        assert!((after - before + 0.01 * 0.01 / 0.19).abs() < 1e-6, "{after} {before}");
+    }
+    assert_eq!(adam.updates, 2);
+    // A batch with no positions changes nothing
+    let unchanged = network.clone();
+    adam.apply(&mut network, &Change::new(&unchanged), 0.01);
+    assert_eq!((network, adam.updates), (unchanged, 2));
+}
+
+#[test]
+fn a_network_learns_what_wins_and_what_loses_with_adam() {
+    let won: Active = vec![(3, 1.0), (700, 1.0)];
+    let lost: Active = vec![(4, 1.0), (700, 1.0)];
+    let mut network = Network::new(&[8], 0);
+    let mut adam = Adam::new(&network);
+    for _ in 0..300 {
+        let mut change = Change::new(&network);
+        change.learn(&network, std::slice::from_ref(&won), Some(1.0));
+        change.learn(&network, std::slice::from_ref(&lost), Some(0.0));
+        adam.apply(&mut network, &change, 0.05);
+    }
+    assert!(network.win_chance(&won) > 0.9);
+    assert!(network.win_chance(&lost) < 0.1);
+}
+
+#[test]
+fn stopping_and_going_on_with_adam_trains_the_same_network() {
+    let settings = Settings { rate: 0.001, ..quick() };
+    let start = Network::new(&[8, 4], 0);
+    let (mut straight, mut straight_adam) = (start.clone(), Adam::new(&start));
+    train_adam(&mut straight, &mut straight_adam, &settings, 0, 8);
+
+    let (mut stopped, mut stopped_adam) = (start.clone(), Adam::new(&start));
+    train_adam(&mut stopped, &mut stopped_adam, &settings, 0, 4);
+    let saved = Model { brain: stopped.into(), settings, games: 4, target: 8, adam: Some(stopped_adam) }.to_bytes();
+    let mut resumed = Model::from_bytes(&saved).unwrap();
+    let (Brain::Network(network), Some(adam)) = (&mut resumed.brain, &mut resumed.adam) else { panic!("it was a network with Adam") };
+    train_adam(network, adam, &resumed.settings, 4, 8);
+
+    assert_eq!((&*network, &*adam), (&straight, &straight_adam));
+    assert_ne!(straight, start, "the weights must have moved");
+}
+
+fn adam_sample() -> Model {
+    let mut model = network_sample();
+    let Brain::Network(network) = &model.brain else { unreachable!() };
+    let mut adam = Adam::new(network);
+    adam.updates = 77;
+    adam.first.numbers_mut().enumerate().for_each(|(i, x)| *x = i as f32 * 0.5);
+    adam.second.numbers_mut().enumerate().for_each(|(i, x)| *x = i as f32 * 0.25);
+    model.adam = Some(adam);
+    model
+}
+
+#[test]
+fn a_network_with_adam_saves_its_history() {
+    let model = adam_sample();
+    let bytes = model.to_bytes();
+    assert_eq!(bytes[8..11], [3, 0, 2], "format 3, a network");
+    assert_eq!(Model::from_bytes(&bytes).unwrap(), model);
+    let weights = INPUTS * 16 + 16 + 16 * 8 + 8 + 8 + 1;
+    assert!(bytes.len() > 3 * weights * 4 && bytes.len() < 3 * weights * 4 + 100, "{} bytes", bytes.len());
+    // Played, it is the same bot as without its history
+    let without = Model { adam: None, ..model.clone() };
+    assert_eq!(Model::from_bytes(&without.to_bytes()).unwrap().brain, model.brain);
+}
+
+#[test]
+fn wrong_adam_files_are_refused() {
+    let bytes = adam_sample().to_bytes();
+    // After the magic, format, kind, inputs, 2 layer sizes, 4 u64, 2 u32 and 2 f32
+    let optimizer = 8 + 2 + 1 + 2 + 2 + 1 + 2 * 2 + 4 * 8 + 2 * 4 + 2 * 4;
+    assert_eq!(bytes[optimizer], 1);
+    let unknown = changed(bytes.clone(), |b| b[optimizer] = 2);
+    assert!(matches!(Model::from_bytes(&unknown), Err(LoadError::Mismatch(_))));
+    let cut_off = changed(bytes.clone(), |b| b.truncate(b.len() - 4));
+    assert!(matches!(Model::from_bytes(&cut_off), Err(LoadError::Damaged)));
+    let formula_with_adam = changed(sample().to_bytes(), |b| b[8] = 3);
+    assert!(matches!(Model::from_bytes(&formula_with_adam), Err(LoadError::Mismatch(_))));
 }
 
 fn network_sample() -> Model {
@@ -234,7 +345,7 @@ fn wrong_network_files_are_refused() {
     assert!(matches!(Model::from_bytes(&empty_layer), Err(LoadError::Damaged)));
     let bigger_layer = changed(bytes.clone(), |b| b[16] += 1);
     assert!(matches!(Model::from_bytes(&bigger_layer), Err(LoadError::Damaged)), "then the weights don't fit");
-    let future = changed(bytes, |b| b[8] = 3);
+    let future = changed(bytes, |b| b[8] = 4);
     assert!(matches!(Model::from_bytes(&future), Err(LoadError::Mismatch(_))));
 }
 

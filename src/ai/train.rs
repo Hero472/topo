@@ -249,9 +249,61 @@ impl<L: Learner> Bot for Explorer<'_, L> {
 
 /// Adds up one batch's changes, in game order, and moves the weights by them.
 pub fn learn<L: Learner>(learner: &mut L, settings: &Settings, changes: impl IntoIterator<Item = Change<L>>) {
+    add_up(learner, changes).apply(learner, settings.rate);
+}
+
+/// One batch's changes, added up in game order.
+pub fn add_up<L: Learner>(learner: &L, changes: impl IntoIterator<Item = Change<L>>) -> Change<L> {
     let mut total = Change::new(learner);
     for change in changes {
         total.add(&change);
     }
-    total.apply(learner, settings.rate);
+    total
+}
+
+/// The usual first rate for [`Adam`].
+pub const ADAM_RATE: f32 = 0.001;
+
+/// Adam: a [`Network`] learning where every weight gets its own step size.
+///
+/// It keeps a running average of each weight's changes (`first`) and of their squares
+/// (`second`). A weight whose changes keep pointing the same way moves by about `rate` each
+/// batch, however small they are; one whose changes are noisy moves less. So weights of rare
+/// inputs learn as fast as common ones, and the rate needs far less guessing.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Adam {
+    /// Batches learned from, which corrects the averages while they are young.
+    pub updates: u64,
+    pub first: Network,
+    pub second: Network,
+}
+
+impl Adam {
+    const FIRST: f64 = 0.9;
+    const SECOND: f64 = 0.999;
+    const TINY: f32 = 1e-8;
+
+    /// Starts with no history, for this network's shape.
+    pub fn new(network: &Network) -> Self {
+        Self { updates: 0, first: network.zero_like(), second: network.zero_like() }
+    }
+
+    /// Moves `network` by one batch's added-up `change`.
+    pub fn apply(&mut self, network: &mut Network, change: &Change<Network>, rate: f32) {
+        if change.positions == 0 {
+            return;
+        }
+        self.updates += 1;
+        let scale = 1.0 / change.positions as f32;
+        let young_first = (1.0 - Self::FIRST.powf(self.updates as f64)) as f32;
+        let young_second = (1.0 - Self::SECOND.powf(self.updates as f64)) as f32;
+        let (first, second) = (Self::FIRST as f32, Self::SECOND as f32);
+        let numbers = network.numbers_mut().zip(self.first.numbers_mut()).zip(self.second.numbers_mut());
+        for (((weight, m), v), sum) in numbers.zip(change.sums.numbers()) {
+            let g = sum * scale;
+            *m = first * *m + (1.0 - first) * g;
+            *v = second * *v + (1.0 - second) * g * g;
+            *weight += rate * (*m / young_first) / ((*v / young_second).sqrt() + Self::TINY);
+        }
+    }
 }
