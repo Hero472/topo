@@ -1,4 +1,5 @@
 pub mod actor;
+pub mod bot;
 pub mod chat;
 pub mod command;
 pub mod handle;

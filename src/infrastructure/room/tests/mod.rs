@@ -23,6 +23,7 @@ use crate::infrastructure::protocol::server_event::{ServerEvent, TurnEnd};
 use crate::infrastructure::clock::now_ms;
 use crate::infrastructure::protocol::views::{CardView, PhaseView, RoomView, You, Zone};
 
+mod bots;
 mod chat;
 mod expiry;
 mod game_over;

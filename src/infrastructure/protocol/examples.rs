@@ -26,7 +26,7 @@ use crate::infrastructure::{
             dealer_view, final_view, game_view,
         },
     },
-    room::{chat::Reaction, result::{EndReason, GameResult, PlayerStats, Score}, command::{LobbyAction, Request}, settings::RoomSettings},
+    room::{bot::BotChoice, chat::Reaction, result::{EndReason, GameResult, PlayerStats, Score}, command::{LobbyAction, Request}, settings::RoomSettings},
 };
 
 const NOW: u64 = 1_800_000_000_000;
@@ -50,7 +50,20 @@ fn game() -> GameState {
 }
 
 fn seat(n: u128, name: &str) -> Option<SeatView> {
-    Some(SeatView { player_id: player_id(n), name: name.into(), ready: true, connected: true, grace_until: None })
+    Some(SeatView { player_id: player_id(n), name: name.into(), ready: true, connected: true, grace_until: None, bot: None })
+}
+
+/// A room where Alice plays the search bot, between games.
+fn bot_room() -> Box<RoomView> {
+    let bot = SeatView { player_id: player_id(9), name: "Search bot".into(), ready: true, connected: true, grace_until: None, bot: Some(BotChoice::Search) };
+    Box::new(RoomView {
+        settings: RoomSettings { bot: Some(BotChoice::Search), ..RoomSettings::default() },
+        seats: [seat(1, "Alice"), Some(bot)],
+        spectators: 0,
+        chat: vec![],
+        score: Score { wins: [1, 2], draws: 0 },
+        ..*room(PhaseView::Lobby)
+    })
 }
 
 fn room(phase: PhaseView) -> Box<RoomView> {
@@ -86,6 +99,12 @@ fn server_messages() -> Vec<(&'static str, ServerMsg)> {
             server_now: NOW,
             you: You { player_id: player_id(3), seat: None },
             room: room(PhaseView::Lobby),
+        }),
+        event("welcome, to a player in a room with a bot", ServerEvent::Welcome {
+            protocol: 1,
+            server_now: NOW,
+            you: You { player_id: player_id(1), seat: Some(ALICE) },
+            room: bot_room(),
         }),
         event("player_joined", ServerEvent::PlayerJoined { seat: BOB, name: "Bob".into() }),
         event("player_left", ServerEvent::PlayerLeft { seat: BOB }),
