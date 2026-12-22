@@ -4,6 +4,7 @@ mod contract;
 mod engine;
 mod legal;
 mod live;
+mod network;
 mod play;
 mod terminal;
 mod train;

@@ -1,4 +1,4 @@
-//! Learning a [`Formula`]'s weights by self-play, with TD learning.
+//! Learning a [`Formula`]'s or a [`Network`]'s weights by self-play, with TD learning.
 //!
 //! A bot plays itself. After each action, the win chance it gave its position is nudged toward
 //! the one it gives its next position, and at the end toward what really happened: 1 for a
@@ -14,7 +14,7 @@ use std::ops::Range;
 use rand::{RngExt, SeedableRng, rngs::StdRng};
 
 use super::bots::SearchBot;
-use super::eval::{FEATURES, Formula, features};
+use super::eval::{Active, Evaluator, FEATURES, Formula, Network, features, inputs};
 use super::play::{Outcome, play_watched};
 use super::sim::{Game, Rules, Step};
 use super::{Bot, BotView};
@@ -44,71 +44,149 @@ impl Default for Settings {
     }
 }
 
-/// How one game wants the weights to change, and how many positions it learned from.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Change {
-    /// For each weight, then the bias.
-    pub sum: [f32; FEATURES + 1],
-    pub positions: u32,
+/// The default rate for a [`Network`]: it has far more weights than a [`Formula`], so each
+/// step has to be smaller.
+pub const NETWORK_RATE: f32 = 0.01;
+
+/// What can learn by self-play: a [`Formula`] or a [`Network`].
+pub trait Learner: Evaluator + Clone + Send + Sync {
+    /// What it reads from a position.
+    type Position: Send + Sync;
+    /// Changes to its weights, added up.
+    type Sums: Clone + PartialEq + std::fmt::Debug + Send;
+
+    fn read(view: &BotView, still_mine: bool) -> Self::Position;
+    fn chance(&self, position: &Self::Position) -> f32;
+    /// Sums that are all 0, in the shape of these weights.
+    fn zero(&self) -> Self::Sums;
+    /// Adds how this position wants the weights to move, times `error`: the chance it should
+    /// have given minus the one it gave.
+    fn push(&self, sums: &mut Self::Sums, position: &Self::Position, error: f32);
+    fn merge(sums: &mut Self::Sums, other: &Self::Sums);
+    /// Moves the weights by `step` times `sums`.
+    fn step(&mut self, sums: &Self::Sums, step: f32);
 }
 
-impl Default for Change {
-    fn default() -> Self {
-        Self { sum: [0.0; FEATURES + 1], positions: 0 }
+impl Learner for Formula {
+    type Position = [f32; FEATURES];
+    /// For each weight, then the bias.
+    type Sums = [f32; FEATURES + 1];
+
+    fn read(view: &BotView, still_mine: bool) -> Self::Position {
+        features(view, still_mine)
+    }
+
+    fn chance(&self, position: &Self::Position) -> f32 {
+        self.win_chance(position)
+    }
+
+    fn zero(&self) -> Self::Sums {
+        [0.0; FEATURES + 1]
+    }
+
+    fn push(&self, sums: &mut Self::Sums, position: &Self::Position, error: f32) {
+        // The gradient of the log loss, as in logistic regression
+        for (sum, feature) in sums.iter_mut().zip(position) {
+            *sum += error * feature;
+        }
+        sums[FEATURES] += error;
+    }
+
+    fn merge(sums: &mut Self::Sums, other: &Self::Sums) {
+        for (sum, more) in sums.iter_mut().zip(other) {
+            *sum += more;
+        }
+    }
+
+    fn step(&mut self, sums: &Self::Sums, step: f32) {
+        for (weight, sum) in self.weights.iter_mut().zip(sums) {
+            *weight += step * sum;
+        }
+        self.bias += step * sums[FEATURES];
     }
 }
 
-impl Change {
+impl Learner for Network {
+    type Position = Active;
+    /// The same shape as the network.
+    type Sums = Network;
+
+    fn read(view: &BotView, still_mine: bool) -> Self::Position {
+        inputs(view, still_mine)
+    }
+
+    fn chance(&self, position: &Self::Position) -> f32 {
+        self.win_chance(position)
+    }
+
+    fn zero(&self) -> Self::Sums {
+        self.zero_like()
+    }
+
+    fn push(&self, sums: &mut Self::Sums, position: &Self::Position, error: f32) {
+        self.add_gradient(sums, position, error);
+    }
+
+    fn merge(sums: &mut Self::Sums, other: &Self::Sums) {
+        sums.add_scaled(other, 1.0);
+    }
+
+    fn step(&mut self, sums: &Self::Sums, step: f32) {
+        self.add_scaled(sums, step);
+    }
+}
+
+/// How one game wants the weights to change, and how many positions it learned from.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Change<L: Learner> {
+    pub sums: L::Sums,
+    pub positions: u32,
+}
+
+impl<L: Learner> Change<L> {
+    pub fn new(learner: &L) -> Self {
+        Self { sums: learner.zero(), positions: 0 }
+    }
+
     /// Adds what one player's positions, in order, teach. `result` is how the game ended for
     /// them, or `None` if it didn't end.
-    pub fn learn(&mut self, formula: &Formula, positions: &[[f32; FEATURES]], result: Option<f32>) {
-        let chances: Vec<f32> = positions.iter().map(|features| formula.win_chance(features)).collect();
+    pub fn learn(&mut self, learner: &L, positions: &[L::Position], result: Option<f32>) {
+        let chances: Vec<f32> = positions.iter().map(|position| learner.chance(position)).collect();
         let targets = chances.iter().skip(1).copied().map(Some).chain([result]);
-        for ((features, chance), target) in positions.iter().zip(&chances).zip(targets) {
+        for ((position, chance), target) in positions.iter().zip(&chances).zip(targets) {
             let Some(target) = target else { continue };
-            // The gradient of the log loss, as in logistic regression
-            let error = target - chance;
-            for (sum, feature) in self.sum.iter_mut().zip(features) {
-                *sum += error * feature;
-            }
-            self.sum[FEATURES] += error;
+            learner.push(&mut self.sums, position, target - chance);
             self.positions += 1;
         }
     }
 
-    pub fn add(&mut self, other: &Change) {
-        for (sum, more) in self.sum.iter_mut().zip(&other.sum) {
-            *sum += more;
-        }
+    pub fn add(&mut self, other: &Self) {
+        L::merge(&mut self.sums, &other.sums);
         self.positions += other.positions;
     }
 
     /// Moves the weights by `rate` times the average change.
-    pub fn apply(&self, formula: &mut Formula, rate: f32) {
+    pub fn apply(&self, learner: &mut L, rate: f32) {
         if self.positions == 0 {
             return;
         }
-        let step = rate / self.positions as f32;
-        for (weight, sum) in formula.weights.iter_mut().zip(&self.sum) {
-            *weight += step * sum;
-        }
-        formula.bias += step * self.sum[FEATURES];
+        learner.step(&self.sums, rate / self.positions as f32);
     }
 }
 
 /// Plays training game number `game` with these weights, and says how it wants them changed.
-pub fn play_game(formula: &Formula, settings: &Settings, game: u64) -> Change {
+pub fn play_game<L: Learner>(learner: &L, settings: &Settings, game: u64) -> Change<L> {
     let seed = deal_seed(settings, game);
-    let mut positions: [Vec<[f32; FEATURES]>; 2] = Default::default();
+    let mut positions: [Vec<L::Position>; 2] = Default::default();
     let mut deal = Game::new(seed, Rules::default());
     let [mut first, mut second] = [0, 1].map(|seat| Explorer {
-        search: SearchBot { limit: settings.limit as usize, ..SearchBot::new("training", formula) },
+        search: SearchBot { limit: settings.limit as usize, ..SearchBot::new("training", learner) },
         rng: StdRng::seed_from_u64(seed ^ seat),
         explore: settings.explore,
     });
     let finished = play_watched(&mut deal, [&mut first, &mut second], settings.max_turns, |game, seat, step| {
         if step != Step::Won {
-            positions[seat].push(features(&game.view(seat), step == Step::Continues));
+            positions[seat].push(L::read(&game.view(seat), step == Step::Continues));
         }
     })
     .expect("bots only answer with legal actions");
@@ -117,9 +195,9 @@ pub fn play_game(formula: &Formula, settings: &Settings, game: u64) -> Change {
         Outcome::NoMovesLeft => Some(0.5),
         Outcome::Unfinished => None,
     };
-    let mut change = Change::default();
+    let mut change = Change::new(learner);
     for (seat, positions) in positions.iter().enumerate() {
-        change.learn(formula, positions, result(seat));
+        change.learn(learner, positions, result(seat));
     }
     change
 }
@@ -150,13 +228,13 @@ fn mix(n: u64) -> u64 {
 }
 
 /// Plays the search's move, or now and then a random one.
-struct Explorer<'a> {
-    search: SearchBot<&'a Formula>,
+struct Explorer<'a, L: Learner> {
+    search: SearchBot<&'a L>,
     rng: StdRng,
     explore: f32,
 }
 
-impl Bot for Explorer<'_> {
+impl<L: Learner> Bot for Explorer<'_, L> {
     fn name(&self) -> &str {
         self.search.name()
     }
@@ -170,10 +248,10 @@ impl Bot for Explorer<'_> {
 }
 
 /// Adds up one batch's changes, in game order, and moves the weights by them.
-pub fn learn(formula: &mut Formula, settings: &Settings, changes: impl IntoIterator<Item = Change>) {
-    let mut total = Change::default();
+pub fn learn<L: Learner>(learner: &mut L, settings: &Settings, changes: impl IntoIterator<Item = Change<L>>) {
+    let mut total = Change::new(learner);
     for change in changes {
         total.add(&change);
     }
-    total.apply(formula, settings.rate);
+    total.apply(learner, settings.rate);
 }

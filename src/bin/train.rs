@@ -1,6 +1,9 @@
 //! `cargo train hopper --games 1000000`: a bot learns by playing itself, and is saved as
 //! `src/ai/models/hopper_bot.bin`. Runs on a computer, never on the server.
 //!
+//! Without `--layers` it learns the 15 weights of a formula; `cargo train net-64-32 --layers 64,32`
+//! trains a neural network with those hidden layers instead.
+//!
 //! Ctrl+C stops it and saves; `cargo train hopper --resume` goes on from there, and ends with
 //! the same bot as a run that never stopped. It also saves every minute, and writes how it is
 //! doing to `src/ai/models/hopper_progress.csv`.
@@ -18,10 +21,10 @@ use indicatif::{ProgressBar, ProgressStyle};
 use rayon::prelude::*;
 use topo::ai::arena::{Arena, Score, Tally, thousands};
 use topo::ai::bots::{NAMES, RulesBot, SearchBot};
-use topo::ai::eval::{FEATURES, Formula};
+use topo::ai::eval::{Brain, FEATURES, Formula, Network};
 use topo::ai::model::{self, Model, models_dir};
 use topo::ai::sim::Rules;
-use topo::ai::train::{Settings, TEST_DEALS, learn, play_game};
+use topo::ai::train::{Learner, NETWORK_RATE, Settings, TEST_DEALS, learn, play_game};
 
 /// A bot learns by playing itself, and is saved in src/ai/models/.
 ///
@@ -36,14 +39,19 @@ struct Args {
     /// Goes on with a bot that was stopped, with the settings it started with.
     #[arg(long)]
     resume: bool,
-    /// Starts from the weights of this trained bot, instead of the hand-picked ones.
+    /// A neural network with these hidden layer sizes, such as 64,32, instead of a formula.
+    #[arg(long, value_delimiter = ',', num_args = 1.., conflicts_with = "resume")]
+    layers: Option<Vec<usize>>,
+    /// Starts from the weights of this trained bot, instead of the hand-picked (formula) or
+    /// random (network) ones. With --layers, it must have the same layers.
     #[arg(long, conflicts_with = "resume")]
     from: Option<String>,
+    /// Picks the training deals, and a network's starting weights.
     #[arg(long, default_value_t = 0, conflicts_with = "resume")]
     seed: u64,
-    /// How far each batch moves the weights.
-    #[arg(long, default_value_t = Settings::default().rate, conflicts_with = "resume")]
-    rate: f32,
+    /// How far each batch moves the weights [default: 0.5 for a formula, 0.01 for a network]
+    #[arg(long, conflicts_with = "resume")]
+    rate: Option<f32>,
     /// How often it plays a random move, to try moves it doesn't like yet: 0 to 1.
     #[arg(long, default_value_t = Settings::default().explore, conflicts_with = "resume")]
     explore: f32,
@@ -93,24 +101,22 @@ fn run(args: Args) -> Result<(), String> {
         if path.exists() {
             return Err(format!("{} already exists: --resume goes on with it, or pick another name", path.display()));
         }
-        let formula = match &args.from {
-            Some(from) => {
-                let from_path = model::path(&dir, from);
-                Model::load(&from_path).map_err(|e| format!("can't start from {}: {e}", from_path.display()))?.formula
-            }
-            None => Formula::default(),
+        let brain = starting_brain(&args, &dir)?;
+        let default_rate = match brain {
+            Brain::Formula(_) => Settings::default().rate,
+            Brain::Network(_) => NETWORK_RATE,
         };
         let settings = Settings {
             seed: args.seed,
-            rate: args.rate,
+            rate: args.rate.unwrap_or(default_rate),
             explore: args.explore.clamp(0.0, 1.0),
             limit: args.limit.max(1),
             batch: args.batch.max(1),
             ..Settings::default()
         };
-        let model = Model { formula, settings, games: 0, target: args.games.unwrap_or(DEFAULT_GAMES) };
+        let model = Model { brain, settings, games: 0, target: args.games.unwrap_or(DEFAULT_GAMES) };
         model.save(&path).map_err(|e| format!("can't save {}: {e}", path.display()))?;
-        fs::write(&csv, csv_header()).map_err(|e| format!("can't write {}: {e}", csv.display()))?;
+        fs::write(&csv, csv_header(&model.brain)).map_err(|e| format!("can't write {}: {e}", csv.display()))?;
         model
     };
     if model.games >= model.target {
@@ -124,13 +130,13 @@ fn run(args: Args) -> Result<(), String> {
     let stop = Arc::new(AtomicBool::new(false));
     stop_on_ctrl_c(stop.clone(), progress.clone());
     say(&progress, &format!(
-        "{name}: games {} to {} on {threads} threads, saved to {}",
-        thousands(model.games), thousands(model.target), path.display()
+        "{name} ({}): games {} to {} on {threads} threads, saved to {}",
+        model.brain.describe(), thousands(model.games), thousands(model.target), path.display()
     ));
 
     let start = Instant::now();
     let check = |model: &Model, progress: &ProgressBar| -> Result<(), String> {
-        let score = pool.install(|| against_rules(&model.formula, args.test_games));
+        let score = pool.install(|| against_rules(&model.brain, args.test_games));
         if let Some(score) = score {
             progress.set_message(format!("{:.1}% ± {:.1}% vs rules", score.share * 100.0, score.margin * 100.0));
         }
@@ -145,12 +151,13 @@ fn run(args: Args) -> Result<(), String> {
         if stop.load(Ordering::Relaxed) {
             break;
         }
-        let (formula, settings) = (&model.formula, &model.settings);
-        let changes: Vec<_> = pool.install(|| games.clone().into_par_iter().map(|game| play_game(formula, settings, game)).collect());
-        learn(&mut model.formula, &model.settings, changes);
+        match &mut model.brain {
+            Brain::Formula(formula) => pool.install(|| train_batch(formula, &model.settings, games.clone())),
+            Brain::Network(network) => pool.install(|| train_batch(network, &model.settings, games.clone())),
+        }
         model.games = games.end;
         progress.set_position(model.games);
-        if !model.formula.weights.iter().chain([&model.formula.bias]).all(|w| w.is_finite()) {
+        if !model.brain.is_finite() {
             return Err(format!("the weights blew up after {} games: try a smaller --rate", thousands(model.games)));
         }
         if saved.elapsed() >= SAVE_EVERY {
@@ -166,19 +173,55 @@ fn run(args: Args) -> Result<(), String> {
     } else {
         println!("done: {} games, saved to {}", thousands(model.games), path.display());
     }
-    println!("weights {:?}, bias {}", model.formula.weights, model.formula.bias);
+    if let Brain::Formula(formula) = &model.brain {
+        println!("weights {:?}, bias {}", formula.weights, formula.bias);
+    }
     println!("to play it: cargo play {name}   to compare it: cargo arena {name} search");
     Ok(())
 }
 
+/// What a new bot starts with: `--from`'s weights, else a new network for `--layers`, else
+/// the hand-picked formula.
+fn starting_brain(args: &Args, dir: &Path) -> Result<Brain, String> {
+    let Some(from) = &args.from else {
+        return Ok(match &args.layers {
+            Some(layers) => {
+                if layers.is_empty() || layers.iter().any(|&size| !(1..=4096).contains(&size)) || layers.len() > 16 {
+                    return Err("--layers takes up to 16 sizes from 1 to 4096, such as 64,32".into());
+                }
+                Brain::Network(Network::new(layers, args.seed))
+            }
+            None => Brain::Formula(Formula::default()),
+        });
+    };
+    let from_path = model::path(dir, from);
+    let brain = Model::load(&from_path).map_err(|e| format!("can't start from {}: {e}", from_path.display()))?.brain;
+    let fits = match (&args.layers, &brain) {
+        (None, _) => true,
+        (Some(layers), Brain::Network(network)) => network.hidden() == *layers,
+        (Some(_), Brain::Formula(_)) => false,
+    };
+    if !fits {
+        return Err(format!("{from} is a {}, not the layers --layers asks for", brain.describe()));
+    }
+    Ok(brain)
+}
+
+/// Plays one batch of games in parallel, then learns from them.
+fn train_batch<L: Learner>(learner: &mut L, settings: &Settings, games: std::ops::Range<u64>) {
+    let playing = &*learner;
+    let changes: Vec<_> = games.into_par_iter().map(|game| play_game(playing, settings, game)).collect();
+    learn(learner, settings, changes);
+}
+
 /// How the bot does against `rules`, on the same deals every time, none used for training.
-fn against_rules(formula: &Formula, games: u64) -> Option<Score> {
+fn against_rules(brain: &Brain, games: u64) -> Option<Score> {
     if games == 0 {
         return None;
     }
-    let formula = formula.clone();
+    let brain = Arc::new(brain.clone());
     let arena = Arena {
-        bots: [Box::new(move |_| Box::new(SearchBot::new("trained", formula.clone()))), Box::new(|_| Box::new(RulesBot))],
+        bots: [Box::new(move |_| Box::new(SearchBot::new("trained", brain.clone()))), Box::new(|_| Box::new(RulesBot))],
         rules: Rules::default(),
         max_turns: 2000,
     };
@@ -195,17 +238,27 @@ fn against_rules(formula: &Formula, games: u64) -> Option<Score> {
     tally.score()
 }
 
-fn csv_header() -> String {
-    let weights: Vec<String> = (0..FEATURES).map(|i| format!("w{i}")).collect();
-    format!("games,seconds,share_vs_rules,margin,{},bias\n", weights.join(","))
+/// A formula's weights are written down too; a network has too many.
+fn csv_header(brain: &Brain) -> String {
+    match brain {
+        Brain::Formula(_) => {
+            let weights: Vec<String> = (0..FEATURES).map(|i| format!("w{i}")).collect();
+            format!("games,seconds,share_vs_rules,margin,{},bias\n", weights.join(","))
+        }
+        Brain::Network(_) => "games,seconds,share_vs_rules,margin\n".into(),
+    }
 }
 
 /// One line of the progress CSV. `seconds` counts from the start of this run.
 fn append(csv: &Path, model: &Model, took: Duration, score: Option<Score>) -> std::io::Result<()> {
     let (share, margin) = score.map_or((String::new(), String::new()), |s| (s.share.to_string(), s.margin.to_string()));
-    let weights: Vec<String> = model.formula.weights.iter().map(f32::to_string).collect();
     let mut file = OpenOptions::new().create(true).append(true).open(csv)?;
-    writeln!(file, "{},{:.0},{share},{margin},{},{}", model.games, took.as_secs_f64(), weights.join(","), model.formula.bias)
+    write!(file, "{},{:.0},{share},{margin}", model.games, took.as_secs_f64())?;
+    if let Brain::Formula(formula) = &model.brain {
+        let weights: Vec<String> = formula.weights.iter().map(f32::to_string).collect();
+        write!(file, ",{},{}", weights.join(","), formula.bias)?;
+    }
+    writeln!(file)
 }
 
 /// Drawn only in a terminal; elsewhere, such as in a log, it is hidden.
