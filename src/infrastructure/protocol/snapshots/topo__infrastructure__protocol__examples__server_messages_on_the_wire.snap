@@ -279,16 +279,16 @@ expression: wire
               "ready": true
             },
             {
-              "bot": "search",
+              "bot": "lenora",
               "connected": true,
-              "name": "Search bot",
+              "name": "Lenora",
               "player_id": "00000000-0000-0000-0000-000000000009",
               "ready": true
             }
           ],
           "settings": {
             "allow_spectators": false,
-            "bot": "search",
+            "bot": "lenora",
             "chat": true,
             "name": "",
             "turn_seconds": 60,

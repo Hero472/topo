@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 use tokio::time::Instant;
 use uuid::Uuid;
 
-use crate::ai::{Bot, bots::{RulesBot, SearchBot}, live};
+use crate::ai::{Bot, bots::{RulesBot, SearchBot}, ladder::Trained, live};
 use crate::core::game::actions::{Action, TurnPhase};
 use crate::core::player::{PlayerId, PlayerIdx};
 
@@ -25,39 +25,66 @@ use super::{command::RoomCommand, phase::{Phase, playing::{self, PlayingState}},
 /// How long the bot waits before each action.
 pub const PAUSE: Duration = Duration::from_millis(750);
 
-/// Which bot plays. Trained bots will join this list; it is a list, not a file name, so a
-/// client can only pick what the server offers.
+/// Which bot plays: a level of the ladder, weakest first. It is a list, not a file name, so a
+/// client can only pick what the server offers. Each name stands for a level: a stronger
+/// trained bot can take Winston's place without the name changing.
 #[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum BotChoice {
-    /// Plays by a few fixed rules. Instant.
-    Rules,
-    /// Tries out what it could do this turn and keeps the best. Stronger.
-    Search,
+    /// Level 1: plays by a few fixed rules. Was called `rules`.
+    #[serde(alias = "rules")]
+    Rex,
+    /// Level 2: tries out what it could do this turn and keeps the best, by a hand-made
+    /// formula. Was called `search`.
+    #[serde(alias = "search")]
+    Lenora,
+    /// Level 3: searches like Lenora, judging by a trained network.
+    Joule,
+    /// Level 4: the strongest trained network.
+    Winston,
 }
 
 impl BotChoice {
+    /// Every level, weakest first.
+    pub const ALL: [BotChoice; 4] = [BotChoice::Rex, BotChoice::Lenora, BotChoice::Joule, BotChoice::Winston];
+
+    /// Its level, from 1.
+    pub fn level(self) -> u8 {
+        match self {
+            BotChoice::Rex => 1,
+            BotChoice::Lenora => 2,
+            BotChoice::Joule => 3,
+            BotChoice::Winston => 4,
+        }
+    }
+
     /// The name in logs.
     pub fn as_str(self) -> &'static str {
         match self {
-            BotChoice::Rules => "rules",
-            BotChoice::Search => "search",
+            BotChoice::Rex => "rex",
+            BotChoice::Lenora => "lenora",
+            BotChoice::Joule => "joule",
+            BotChoice::Winston => "winston",
         }
     }
 
     /// The name players see in its seat.
     pub fn seat_name(self) -> &'static str {
         match self {
-            BotChoice::Rules => "Rules bot",
-            BotChoice::Search => "Search bot",
+            BotChoice::Rex => "Rex",
+            BotChoice::Lenora => "Lenora",
+            BotChoice::Joule => "Joule",
+            BotChoice::Winston => "Winston",
         }
     }
 
     fn make(self) -> Box<dyn Bot> {
         match self {
-            BotChoice::Rules => Box::new(RulesBot),
-            BotChoice::Search => Box::new(SearchBot::default()),
+            BotChoice::Rex => Box::new(RulesBot),
+            BotChoice::Lenora => Box::new(SearchBot::default()),
+            BotChoice::Joule => trained(Trained::Joule),
+            BotChoice::Winston => trained(Trained::Winston),
         }
     }
 
@@ -65,6 +92,10 @@ impl BotChoice {
     pub fn seat(self) -> Seat {
         Seat { player_id: PlayerId(Uuid::new_v4()), username: self.seat_name().into(), conn: None, ready: true, bot: Some(self) }
     }
+}
+
+fn trained(level: Trained) -> Box<dyn Bot> {
+    Box::new(SearchBot::new(level.name(), level.brain()))
 }
 
 /// Where the bot is in its turn.

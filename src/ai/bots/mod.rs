@@ -13,14 +13,16 @@ pub use search::SearchBot;
 use std::path::Path;
 
 use super::Bot;
+use super::ladder::Trained;
 use super::model::{self, Model, models_dir};
 
 /// Makes a fresh bot from a seed. Each game gets its own bot, so results don't depend on which
 /// games a bot played before, or on which thread.
 pub type MakeBot = Box<dyn Fn(u64) -> Box<dyn Bot> + Send + Sync>;
 
-/// The bots written in code, weakest first. Trained bots, in `src/ai/models/`, come on top.
-pub const NAMES: &[&str] = &["random", "scales-first", "rules", "search"];
+/// The bots built in, weakest first: the ones written in code, then the site's trained levels
+/// (see [`ladder`](super::ladder)). Trained bots in `src/ai/models/` come on top.
+pub const NAMES: &[&str] = &["random", "scales-first", "rules", "search", "joule", "winston"];
 
 /// Every bot [`by_name`] can make: [`NAMES`], then the trained ones.
 pub fn all_names() -> Vec<String> {
@@ -47,14 +49,20 @@ pub fn by_name_in(dir: &Path, name: &str) -> Result<MakeBot, String> {
         "scales-first" => Box::new(|seed| Box::new(ScalesFirstBot::new(seed))),
         "rules" => Box::new(|_| Box::new(RulesBot)),
         "search" => Box::new(|_| Box::new(SearchBot::default())),
+        _ if let Some(level) = Trained::from_name(name) => {
+            let brain = level.brain();
+            Box::new(move |_| Box::new(SearchBot::new(level.name(), brain.clone())))
+        }
         _ => {
             let path = model::path(dir, name);
             if !model::is_valid_name(name) || !path.exists() {
                 return Err(format!("no bot named {name:?}: the bots are {}", all_names_in(dir).join(", ")));
             }
-            let formula = Model::load(&path).map_err(|e| format!("{}: {e}", path.display()))?.formula;
+            let brain = Model::load(&path).map_err(|e| format!("{}: {e}", path.display()))?.brain;
+            // Shared, so a network's weights are not copied for every game
+            let brain = std::sync::Arc::new(brain);
             let name = name.to_string();
-            Box::new(move |_| Box::new(SearchBot::new(&name, formula.clone())))
+            Box::new(move |_| Box::new(SearchBot::new(&name, brain.clone())))
         }
     };
     Ok(make)

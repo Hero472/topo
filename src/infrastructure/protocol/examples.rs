@@ -55,9 +55,9 @@ fn seat(n: u128, name: &str) -> Option<SeatView> {
 
 /// A room where Alice plays the search bot, between games.
 fn bot_room() -> Box<RoomView> {
-    let bot = SeatView { player_id: player_id(9), name: "Search bot".into(), ready: true, connected: true, grace_until: None, bot: Some(BotChoice::Search) };
+    let bot = SeatView { player_id: player_id(9), name: "Lenora".into(), ready: true, connected: true, grace_until: None, bot: Some(BotChoice::Lenora) };
     Box::new(RoomView {
-        settings: RoomSettings { bot: Some(BotChoice::Search), ..RoomSettings::default() },
+        settings: RoomSettings { bot: Some(BotChoice::Lenora), ..RoomSettings::default() },
         seats: [seat(1, "Alice"), Some(bot)],
         spectators: 0,
         chat: vec![],

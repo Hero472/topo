@@ -10,6 +10,7 @@ pub mod arena;
 pub mod bot;
 pub mod bots;
 pub mod eval;
+pub mod ladder;
 pub mod live;
 pub mod model;
 pub mod play;

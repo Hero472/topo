@@ -28,7 +28,7 @@ indicatif = { version = "0.18.6", optional = true }
 [dev-dependencies]
 insta = { version = "1.49.0", features = ["json"] }
 tokio = { version = "1.0", features = ["test-util"] }
-ts-rs = { version = "12.0.1", features = ["uuid-impl"] }
+ts-rs = { version = "12.0.1", features = ["uuid-impl", "no-serde-warnings"] }
 
 [lib]
 name = "topo"
@@ -47,6 +47,11 @@ required-features = ["lab"]
 [[bin]]
 name = "play"
 path = "src/bin/play.rs"
+required-features = ["lab"]
+
+[[bin]]
+name = "ladder"
+path = "src/bin/ladder.rs"
 required-features = ["lab"]
 
 [[bin]]
