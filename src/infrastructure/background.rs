@@ -49,8 +49,9 @@ async fn log_status(state: web::Data<AppState>) {
     every.tick().await; // The first one is immediate, and nothing has happened yet.
     loop {
         every.tick().await;
-        if let Some(Health { uptime_seconds, rooms, connections, .. }) = Health::of(&state) {
-            log::info!("status rooms={rooms} connections={connections} uptime_seconds={uptime_seconds}");
+        if let Some(Health { uptime_seconds, rooms: public_rooms, connections, .. }) = Health::of(&state) {
+            let rooms = state.rooms.lock().unwrap_or_else(PoisonError::into_inner).len();
+            log::info!("status rooms={rooms} public_rooms={public_rooms} connections={connections} uptime_seconds={uptime_seconds}");
         }
     }
 }

@@ -168,7 +168,7 @@ fn open_rooms(state: &AppState) -> Vec<(Option<PlayerId>, PublicRoom)> {
         .lock()
         .unwrap()
         .iter()
-        .filter_map(|(game_id, room)| Some((game_id.clone(), room.creator, room.created_at, room.listed.lock().unwrap().clone()?)))
+        .filter_map(|(game_id, room)| Some((game_id.clone(), room.creator, room.created_at, room.listed.open.lock().unwrap().clone()?)))
         .collect();
     let codes = state.invite_codes.lock().unwrap();
     listed
@@ -272,7 +272,7 @@ mod tests {
         let mut room = RoomHandle::new_with_tx(cmd_tx);
         room.created_at = n;
         room.creator = creator;
-        *room.listed.lock().unwrap() = host.map(|name| Listed { host_name: name.into(), settings: settings.clone() });
+        *room.listed.open.lock().unwrap() = host.map(|name| Listed { host_name: name.into(), settings: settings.clone() });
         state.rooms.lock().unwrap().insert(game_id.clone(), std::sync::Arc::new(room));
         state.invite_codes.lock().unwrap().create_code(game_id).to_string()
     }

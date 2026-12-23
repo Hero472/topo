@@ -23,7 +23,7 @@ pub struct RoomHandle {
     /// The IP it was created from; rooms are limited per IP too.
     pub creator_ip: Option<IpAddr>,
     pub created_at: UnixMs,
-    /// The room's entry in the public room list, kept up to date by the room.
+    /// The room's entry in the public room list and whether it is public, kept up to date by the room.
     pub listed: SharedListing,
     cmd_tx: mpsc::UnboundedSender<RoomCommand>,
     next_conn_id: AtomicU64,

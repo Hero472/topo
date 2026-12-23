@@ -1,7 +1,7 @@
 //! What the public room list shows. Each room writes its own entry after every change,
 //! so the list is read without asking any room actor.
 
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, PoisonError, atomic::{AtomicBool, Ordering}};
 
 use serde::Serialize;
 
@@ -11,8 +11,34 @@ use crate::core::player::PlayerId;
 
 use super::{phase::Phase, seat::JoinStatus, settings::{RoomSettings, Visibility}, room::Room};
 
-/// A room's entry, or `None` while it is not open to strangers.
-pub type SharedListing = Arc<Mutex<Option<Listed>>>;
+pub type SharedListing = Arc<Listing>;
+
+/// What a room shows the rest of the server. Empty until its first player connects.
+#[derive(Default)]
+pub struct Listing {
+    /// The room's entry in the list, or `None` while it is not open to strangers.
+    pub open: Mutex<Option<Listed>>,
+    /// Whether the room is public, also while it is full or playing.
+    public: AtomicBool,
+}
+
+impl Listing {
+    pub fn is_public(&self) -> bool {
+        self.public.load(Ordering::Relaxed)
+    }
+
+    /// Writes how the room is now.
+    pub fn update(&self, room: &Room, phase: &Phase) {
+        self.public.store(room.settings.visibility == Visibility::Public, Ordering::Relaxed);
+        *self.open.lock().unwrap() = listing(room, phase);
+    }
+
+    /// The room has ended. Works even if a crash poisoned the lock.
+    pub fn clear(&self) {
+        self.public.store(false, Ordering::Relaxed);
+        *self.open.lock().unwrap_or_else(PoisonError::into_inner) = None;
+    }
+}
 
 /// A public room in the lobby with one player online, waiting for an opponent.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -57,7 +83,7 @@ pub fn preview(room: &Room, phase: &Phase, player_id: Option<PlayerId>, key: Opt
 }
 
 /// The room's entry right now.
-pub fn listing(room: &Room, phase: &Phase) -> Option<Listed> {
+fn listing(room: &Room, phase: &Phase) -> Option<Listed> {
     let open = room.settings.visibility == Visibility::Public && matches!(phase, Phase::Lobby) && room.seated_count() == 1;
     if !open {
         return None;

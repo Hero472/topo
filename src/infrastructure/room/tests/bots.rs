@@ -196,7 +196,8 @@ async fn a_bot_needs_a_free_seat() {
 #[tokio::test(start_paused = true)]
 async fn a_room_with_a_bot_is_never_listed() {
     let (room, _alice) = bot_room(BotChoice::Rex).await;
-    assert_eq!(*room.listed.lock().unwrap(), None);
+    assert_eq!(*room.listed.open.lock().unwrap(), None);
+    assert!(!room.listed.is_public());
 }
 
 #[test]
