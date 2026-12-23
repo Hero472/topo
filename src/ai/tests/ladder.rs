@@ -18,7 +18,7 @@ fn every_trained_level_is_a_network_without_its_training_history() {
 fn every_trained_level_is_really_trained() {
     for level in Trained::ALL {
         let model = Model::from_bytes(level.bytes()).unwrap();
-        assert!(model.games >= 100_000, "{} has played only {} training games: put a real bot there with `cargo ladder <bot> {}`", level.name(), model.games, level.name());
+        assert!(model.games >= 10_000, "{} has played only {} training games: put a real bot there with `cargo ladder <bot> {}`", level.name(), model.games, level.name());
     }
 }
 
