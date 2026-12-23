@@ -3,7 +3,7 @@ use tokio::time::{Instant, sleep_until};
 
 use crate::core::game_id::GameId;
 use crate::core::player::PlayerId;
-use crate::infrastructure::room::listing::{SharedListing, listing};
+use crate::infrastructure::room::listing::SharedListing;
 use crate::infrastructure::room::command::RoomCommand;
 use crate::infrastructure::room::phase::Phase;
 use crate::infrastructure::room::settings::RoomSettings;
@@ -31,7 +31,7 @@ pub async fn room_actor(
             },
             _ = sleep_until_some(deadline) => room.on_deadline(&mut phase, Instant::now()),
         }
-        *listed.lock().unwrap() = listing(&room, &phase);
+        listed.update(&room, &phase);
     }
 }
 
@@ -45,7 +45,7 @@ struct Unregister {
 
 impl Drop for Unregister {
     fn drop(&mut self) {
-        *self.listed.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
+        self.listed.clear();
         let _ = self.shutdown_tx.send(self.game_id.clone());
         if std::thread::panicking() {
             log::error!("room={} crashed, its game is lost", self.game_id.short());

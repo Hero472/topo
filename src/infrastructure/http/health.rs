@@ -1,7 +1,5 @@
 //! `GET /health`: whether the server can still run games, and how busy it is.
 
-use std::sync::Mutex;
-
 use actix_web::{HttpResponse, web};
 use serde::Serialize;
 
@@ -18,6 +16,8 @@ pub struct Health {
     pub status: &'static str,
     pub version: &'static str,
     pub uptime_seconds: u64,
+    /// Public rooms with someone in them, waiting or playing. Private rooms and games against
+    /// bots are left out, since this answer is open to everyone.
     pub rooms: usize,
     pub connections: usize,
 }
@@ -30,15 +30,11 @@ impl Health {
             status: "ok",
             version: VERSION,
             uptime_seconds: state.started_at.elapsed().as_secs(),
-            rooms: len_of(&state.rooms, |rooms| rooms.len())?,
+            rooms: state.rooms.lock().ok()?.values().filter(|room| room.listed.is_public()).count(),
             connections: state.open_sockets.count(),
         })
         .filter(|_| usable)
     }
-}
-
-fn len_of<T>(shared: &Mutex<T>, len: impl Fn(&T) -> usize) -> Option<usize> {
-    shared.lock().ok().map(|value| len(&value))
 }
 
 pub async fn health(state: web::Data<AppState>) -> HttpResponse {
@@ -56,7 +52,9 @@ mod tests {
     use actix_web::{App, test};
 
     use super::*;
+    use crate::core::{game_id::GameId, player::PlayerId};
     use crate::infrastructure::limits::rate_limit::KeyedLimiter;
+    use crate::infrastructure::room::{handle::RoomHandle, settings::{RoomSettings, Visibility}};
 
     #[actix_web::test]
     async fn says_ok_with_counts_until_a_crash_breaks_the_room_list() {
@@ -75,5 +73,22 @@ mod tests {
         .join();
         let response = test::call_service(&app, test::TestRequest::get().uri("/health").to_request()).await;
         assert_eq!(response.status().as_u16(), 503);
+    }
+
+    #[actix_web::test]
+    async fn only_public_rooms_are_counted() {
+        let state = AppState::for_tests(KeyedLimiter::new(1.0, 10.0));
+        let mut sockets = vec![];
+        for (n, visibility) in [Visibility::Public, Visibility::Private, Visibility::Public].into_iter().enumerate() {
+            let (closed, _) = tokio::sync::mpsc::unbounded_channel();
+            let (game_id, player) = (GameId(format!("game{n}")), PlayerId(uuid::Uuid::from_u128(n as u128)));
+            let room = RoomHandle::new_arc(game_id.clone(), RoomSettings { visibility, ..RoomSettings::default() }, player, None, closed);
+            sockets.push(room.attach(player, "Alice".into(), None));
+            // The room answers after it has seated the player and updated its listing.
+            room.preview(None, None).await.unwrap();
+            state.rooms.lock().unwrap().insert(game_id, room);
+        }
+
+        assert_eq!(Health::of(&state).unwrap().rooms, 2);
     }
 }
