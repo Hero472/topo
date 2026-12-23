@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 
 use crate::ai::arena::{Arena, Tally};
-use crate::ai::bots::{RulesBot, SearchBot, all_names_in, by_name_in};
+use crate::ai::bots::{NAMES, RulesBot, SearchBot, all_names_in, by_name_in};
 use crate::ai::eval::{Brain, FEATURES, Formula};
 use crate::ai::model::{self, LoadError, Model, checksum};
 use crate::ai::sim::Rules;
@@ -228,7 +228,7 @@ fn trained_bots_are_found_by_name() {
     sample().save(&model::path(&dir, "hopper")).unwrap();
     std::fs::write(model::path(&dir, "broken"), b"not a bot").unwrap();
 
-    assert_eq!(all_names_in(&dir)[4..], ["broken", "hopper"]);
+    assert_eq!(all_names_in(&dir)[NAMES.len()..], ["broken", "hopper"]);
     assert_eq!(by_name_in(&dir, "hopper").unwrap()(0).name(), "hopper");
     assert!(by_name_in(&dir, "broken").err().unwrap().contains("not a bot file"));
     assert!(by_name_in(&dir, "nobody").err().unwrap().contains("hopper"), "it lists the bots there are");

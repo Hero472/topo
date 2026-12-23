@@ -16,6 +16,8 @@ async fn main() -> std::io::Result<()> {
     // Crashes go to the same log as everything else.
     std::panic::set_hook(Box::new(|panic| log::error!("crash: {panic}")));
     log::info!("starting version={VERSION}");
+    // The trained bots are read now, so a broken one stops the server here, not in a game.
+    topo::ai::ladder::load_all();
 
     let (room_shutdown_tx, closed_rooms) = mpsc::unbounded_channel();
     let state = web::Data::new(AppState::from_env(room_shutdown_tx));

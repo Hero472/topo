@@ -145,4 +145,18 @@ mod tests {
         }
         assert!(RoomSettings::default().validate().is_ok());
     }
+
+    #[test]
+    fn bots_go_by_their_names_and_the_old_ones_still_work() {
+        let bot = |json: &str| serde_json::from_str::<RoomSettings>(json).map(|s| s.bot);
+        for choice in BotChoice::ALL {
+            let json = serde_json::to_string(&RoomSettings { bot: Some(choice), ..RoomSettings::default() }).unwrap();
+            assert!(json.contains(&format!("\"{}\"", choice.as_str())), "{json}");
+            assert_eq!(bot(&json).unwrap(), Some(choice));
+        }
+        assert_eq!(bot(r#"{"bot":"rules"}"#).unwrap(), Some(BotChoice::Rex));
+        assert_eq!(bot(r#"{"bot":"search"}"#).unwrap(), Some(BotChoice::Lenora));
+        assert!(bot(r#"{"bot":"net-128-64-v1"}"#).is_err(), "only the ladder's names");
+        assert_eq!(BotChoice::ALL.map(BotChoice::level), [1, 2, 3, 4]);
+    }
 }

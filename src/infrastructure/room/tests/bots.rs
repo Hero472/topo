@@ -66,24 +66,24 @@ async fn play_out(room: &TestRoom, alice: &mut Client) -> Vec<ServerEvent> {
 
 #[tokio::test(start_paused = true)]
 async fn the_bot_sits_in_the_second_seat_ready_and_connected() {
-    let room = TestRoom::with(RoomSettings { bot: Some(BotChoice::Search), ..RoomSettings::default() });
+    let room = TestRoom::with(RoomSettings { bot: Some(BotChoice::Lenora), ..RoomSettings::default() });
     let mut alice = room.join(1, "Alice").await;
     let (you, view) = welcome(&alice.events()).expect("a welcome");
     assert_eq!(you.seat, Some(PlayerIdx(0)));
     assert_eq!(view.host, Some(PlayerIdx(0)));
     let bot = view.seats[1].as_ref().expect("the bot's seat");
-    assert_eq!((bot.bot, bot.ready, bot.connected, bot.name.as_str()), (Some(BotChoice::Search), true, true, "Search bot"));
+    assert_eq!((bot.bot, bot.ready, bot.connected, bot.name.as_str()), (Some(BotChoice::Lenora), true, true, "Lenora"));
 }
 
 #[tokio::test(start_paused = true)]
 async fn the_game_starts_when_the_person_is_ready() {
-    let (room, mut alice) = bot_room(BotChoice::Rules).await;
+    let (room, mut alice) = bot_room(BotChoice::Rex).await;
     start(&room, &mut alice).await;
 }
 
 #[tokio::test(start_paused = true)]
 async fn the_bot_draws_at_once_then_moves_after_a_pause() {
-    let (room, mut alice) = bot_room(BotChoice::Rules).await;
+    let (room, mut alice) = bot_room(BotChoice::Rex).await;
     start(&room, &mut alice).await;
     pass(&room, &alice);
     settle().await;
@@ -99,7 +99,7 @@ async fn the_bot_draws_at_once_then_moves_after_a_pause() {
 
 #[tokio::test(start_paused = true)]
 async fn a_whole_game_against_each_bot_ends_and_a_rematch_starts() {
-    for bot in [BotChoice::Rules, BotChoice::Search] {
+    for bot in BotChoice::ALL {
         let (room, mut alice) = bot_room(bot).await;
         start(&room, &mut alice).await;
         let events = play_out(&room, &mut alice).await;
@@ -118,7 +118,7 @@ async fn a_whole_game_against_each_bot_ends_and_a_rematch_starts() {
 
 #[tokio::test(start_paused = true)]
 async fn an_answer_the_room_is_not_waiting_for_is_ignored() {
-    let (room, mut alice) = bot_room(BotChoice::Rules).await;
+    let (room, mut alice) = bot_room(BotChoice::Rex).await;
     room.send(RoomCommand::BotAction { ticket: 99, action: Action::Draw, micros: 0 });
     settle().await;
     start(&room, &mut alice).await;
@@ -133,7 +133,7 @@ async fn an_answer_the_room_is_not_waiting_for_is_ignored() {
 
 #[tokio::test(start_paused = true)]
 async fn leaving_mid_game_closes_the_room() {
-    let (mut room, mut alice) = bot_room(BotChoice::Search).await;
+    let (mut room, mut alice) = bot_room(BotChoice::Lenora).await;
     start(&room, &mut alice).await;
     room.leave(alice.id);
     assert!(room.is_shut_down().await);
@@ -141,14 +141,14 @@ async fn leaving_mid_game_closes_the_room() {
 
 #[tokio::test(start_paused = true)]
 async fn leaving_between_games_closes_the_room() {
-    let (mut room, alice) = bot_room(BotChoice::Rules).await;
+    let (mut room, alice) = bot_room(BotChoice::Rex).await;
     room.leave(alice.id);
     assert!(room.is_shut_down().await);
 }
 
 #[tokio::test(start_paused = true)]
 async fn nobody_else_can_sit_and_the_bot_lets_nobody_in() {
-    let room = TestRoom::with(RoomSettings { bot: Some(BotChoice::Rules), ..RoomSettings::default() });
+    let room = TestRoom::with(RoomSettings { bot: Some(BotChoice::Rex), ..RoomSettings::default() });
     // Only the bot is seated: it can't open the door.
     assert_eq!(room.check_join(id(2)).await, JoinStatus::NoHost);
     let mut bob = room.join(2, "Bob").await;
@@ -161,7 +161,7 @@ async fn nobody_else_can_sit_and_the_bot_lets_nobody_in() {
 
 #[tokio::test(start_paused = true)]
 async fn the_bot_cant_be_removed() {
-    let (room, mut alice) = bot_room(BotChoice::Rules).await;
+    let (room, mut alice) = bot_room(BotChoice::Rex).await;
     room.request(alice.id, None, Request::Lobby(LobbyAction::Resync));
     settle().await;
     let (_, view) = welcome(&alice.events()).unwrap();
@@ -173,11 +173,11 @@ async fn the_bot_cant_be_removed() {
 
 #[tokio::test(start_paused = true)]
 async fn changing_the_setting_swaps_or_removes_the_bot() {
-    let (room, mut alice) = bot_room(BotChoice::Rules).await;
-    update_settings(&room, &alice, RoomSettings { bot: Some(BotChoice::Search), ..RoomSettings::default() });
+    let (room, mut alice) = bot_room(BotChoice::Rex).await;
+    update_settings(&room, &alice, RoomSettings { bot: Some(BotChoice::Lenora), ..RoomSettings::default() });
     settle().await;
     let (_, view) = welcome(&alice.events()).expect("the room again");
-    assert_eq!(view.seats[1].as_ref().and_then(|seat| seat.bot), Some(BotChoice::Search));
+    assert_eq!(view.seats[1].as_ref().and_then(|seat| seat.bot), Some(BotChoice::Lenora));
 
     update_settings(&room, &alice, RoomSettings::default());
     settle().await;
@@ -188,19 +188,19 @@ async fn changing_the_setting_swaps_or_removes_the_bot() {
 #[tokio::test(start_paused = true)]
 async fn a_bot_needs_a_free_seat() {
     let (room, mut alice, _bob) = lobby(false).await;
-    update_settings(&room, &alice, RoomSettings { bot: Some(BotChoice::Rules), ..RoomSettings::default() });
+    update_settings(&room, &alice, RoomSettings { bot: Some(BotChoice::Rex), ..RoomSettings::default() });
     settle().await;
     assert_eq!(alice.rejection(), Some(ErrorCode::NoFreeSeat));
 }
 
 #[tokio::test(start_paused = true)]
 async fn a_room_with_a_bot_is_never_listed() {
-    let (room, _alice) = bot_room(BotChoice::Rules).await;
+    let (room, _alice) = bot_room(BotChoice::Rex).await;
     assert_eq!(*room.listed.lock().unwrap(), None);
 }
 
 #[test]
 fn a_room_with_a_bot_must_be_private() {
-    let settings = RoomSettings { bot: Some(BotChoice::Search), visibility: Visibility::Public, ..RoomSettings::default() };
+    let settings = RoomSettings { bot: Some(BotChoice::Lenora), visibility: Visibility::Public, ..RoomSettings::default() };
     assert_eq!(settings.validate(), Err("a room with a bot must be private"));
 }
