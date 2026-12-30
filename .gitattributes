@@ -1,2 +1,5 @@
 # Auto detect text files and perform LF normalization
 * text=auto
+
+# sqlx remembers a checksum of each file: with other line endings it would be another file.
+migrations/*.sql text eol=lf
