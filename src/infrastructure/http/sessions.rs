@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 use crate::{
     app_state::{AppState, bearer_token},
     core::player::PlayerId,
+    infrastructure::accounts::service::{AccountPlayer, LOGIN_COOKIE},
     infrastructure::stores::session_store::{RenameRefused, clean_player_name, guest_name},
 };
 
@@ -19,6 +20,8 @@ pub struct CreateSessionResponse {
     /// Public: what the other players see.
     pub player_id: PlayerId,
     pub name: String,
+    /// Whether they play as their account, and not as a guest.
+    pub account: bool,
 }
 
 #[derive(Deserialize)]
@@ -26,8 +29,9 @@ pub struct NameRequest {
     pub name: Option<String>,
 }
 
-/// `POST /api/session`: starts a guest session, with the name the client remembered,
-/// or a guest name like `guest-k3m9p`.
+/// `POST /api/session`: starts a session to play with. Whoever is logged in plays as their
+/// account. Everyone else is a guest, with the name the client remembered, or a guest name
+/// like `guest-k3m9p`.
 pub async fn create_session(req: HttpRequest, state: web::Data<AppState>, body: Option<web::Json<NameRequest>>) -> HttpResponse {
     let name = match body.and_then(|body| body.into_inner().name) {
         Some(name) => match clean_player_name(&name) {
@@ -39,13 +43,28 @@ pub async fn create_session(req: HttpRequest, state: web::Data<AppState>, body: 
     if !state.may_create_session(&req) {
         return HttpResponse::TooManyRequests().json(serde_json::json!({ "error": "Too many sessions, try again later" }));
     }
+    // Guests have no cookie, so they never wait for the database.
+    let account = match (&state.accounts, req.cookie(LOGIN_COOKIE)) {
+        (Some(accounts), Some(cookie)) => accounts.player(cookie.value()).await,
+        _ => None,
+    };
     let mut sessions = state.sessions.lock().unwrap();
     if sessions.len() >= MAX_SESSIONS {
         log::error!("the server is full: {MAX_SESSIONS} sessions");
         return HttpResponse::ServiceUnavailable().json(serde_json::json!({ "error": "Server busy, try again later" }));
     }
-    let (token, player_id) = sessions.create(Instant::now(), name.clone());
-    HttpResponse::Ok().json(CreateSessionResponse { token, player_id, name })
+    let response = match account {
+        Some(AccountPlayer { player_id, name: own_name, login }) => {
+            let name = own_name.unwrap_or(name);
+            let token = sessions.create_for_account(Instant::now(), player_id, name.clone(), login);
+            CreateSessionResponse { token, player_id, name, account: true }
+        }
+        None => {
+            let (token, player_id) = sessions.create(Instant::now(), name.clone());
+            CreateSessionResponse { token, player_id, name, account: false }
+        }
+    };
+    HttpResponse::Ok().json(response)
 }
 
 /// `PUT /api/session/name`: renames the player, at once in every room they are in.
@@ -57,13 +76,23 @@ pub async fn rename_session(req: HttpRequest, state: web::Data<AppState>, body: 
         Ok(name) => name,
         Err(error) => return HttpResponse::BadRequest().json(serde_json::json!({ "error": error })),
     };
-    let renamed = state.sessions.lock().unwrap().rename(token, name.clone(), Instant::now());
+    let (renamed, is_account) = {
+        let mut sessions = state.sessions.lock().unwrap();
+        (sessions.rename(token, name.clone(), Instant::now()), sessions.is_account(token))
+    };
     match renamed {
         Ok(player_id) => {
             // Rooms don't say who is in them, so every room is told; the others ignore it.
             let rooms: Vec<_> = state.rooms.lock().unwrap().values().cloned().collect();
             for room in rooms {
                 room.rename(player_id, name.clone());
+            }
+            if let (true, Some(accounts)) = (is_account, &state.accounts)
+                && let Err(error) = accounts.save_name(player_id, &name).await
+            {
+                log::error!("account={player_id} could not save a new name: {error}");
+                return HttpResponse::ServiceUnavailable()
+                    .json(serde_json::json!({ "error": "Your new name only lasts until you leave, try again later" }));
             }
             HttpResponse::Ok().json(serde_json::json!({ "name": name }))
         }

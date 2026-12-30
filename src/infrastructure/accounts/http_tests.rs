@@ -30,9 +30,9 @@ macro_rules! server {
 }
 
 async fn state() -> web::Data<AppState> {
-    let accounts = AccountService::new(store().await, &AllowedOrigins::from_env());
-    accounts.prepare().await;
     let state = AppState::for_tests(KeyedLimiter::new(1.0, 50.0));
+    let accounts = AccountService::new(store().await, &AllowedOrigins::from_env(), state.sessions.clone());
+    accounts.prepare().await;
     web::Data::new(AppState { accounts: Some(accounts), ..state })
 }
 
@@ -139,6 +139,58 @@ async fn names_are_checked_and_other_sites_and_large_bodies_refused() {
     let site = [("Origin", "https://playtopo.cl"), ("Sec-Fetch-Site", "same-origin")];
     assert_eq!(register(&site, registration("winston")).await.0, 400, "our own page gets through");
     assert_eq!(register(&[], json!({ "username": "x".repeat(2000) })).await.0, 413);
+}
+
+#[actix_web::test]
+#[ignore = "needs Postgres"]
+async fn whoever_is_logged_in_plays_as_their_account_until_they_log_out() {
+    let state = state().await;
+    let app = server!(state);
+    let (mut phone, mut laptop) = (Browser::new(), Browser::new());
+    let name = unique("ana");
+    let name = &name[..16];
+    let (post, session) = (Method::POST, "/api/session");
+
+    let (_, guest) = phone.send(&app, post.clone(), session, &[], json!({ "name": "Pedro" })).await;
+    assert_eq!((&guest["name"], &guest["account"]), (&json!("Pedro"), &json!(false)));
+    let (_, body) = phone.send(&app, post.clone(), "/api/auth/register", &[], registration(name)).await;
+    let id = body["user"]["id"].clone();
+    let login = json!({ "login": name, "password": PASSWORD });
+    laptop.send(&app, post.clone(), "/api/auth/login", &[], login.clone()).await;
+
+    // The same player on both, whatever name the device remembers.
+    let (_, on_phone) = phone.send(&app, post.clone(), session, &[], json!({ "name": "Pedro" })).await;
+    let (_, on_laptop) = laptop.send(&app, post.clone(), session, &[], json!({})).await;
+    for player in [&on_phone, &on_laptop] {
+        assert_eq!((&player["player_id"], &player["name"], &player["account"]), (&id, &json!(name), &json!(true)));
+    }
+    let works = |player: &Value| state.sessions.lock().unwrap().resolve(player["token"].as_str().unwrap(), std::time::Instant::now()).is_some();
+
+    // A new name is remembered by the account.
+    let bearer = format!("Bearer {}", on_phone["token"].as_str().unwrap());
+    let rename = phone.send(&app, Method::PUT, "/api/session/name", &[("Authorization", &bearer)], json!({ "name": "Ana María" })).await;
+    assert_eq!(rename.0, 200);
+    let (_, again) = laptop.send(&app, post.clone(), session, &[], json!({})).await;
+    assert_eq!(again["name"], "Ana María");
+
+    phone.send(&app, post.clone(), "/api/auth/logout", &[], Value::Null).await;
+    assert!(!works(&on_phone) && works(&on_laptop) && works(&guest));
+    let (_, after) = phone.send(&app, post.clone(), session, &[], json!({})).await;
+    assert_eq!(after["account"], false);
+    assert_ne!(after["player_id"], id);
+
+    // Logging out everywhere, or a new password, ends all of them.
+    phone.send(&app, post.clone(), "/api/auth/login", &[], login).await;
+    let (_, on_phone) = phone.send(&app, post.clone(), session, &[], json!({})).await;
+    phone.send(&app, post.clone(), "/api/auth/logout-everywhere", &[], Value::Null).await;
+    assert!(!works(&on_phone) && !works(&on_laptop) && !works(&again));
+    phone.send(&app, post.clone(), "/api/auth/login", &[], json!({ "login": name, "password": PASSWORD })).await;
+    let (_, before) = phone.send(&app, post.clone(), session, &[], json!({})).await;
+    let change = json!({ "current_password": PASSWORD, "new_password": "battery staple" });
+    assert_eq!(phone.send(&app, Method::PUT, "/api/auth/password", &[], change).await.0, 200);
+    assert!(!works(&before));
+    let (_, now) = phone.send(&app, post, session, &[], json!({})).await;
+    assert_eq!((&now["player_id"], works(&now)), (&id, true), "still logged in here");
 }
 
 /// The limits count players, not what a caller claims in `X-Forwarded-For`.

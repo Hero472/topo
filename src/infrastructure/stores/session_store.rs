@@ -16,7 +16,7 @@ const NAME_CHARS: std::ops::RangeInclusive<usize> = 2..=20;
 const RENAME_BURST: f64 = 3.0;
 const RENAMES_PER_SECOND: f64 = 1.0 / 300.0;
 
-/// Guest sessions: a secret token, known only to its owner, mapped to the
+/// Sessions to play with, of guests and of accounts: a secret token, known only to its owner, mapped to the
 /// public `PlayerId` that the other players see.
 ///
 /// Kept in memory, so a restart forgets them, as it forgets the rooms.
@@ -31,6 +31,8 @@ struct Session {
     name: String,
     last_used: Instant,
     renames: TokenBucket,
+    /// The login it was started with. `None` for a guest.
+    login: Option<String>,
 }
 
 /// Why a rename was refused.
@@ -63,11 +65,36 @@ impl SessionStore {
 
     /// Starts a session for a new guest and returns its token and player id.
     pub fn create(&mut self, now: Instant, name: String) -> (String, PlayerId) {
-        let token = new_token();
         let player_id = PlayerId(Uuid::new_v4());
+        (self.insert(now, player_id, name, None), player_id)
+    }
+
+    /// Starts a session for someone who is logged in, and returns its token. They are the same
+    /// player on every device.
+    pub fn create_for_account(&mut self, now: Instant, player_id: PlayerId, name: String, login: String) -> String {
+        self.insert(now, player_id, name, Some(login))
+    }
+
+    fn insert(&mut self, now: Instant, player_id: PlayerId, name: String, login: Option<String>) -> String {
+        let token = new_token();
         let renames = TokenBucket::new(RENAMES_PER_SECOND, RENAME_BURST, now);
-        self.sessions.insert(token.clone(), Session { player_id, name, last_used: now, renames });
-        (token, player_id)
+        self.sessions.insert(token.clone(), Session { player_id, name, last_used: now, renames, login });
+        token
+    }
+
+    /// Whether a token was started by someone logged in.
+    pub fn is_account(&self, token: &str) -> bool {
+        self.sessions.get(token).is_some_and(|session| session.login.is_some())
+    }
+
+    /// Ends what a login started: they logged out.
+    pub fn forget_login(&mut self, login: &str) {
+        self.sessions.retain(|_, session| session.login.as_deref() != Some(login));
+    }
+
+    /// Ends everything of an account, on every device.
+    pub fn forget_account(&mut self, player_id: PlayerId) {
+        self.sessions.retain(|_, session| session.login.is_none() || session.player_id != player_id);
     }
 
     /// The player a token belongs to, if the token is known. Counts as a use.
@@ -89,8 +116,16 @@ impl SessionStore {
         if !session.renames.try_take(now) {
             return Err(RenameRefused::TooFast);
         }
-        session.name = name;
-        Ok(session.player_id)
+        let player_id = session.player_id;
+        if session.login.is_some() {
+            // The same person on their other devices.
+            for other in self.sessions.values_mut().filter(|other| other.player_id == player_id) {
+                other.name.clone_from(&name);
+            }
+        } else {
+            session.name = name;
+        }
+        Ok(player_id)
     }
 
     pub fn len(&self) -> usize {
@@ -165,6 +200,27 @@ mod tests {
         assert_eq!(store.rename(&token, "Spam".into(), now), Err(RenameRefused::TooFast));
         assert_eq!(store.guest(&token, now).unwrap().1, "Pedro 2");
         assert_eq!(store.rename(&token, "Pedro".into(), now + Duration::from_secs(300)), Ok(player), "one more after 5 minutes");
+    }
+
+    #[test]
+    fn an_account_is_one_player_until_its_logins_end() {
+        let now = Instant::now();
+        let mut store = SessionStore::new();
+        let ana = PlayerId(Uuid::new_v4());
+        let phone = store.create_for_account(now, ana, "ana".into(), "login 1".into());
+        let laptop = store.create_for_account(now, ana, "ana".into(), "login 2".into());
+        let (guest, _) = store.create(now, guest_name());
+        assert!(store.is_account(&phone) && !store.is_account(&guest) && !store.is_account("unknown"));
+
+        assert_eq!(store.rename(&phone, "Ana María".into(), now), Ok(ana));
+        assert_eq!(store.guest(&laptop, now), Some((ana, "Ana María".into())), "on both devices");
+        assert!(store.guest(&guest, now).unwrap().1.starts_with("guest-"));
+
+        store.forget_login("login 1");
+        assert_eq!((store.resolve(&phone, now), store.resolve(&laptop, now)), (None, Some(ana)));
+        store.forget_account(ana);
+        assert_eq!(store.resolve(&laptop, now), None);
+        assert!(store.resolve(&guest, now).is_some());
     }
 
     #[test]

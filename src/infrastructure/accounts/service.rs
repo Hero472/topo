@@ -1,18 +1,24 @@
 //! `smith-auth`, set up for Topo.
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use smith_auth::{Accounts, AccountsConfig, AuthRoutes, SessionConfig};
 use tokio::sync::Semaphore;
+use uuid::Uuid;
 
 use super::AccountStore;
+use super::logins::Logins;
+use crate::core::player::PlayerId;
 use crate::infrastructure::limits::allowed_origins::AllowedOrigins;
+use crate::infrastructure::stores::session_store::SessionStore;
 
 /// Requests that may check or store a password at once. Each keeps the CPU busy for a good part
 /// of a second, on purpose, and the games share that CPU.
 const PASSWORDS_AT_ONCE: usize = 2;
+/// The cookie of a login.
+pub const LOGIN_COOKIE: &str = "session";
 /// How long to wait before trying again to reach a database that doesn't answer.
 const RETRY_AFTER: Duration = Duration::from_secs(30);
 /// As long as a name in the game may be.
@@ -20,6 +26,15 @@ const MAX_USERNAME: usize = 20;
 /// Names that would pass for the site itself, or for a bot of the ladder.
 const RESERVED: &[&str] =
     &["admin", "administrator", "moderator", "support", "topo", "playtopo", "rex", "lenora", "joule", "winston"];
+
+/// Someone who is logged in, as they play.
+pub struct AccountPlayer {
+    pub player_id: PlayerId,
+    /// `None` until someone who came with Google picks a username.
+    pub name: Option<String>,
+    /// What identifies this login.
+    pub login: String,
+}
 
 /// Accounts, for the server. Clones share everything.
 #[derive(Clone)]
@@ -35,13 +50,13 @@ pub struct AccountService {
 
 impl AccountService {
     /// `None` without `DATABASE_URL`, or if it is wrong: a mistake in it must not stop the games.
-    pub fn from_env(allowed_origins: &AllowedOrigins) -> Option<Self> {
+    pub fn from_env(allowed_origins: &AllowedOrigins, players: Arc<Mutex<SessionStore>>) -> Option<Self> {
         let Ok(url) = std::env::var("DATABASE_URL") else {
             log::warn!("No DATABASE_URL: there are no accounts, everyone is a guest");
             return None;
         };
         match AccountStore::open(&url) {
-            Ok(store) => Some(Self::new(store, allowed_origins)),
+            Ok(store) => Some(Self::new(store, allowed_origins, players)),
             Err(error) => {
                 log::error!("there are no accounts, DATABASE_URL is wrong: {error}");
                 None
@@ -49,15 +64,20 @@ impl AccountService {
         }
     }
 
-    pub fn new(store: AccountStore, allowed_origins: &AllowedOrigins) -> Self {
+    /// `players` are the sessions to play with, which end together with the logins.
+    pub fn new(store: AccountStore, allowed_origins: &AllowedOrigins, players: Arc<Mutex<SessionStore>>) -> Self {
         let config = AccountsConfig {
             max_username_length: MAX_USERNAME,
             reserved_usernames: RESERVED.to_vec(),
             ..Default::default()
         };
-        let accounts = Accounts::with_config(store.clone(), store.clone(), config);
+        let accounts = Accounts::with_config(store.clone(), Logins::new(store.clone(), players), config);
         // Browsers only send a secure cookie over HTTPS, which `cargo run` doesn't have.
-        let cookie = SessionConfig { secure: !cfg!(debug_assertions), ..Default::default() };
+        let cookie = SessionConfig {
+            cookie_name: LOGIN_COOKIE.into(),
+            secure: !cfg!(debug_assertions),
+            ..Default::default()
+        };
         let routes = AuthRoutes::cookies(accounts.clone(), cookie.clone())
             .allowed_origins(allowed_origins.iter())
             // The address comes from us, see `http::guard`.
@@ -80,6 +100,32 @@ impl AccountService {
         }
         self.ready.store(true, Ordering::Release);
         log::info!("accounts are ready");
+    }
+
+    /// Who a login cookie belongs to. `None` too if the database doesn't answer: then they can
+    /// at least play as a guest.
+    pub async fn player(&self, cookie: &str) -> Option<AccountPlayer> {
+        if !self.is_ready() {
+            return None;
+        }
+        let user = match self.accounts.session_user(cookie).await {
+            Ok(user) => user?,
+            Err(error) => {
+                log::error!("could not look up a login, they play as a guest: {error}");
+                return None;
+            }
+        };
+        let player_id = PlayerId(Uuid::parse_str(&user.id).ok()?);
+        let chosen = self.store.display_name(player_id).await.unwrap_or_else(|error| {
+            log::error!("could not look up a name, using the username: {error}");
+            None
+        });
+        Some(AccountPlayer { player_id, name: chosen.or(user.username), login: user.session_id? })
+    }
+
+    /// Remembers the name an account plays under.
+    pub async fn save_name(&self, player_id: PlayerId, name: &str) -> Result<(), sqlx::Error> {
+        self.store.set_display_name(player_id, name).await
     }
 
     pub fn is_ready(&self) -> bool {

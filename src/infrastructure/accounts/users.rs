@@ -5,6 +5,7 @@ use sqlx::types::chrono::{DateTime, Utc};
 use uuid::Uuid;
 
 use super::{AccountStore, store_error};
+use crate::core::player::PlayerId;
 
 /// A row of `users`, without what only Topo needs.
 #[derive(sqlx::FromRow)]
@@ -37,6 +38,27 @@ impl From<UserRow> for UserRecord {
             created_at: row.created_at.into(),
             updated_at: row.updated_at.into(),
         }
+    }
+}
+
+/// What only Topo needs.
+impl AccountStore {
+    /// The name an account plays under, if it chose one.
+    pub async fn display_name(&self, player: PlayerId) -> Result<Option<String>, sqlx::Error> {
+        let name: Option<Option<String>> = sqlx::query_scalar("SELECT display_name FROM users WHERE id = $1")
+            .bind(player.0)
+            .fetch_optional(&self.pool)
+            .await?;
+        Ok(name.flatten())
+    }
+
+    pub async fn set_display_name(&self, player: PlayerId, name: &str) -> Result<(), sqlx::Error> {
+        sqlx::query("UPDATE users SET updated_at = now(), display_name = $2 WHERE id = $1")
+            .bind(player.0)
+            .bind(name)
+            .execute(&self.pool)
+            .await?;
+        Ok(())
     }
 }
 
