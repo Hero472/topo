@@ -3,7 +3,7 @@
 The game server for [playtopo.cl](https://playtopo.cl). Rust, actix-web and WebSockets.
 The site itself lives in the `topo-frontend` repo.
 
-Everything is kept in memory: restarting the server ends every game. That also means it
+Games are kept in memory: restarting the server ends every game. That also means it
 runs as **one machine only**, because two players on different machines would never meet.
 
 ## Run it
@@ -13,10 +13,22 @@ cargo run                    # http://localhost:8080
 cargo test                   # also rewrites bindings/, the TypeScript types the site uses
 ```
 
+The tests of the accounts need a Postgres of their own:
+
+```sh
+docker run --rm -d -p 55432:5432 -e POSTGRES_PASSWORD=test postgres:17-alpine
+export TEST_DATABASE_URL=postgres://postgres:test@localhost:55432/postgres
+cargo test --lib accounts:: -- --include-ignored
+```
+
 Commit `bindings/` when it changes; CI refuses a PR where it is out of date.
 
 | Variable | What it does |
 | --- | --- |
+| `DATABASE_URL` | The Postgres database for accounts, by its direct address and not the pooled one. Without it everyone is a guest. |
+| `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `SMTP_SENDER` | The service that sends our emails, from `Topo <no-reply@example.com>`. The port is 587 if not set. Without a host, nobody can verify their email or reset a forgotten password. |
+| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | For "Log in with Google", from the [Google Cloud Console](https://console.cloud.google.com/apis/credentials). Its return address there must be `SITE_URL` + `/api/auth/providers/google/callback`. |
+| `SITE_URL` | Where the pages are, for the links in emails and coming back from Google. `https://playtopo.cl` if not set, or `http://localhost:5173` with `cargo run`. |
 | `ALLOWED_ORIGINS` | Sites that may connect, separated by commas. Replaces the built-in list. |
 | `PROXY_SECRET` | 32+ random characters, the same value as in the site's Cloudflare Worker. Without it, everyone behind the Worker shares one IP's limits. |
 | `RUST_LOG` | How much to log. `info` if not set; `debug` also shows every request and message, **including players' cards**, so not in production. |

@@ -19,6 +19,15 @@ jobs:
   test:
     name: Test
     runs-on: ubuntu-latest
+    # An empty database for the tests of the accounts, gone when the job ends.
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_PASSWORD: test
+        ports:
+          - 5432:5432
+        options: --health-cmd pg_isready --health-interval 2s --health-timeout 5s --health-retries 15
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
@@ -28,6 +37,10 @@ jobs:
       - run: cargo test
       # `cargo test` regenerates the TypeScript bindings; they must match what is committed.
       - run: git diff --exit-code -- bindings
+      # These need the database above, so `cargo test` leaves them out.
+      - run: "cargo test --lib accounts:: -- --include-ignored"
+        env:
+          TEST_DATABASE_URL: postgres://postgres:test@localhost:5432/postgres
       # Reports lints without failing yet; becomes `-- -D warnings` once the existing ones are fixed.
       # --all-features also checks the bot tools in src/bin/, which need the `lab` feature.
       - run: cargo clippy --all-targets --all-features

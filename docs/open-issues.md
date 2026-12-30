@@ -13,14 +13,14 @@ could choose differently.
 
 ## Everything is in memory
 
-Sessions, rooms and invite codes live in the server's memory. A restart or deploy ends
+Accounts are in Postgres, but sessions, rooms and invite codes live in the server's memory. A restart or deploy ends
 every game and forgets every session (the client keeps the player's name and sends it with
 a new session). Persistence was left for later.
 
 ## Removing someone only bars their session
 
-Sessions are anonymous and cheap, so a removed person can come back with a new one. Real
-bans would need accounts.
+Guests are anonymous and cheap, so a removed person can come back as another one. Someone who
+plays as their account stays out, unless they log out and come back as a guest.
 
 ## The host's list of spectators can go stale
 

@@ -9,7 +9,7 @@ and [client requests](../src/infrastructure/protocol/snapshots/topo__infrastruct
 ## Connecting
 
 ```
-POST /api/session  { name? }       → { token, player_id, name }
+POST /api/session  { name? }       → { token, player_id, name, account }
 PUT  /api/session/name { name } (Bearer token) → { name }
 POST /api/games   (Bearer token)   → { invite_code, ... }
 GET  /api/games/{invite_code}?key=…  → { host_name, host_online, seats_free, join, settings }
@@ -62,6 +62,53 @@ WS   /ws/{invite_code}?token=…&v=1&key=…
 - `v` must be `1`. A client built for another version is closed with 4004.
 - The server speaks first: the first message on every socket is a `welcome` (or `knocking`).
 - One socket per player: opening a second one (another tab) closes the first with 4003.
+
+## Accounts
+
+Optional: guests can do everything in a game. `/api/auth` has the ready-made cookie routes of
+[`smith-auth`](https://docs.rs/smith-auth), which describes every answer. Errors there are
+`{ "message", "code" }`; the `code` never changes.
+
+```
+POST /api/auth/register            { username, email, password } → { status, user }
+POST /api/auth/login               { login, password }           → { status, user }
+GET  /api/auth/me                                                → the user, or 401
+POST /api/auth/logout
+POST /api/auth/logout-everywhere
+PUT  /api/auth/username            { username }
+PUT  /api/auth/password            { current_password, new_password }
+POST /api/auth/delete              { password }                  → 204, for good
+
+POST /api/auth/verify/code         { code }                      the six digits in the email
+POST /api/auth/verify              { token, password }           from the link in the email
+POST /api/auth/verify/resend
+POST /api/auth/password/forgot     { email }                     always 204
+POST /api/auth/password/reset      { token, new_password }       then log in
+
+GET  /api/auth/providers                                         → ["google"], or 404 if it is off
+GET  /api/auth/providers/google/login                            a normal link, not a fetch
+POST /api/auth/providers/google/connect    { password }          → { url } to open
+POST /api/auth/providers/google/disconnect { password }
+```
+
+- **Get a new session after every login and logout.** `POST /api/session` looks at the login
+  cookie: with one, `account` is true, `player_id` is the account's `id`, the same on every
+  device, and `name` in the request is ignored unless the account has none. Tokens from before
+  a login stay a guest's. Logging out, or a new password, ends the account's tokens (401, or
+  close 4001): get a new session, as after a restart. A game that is open goes on.
+- The links in emails open `/verify-email?token=…` and `/reset-password?token=…` on the site.
+- Playing doesn't need a verified email. Changing the username or the password does (403,
+  `email_not_verified`); `next_step` of the user says so beforehand.
+- The routes for emails are 404 while the server has no email service.
+- **Google** comes back to `/profile#status=…`: `registered`, `logged_in`, `connected`, or
+  `error&code=…`. New players have no username (`null`): ask for one with `PUT
+  /api/auth/username`. `account_exists` means their email has an account here: they log in to
+  it and connect Google there. It works from `playtopo.cl` only, not from `www.playtopo.cl`.
+- A username has 3–20 letters, digits or `. _ - +`, in lowercase, and nobody else has it.
+  `PUT /api/session/name` gives an account another name to play under, which it keeps; several
+  players can have the same.
+- When accounts are down these routes answer 503 with `accounts_unavailable`, and
+  `POST /api/session` answers with a guest (`account: false`).
 
 ## Close codes
 
