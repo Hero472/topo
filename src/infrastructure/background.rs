@@ -19,6 +19,9 @@ pub fn spawn_all(state: &web::Data<AppState>, closed_rooms: mpsc::UnboundedRecei
     tokio::spawn(forget_closed_rooms(state.clone(), closed_rooms));
     tokio::spawn(prune_idle(state.clone()));
     tokio::spawn(log_status(state.clone()));
+    if let Some(accounts) = state.accounts.clone() {
+        tokio::spawn(async move { accounts.prepare().await });
+    }
 }
 
 /// Takes rooms that shut down, and their invite codes, off the lists.

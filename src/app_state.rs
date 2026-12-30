@@ -7,6 +7,7 @@ use tokio::sync::mpsc;
 
 use crate::core::game_id::GameId;
 use crate::core::player::PlayerId;
+use crate::infrastructure::accounts::service::AccountService;
 use crate::infrastructure::limits::allowed_origins::AllowedOrigins;
 use crate::infrastructure::stores::invite_code_store::InviteCodeStore;
 use crate::infrastructure::ws::open_sockets::OpenSockets;
@@ -36,6 +37,8 @@ pub struct AppState {
     pub open_sockets: OpenSockets,
     /// Proves that a request comes through the site's proxy, which then says who the player is.
     pub proxy_secret: Option<ProxySecret>,
+    /// `None` without a database: then everyone is a guest.
+    pub accounts: Option<AccountService>,
 }
 
 /// This IP tried too many wrong invite codes.
@@ -46,13 +49,15 @@ impl AppState {
     /// The state of a server that just started, set up from the environment variables.
     /// Rooms send their id to `room_shutdown_tx` when they shut down.
     pub fn from_env(room_shutdown_tx: mpsc::UnboundedSender<GameId>) -> Self {
+        let allowed_origins = AllowedOrigins::from_env();
         Self {
+            accounts: AccountService::from_env(&allowed_origins),
             started_at: Instant::now(),
             rooms: Default::default(),
             room_shutdown_tx,
             invite_codes: Arc::new(Mutex::new(InviteCodeStore::new())),
             sessions: Arc::new(Mutex::new(SessionStore::new())),
-            allowed_origins: AllowedOrigins::from_env(),
+            allowed_origins,
             session_limiter: Arc::new(Mutex::new(KeyedLimiter::new(SESSIONS_PER_SECOND, SESSION_BURST))),
             code_limiter: Arc::new(Mutex::new(KeyedLimiter::new(WRONG_CODES_PER_SECOND, WRONG_CODE_BURST))),
             connect_limiter: Arc::new(Mutex::new(KeyedLimiter::new(CONNECTS_PER_SECOND, CONNECT_BURST))),
@@ -108,6 +113,7 @@ impl AppState {
             connect_limiter: Arc::new(Mutex::new(KeyedLimiter::new(CONNECTS_PER_SECOND, CONNECT_BURST))),
             open_sockets: OpenSockets::default(),
             proxy_secret: None,
+            accounts: None,
         }
     }
 }

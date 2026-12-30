@@ -5,6 +5,7 @@ use actix_web::middleware::from_fn;
 use actix_web::{App, HttpServer, web};
 use tokio::sync::mpsc;
 use topo::app_state::AppState;
+use topo::infrastructure::accounts::http::account_routes;
 use topo::infrastructure::background;
 use topo::infrastructure::http::{health::VERSION, request_log::log_request, routes::routes};
 use topo::infrastructure::limits::allowed_origins::AllowedOrigins;
@@ -31,6 +32,7 @@ async fn main() -> std::io::Result<()> {
             .wrap(cors(&state.allowed_origins))
             .wrap(from_fn(log_request))
             .app_data(state.clone())
+            .configure(account_routes(state.accounts.as_ref()))
             .configure(routes)
     })
     .bind("0.0.0.0:8080")?
