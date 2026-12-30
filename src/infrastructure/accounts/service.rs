@@ -22,6 +22,8 @@ const PASSWORDS_AT_ONCE: usize = 2;
 pub const LOGIN_COOKIE: &str = "session";
 /// How long to wait before trying again to reach a database that doesn't answer.
 const RETRY_AFTER: Duration = Duration::from_secs(30);
+/// The page that opens after a login with Google, with the result after a `#`.
+const AFTER_GOOGLE: &str = "/profile";
 /// As long as a name in the game may be.
 const MAX_USERNAME: usize = 20;
 /// Names that would pass for the site itself, or for a bot of the ladder.
@@ -83,6 +85,13 @@ impl AccountService {
         if let Some(mailer) = extras.mailer {
             accounts = accounts.with_email(store.clone(), mailer);
         }
+        if let Some(google) = extras.google {
+            let with_google = accounts.clone().with_providers(store.clone(), vec![google]);
+            match with_google {
+                Ok(with_google) => accounts = with_google,
+                Err(error) => log::error!("logins with Google are off, a setting is wrong: {error}"),
+            }
+        }
         // Browsers only send a secure cookie over HTTPS, which `cargo run` doesn't have.
         let cookie = SessionConfig {
             cookie_name: LOGIN_COOKIE.into(),
@@ -91,6 +100,7 @@ impl AccountService {
         };
         let routes = AuthRoutes::cookies(accounts.clone(), cookie.clone())
             .allowed_origins(allowed_origins.iter())
+            .after_provider(AFTER_GOOGLE)
             // The address comes from us, see `http::guard`.
             .behind_proxy();
         Self {

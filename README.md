@@ -27,7 +27,8 @@ Commit `bindings/` when it changes; CI refuses a PR where it is out of date.
 | --- | --- |
 | `DATABASE_URL` | The Postgres database for accounts, by its direct address and not the pooled one. Without it everyone is a guest. |
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `SMTP_SENDER` | The service that sends our emails, from `Topo <no-reply@example.com>`. The port is 587 if not set. Without a host, nobody can verify their email or reset a forgotten password. |
-| `SITE_URL` | Where the pages are, for the links in emails. `https://playtopo.cl` if not set, or `http://localhost:5173` with `cargo run`. |
+| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | For "Log in with Google", from the [Google Cloud Console](https://console.cloud.google.com/apis/credentials). Its return address there must be `SITE_URL` + `/api/auth/providers/google/callback`. |
+| `SITE_URL` | Where the pages are, for the links in emails and coming back from Google. `https://playtopo.cl` if not set, or `http://localhost:5173` with `cargo run`. |
 | `ALLOWED_ORIGINS` | Sites that may connect, separated by commas. Replaces the built-in list. |
 | `PROXY_SECRET` | 32+ random characters, the same value as in the site's Cloudflare Worker. Without it, everyone behind the Worker shares one IP's limits. |
 | `RUST_LOG` | How much to log. `info` if not set; `debug` also shows every request and message, **including players' cards**, so not in production. |
