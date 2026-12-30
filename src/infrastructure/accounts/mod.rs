@@ -3,6 +3,7 @@
 
 mod email_tokens;
 pub mod http;
+mod identities;
 pub mod service;
 mod sessions;
 pub mod settings;

@@ -84,6 +84,11 @@ POST /api/auth/verify              { token, password }           from the link i
 POST /api/auth/verify/resend
 POST /api/auth/password/forgot     { email }                     always 204
 POST /api/auth/password/reset      { token, new_password }       then log in
+
+GET  /api/auth/providers                                         → ["google"], or 404 if it is off
+GET  /api/auth/providers/google/login                            a normal link, not a fetch
+POST /api/auth/providers/google/connect    { password }          → { url } to open
+POST /api/auth/providers/google/disconnect { password }
 ```
 
 - **Get a new session after every login and logout.** `POST /api/session` looks at the login
@@ -95,6 +100,10 @@ POST /api/auth/password/reset      { token, new_password }       then log in
 - Playing doesn't need a verified email. Changing the username or the password does (403,
   `email_not_verified`); `next_step` of the user says so beforehand.
 - The routes for emails are 404 while the server has no email service.
+- **Google** comes back to `/profile#status=…`: `registered`, `logged_in`, `connected`, or
+  `error&code=…`. New players have no username (`null`): ask for one with `PUT
+  /api/auth/username`. `account_exists` means their email has an account here: they log in to
+  it and connect Google there. It works from `playtopo.cl` only, not from `www.playtopo.cl`.
 - A username has 3–20 letters, digits or `. _ - +`, in lowercase, and nobody else has it.
   `PUT /api/session/name` gives an account another name to play under, which it keeps; several
   players can have the same.

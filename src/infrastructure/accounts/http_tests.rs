@@ -5,7 +5,9 @@ use actix_web::dev::{Service, ServiceResponse};
 use actix_web::http::Method;
 use actix_web::{App, Error, test, web};
 use serde_json::{Value, json};
-use smith_auth::{AppMailer, MemoryEmails, Theme};
+use smith_auth::{
+    AppMailer, LoginRequest, MemoryEmails, Provider, ProviderError, ProviderKind, ProviderUser, Theme, async_trait,
+};
 
 use super::http::account_routes;
 use super::service::AccountService;
@@ -42,16 +44,20 @@ async fn state_with(extras: Extras) -> web::Data<AppState> {
     web::Data::new(AppState { accounts: Some(accounts), ..state })
 }
 
-/// One person's browser, with an address of its own and the cookie of its login.
+/// One person's browser, with an address of its own and the cookies of its login.
 struct Browser {
     ip: [u8; 4],
     cookie: Option<Cookie<'static>>,
+    /// Kept while they are at Google.
+    at_google: Option<Cookie<'static>>,
+    /// Where the last answer sent them.
+    location: String,
 }
 
 impl Browser {
     fn new() -> Self {
         let [a, b, c, ..] = *uuid::Uuid::new_v4().as_bytes();
-        Self { ip: [10, a, b, c], cookie: None }
+        Self { ip: [10, a, b, c], cookie: None, at_google: None, location: String::new() }
     }
 
     /// Sends a request, keeps the cookie it gets, and returns the status and the answer.
@@ -67,10 +73,16 @@ impl Browser {
         for header in headers {
             req = req.insert_header(*header);
         }
-        if let Some(cookie) = &self.cookie {
+        for cookie in self.cookie.iter().chain(&self.at_google) {
             req = req.cookie(cookie.clone());
         }
         let response = test::call_service(app, req.to_request()).await;
+        let location = response.headers().get("Location").map(|to| to.to_str().unwrap().to_string());
+        self.location = location.unwrap_or_default();
+        let at_google = response.response().cookies().find(|cookie| cookie.name().ends_with("provider_login"));
+        if let Some(cookie) = at_google {
+            self.at_google = Some(cookie.into_owned());
+        }
         let new = response.response().cookies().find(|cookie| cookie.name() == "session").map(Cookie::into_owned);
         if let Some(cookie) = new {
             self.cookie = Some(cookie).filter(|cookie| !cookie.value().is_empty());
@@ -251,6 +263,103 @@ async fn emails_are_verified_and_a_forgotten_password_is_reset_once() {
     assert_eq!(lost.send(&app, post, "/api/auth/login", &[], login).await.0, 200);
     let to: Vec<_> = inbox.sent().into_iter().map(|email| email.to).collect();
     assert!(to.iter().all(|to| *to == format!("{name}@example.com")), "{to:?}");
+}
+
+/// Google, if it believed everyone who says `id:email`.
+struct FakeGoogle;
+
+#[async_trait]
+impl Provider for FakeGoogle {
+    fn kind(&self) -> ProviderKind {
+        ProviderKind::Google
+    }
+
+    fn return_url(&self) -> &str {
+        "https://playtopo.cl/api/auth/providers/google/callback"
+    }
+
+    fn login_url(&self, request: &LoginRequest<'_>) -> String {
+        format!("https://google.example/?state={}", request.state)
+    }
+
+    async fn fetch_user(&self, code: &str, _verifier: &str) -> Result<ProviderUser, ProviderError> {
+        let (id, email) = code.split_once(':').ok_or(ProviderError::Rejected)?;
+        Ok(ProviderUser { id: id.into(), verified_email: Some(email.into()) })
+    }
+}
+
+#[actix_web::test]
+#[ignore = "needs Postgres"]
+async fn google_registers_logs_in_and_never_takes_over_an_account() {
+    let state = state_with(Extras { google: Some(Box::new(FakeGoogle)), ..Default::default() }).await;
+    let app = server!(state);
+    let name = unique("ana");
+    let name = &name[..16];
+    let (get, post) = (Method::GET, Method::POST);
+    let login = "/api/auth/providers/google/login";
+    let come_back = |browser: &Browser, who: &str| {
+        let state = browser.location.split_once("state=").unwrap().1;
+        format!("/api/auth/providers/google/callback?state={state}&code={who}")
+    };
+    let who = format!("{name}:{name}@gmail.example");
+
+    let mut ana = Browser::new();
+    assert_eq!(ana.send(&app, get.clone(), login, &[], Value::Null).await.0, 302);
+    let back = come_back(&ana, &who);
+    // Someone else's browser can't finish it, and that uses it up.
+    let mut thief = Browser::new();
+    thief.send(&app, get.clone(), &back, &[], Value::Null).await;
+    assert!(thief.location.starts_with("/profile#status=error") && thief.cookie.is_none(), "{}", thief.location);
+    ana.send(&app, get.clone(), &back, &[], Value::Null).await;
+    assert!(ana.location.starts_with("/profile#status=error"), "{}", ana.location);
+
+    ana.send(&app, get.clone(), login, &[], Value::Null).await;
+    let back = come_back(&ana, &who);
+    ana.send(&app, get.clone(), &back, &[], Value::Null).await;
+    assert_eq!(ana.location, "/profile#status=registered");
+    let (_, me) = ana.send(&app, get.clone(), "/api/auth/me", &[], Value::Null).await;
+    assert_eq!((&me["username"], &me["email_verified"], &me["has_password"]), (&Value::Null, &json!(true), &json!(false)));
+    let (_, player) = ana.send(&app, post.clone(), "/api/session", &[], json!({ "name": "Pedro" })).await;
+    assert_eq!((&player["name"], &player["player_id"]), (&json!("Pedro"), &me["id"]), "no username yet");
+    let username = json!({ "username": name });
+    assert_eq!(ana.send(&app, Method::PUT, "/api/auth/username", &[], username).await.0, 200);
+
+    // Next time, on another device, it is the same account.
+    let mut laptop = Browser::new();
+    laptop.send(&app, get.clone(), login, &[], Value::Null).await;
+    let back = come_back(&laptop, &who);
+    laptop.send(&app, get.clone(), &back, &[], Value::Null).await;
+    assert_eq!(laptop.location, "/profile#status=logged_in");
+    let (_, player) = laptop.send(&app, post.clone(), "/api/session", &[], json!({})).await;
+    assert_eq!((&player["name"], &player["player_id"]), (&json!(name), &me["id"]));
+
+    // Bob has a password. Google with his email doesn't open his account until he connects it.
+    let bob_name = unique("bob");
+    let bob_name = &bob_name[..16];
+    let mut bob = Browser::new();
+    bob.send(&app, post.clone(), "/api/auth/register", &[], registration(bob_name)).await;
+    let bobs_google = format!("{bob_name}:{bob_name}@example.com");
+    let mut stranger = Browser::new();
+    stranger.send(&app, get.clone(), login, &[], Value::Null).await;
+    let back = come_back(&stranger, &bobs_google);
+    stranger.send(&app, get.clone(), &back, &[], Value::Null).await;
+    assert_eq!(stranger.location, "/profile#status=error&code=account_exists");
+    assert!(stranger.cookie.is_none());
+
+    let connect = "/api/auth/providers/google/connect";
+    assert_eq!(bob.send(&app, post.clone(), connect, &[], json!({ "password": "wrong password" })).await.0, 403);
+    let (_, answer) = bob.send(&app, post.clone(), connect, &[], json!({ "password": PASSWORD })).await;
+    bob.location = answer["url"].as_str().unwrap().into();
+    let back = come_back(&bob, &bobs_google);
+    bob.send(&app, get.clone(), &back, &[], Value::Null).await;
+    assert_eq!(bob.location, "/profile#status=connected");
+    stranger.send(&app, get.clone(), login, &[], Value::Null).await;
+    let back = come_back(&stranger, &bobs_google);
+    stranger.send(&app, get, &back, &[], Value::Null).await;
+    assert_eq!(stranger.location, "/profile#status=logged_in");
+
+    // Without a password, whoever just logged in can delete their account.
+    assert_eq!(ana.send(&app, post, "/api/auth/delete", &[], json!({})).await.0, 204);
 }
 
 /// The limits count players, not what a caller claims in `X-Forwarded-For`.
