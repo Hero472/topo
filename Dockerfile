@@ -34,6 +34,8 @@ RUN cargo build --release --locked --bin topo
 # 4. Remove dummy files and copy the actual source code
 RUN rm -rf src
 COPY src ./src
+# Built into the program, which brings the database up to date when it starts
+COPY migrations ./migrations
 
 # 5. Touch the source files to ensure Cargo rebuilds your actual code
 RUN touch src/main.rs src/lib.rs

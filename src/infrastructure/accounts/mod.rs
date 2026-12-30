@@ -1,8 +1,11 @@
 //! Accounts: where `smith-auth` keeps its users and logins, in our own Postgres tables.
-//!
-//! Behind the `accounts` feature, which is off: the server doesn't use this yet.
+//! Guests don't have any of it, and play the same when there is no database.
 
+pub mod http;
+pub mod service;
 mod sessions;
+#[cfg(test)]
+mod http_tests;
 #[cfg(test)]
 mod tests;
 mod users;
@@ -31,17 +34,21 @@ pub struct AccountStore {
 }
 
 impl AccountStore {
-    /// Connects, and brings the tables up to date. `url` must be Neon's direct address:
-    /// the pooled one breaks the lock that keeps two servers from migrating at once.
-    pub async fn connect(url: &str) -> Result<Self, sqlx::Error> {
+    /// Connects when it is first needed, so the server starts without the database too.
+    /// `url` must be Neon's direct address: the pooled one breaks the lock that keeps two
+    /// servers from migrating at once.
+    pub fn open(url: &str) -> Result<Self, sqlx::Error> {
         let pool = PgPoolOptions::new()
             .max_connections(MAX_CONNECTIONS)
             .idle_timeout(IDLE_TIMEOUT)
             .acquire_timeout(ACQUIRE_TIMEOUT)
-            .connect(url)
-            .await?;
-        MIGRATIONS.run(&pool).await?;
+            .connect_lazy(url)?;
         Ok(Self { pool })
+    }
+
+    /// Creates the tables, or brings them up to date.
+    pub async fn migrate(&self) -> Result<(), sqlx::Error> {
+        Ok(MIGRATIONS.run(&self.pool).await?)
     }
 }
 

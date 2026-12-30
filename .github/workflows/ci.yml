@@ -37,8 +37,8 @@ jobs:
       - run: cargo test
       # `cargo test` regenerates the TypeScript bindings; they must match what is committed.
       - run: git diff --exit-code -- bindings
-      # The accounts are not in the server yet, so `cargo test` leaves them out.
-      - run: "cargo test --features accounts --lib accounts:: -- --include-ignored"
+      # These need the database above, so `cargo test` leaves them out.
+      - run: "cargo test --lib accounts:: -- --include-ignored"
         env:
           TEST_DATABASE_URL: postgres://postgres:test@localhost:5432/postgres
       # Reports lints without failing yet; becomes `-- -D warnings` once the existing ones are fixed.

@@ -3,7 +3,7 @@
 //! ```text
 //! docker run --rm -d -p 55432:5432 -e POSTGRES_PASSWORD=test postgres:17-alpine
 //! TEST_DATABASE_URL=postgres://postgres:test@localhost:55432/postgres \
-//!     cargo test --features accounts accounts:: -- --include-ignored
+//!     cargo test --lib accounts:: -- --include-ignored
 //! ```
 
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -20,14 +20,16 @@ const HOUR: Duration = Duration::from_secs(60 * 60);
 const PASSWORD: &str = "correct horse";
 
 /// The test database. Never `DATABASE_URL`, and only on this computer: that one may be the real one.
-async fn store() -> AccountStore {
+pub async fn store() -> AccountStore {
     let url = std::env::var("TEST_DATABASE_URL").expect("TEST_DATABASE_URL, see the top of this file");
     assert!(url.contains("@localhost:"), "tests only run on a local database");
-    AccountStore::connect(&url).await.unwrap()
+    let store = AccountStore::open(&url).unwrap();
+    store.migrate().await.unwrap();
+    store
 }
 
 /// A name no other test uses: they share the database.
-fn unique(prefix: &str) -> String {
+pub fn unique(prefix: &str) -> String {
     format!("{prefix}-{}", &Uuid::new_v4().simple().to_string()[..12])
 }
 
