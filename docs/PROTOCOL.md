@@ -78,6 +78,12 @@ POST /api/auth/logout-everywhere
 PUT  /api/auth/username            { username }
 PUT  /api/auth/password            { current_password, new_password }
 POST /api/auth/delete              { password }                  → 204, for good
+
+POST /api/auth/verify/code         { code }                      the six digits in the email
+POST /api/auth/verify              { token, password }           from the link in the email
+POST /api/auth/verify/resend
+POST /api/auth/password/forgot     { email }                     always 204
+POST /api/auth/password/reset      { token, new_password }       then log in
 ```
 
 - **Get a new session after every login and logout.** `POST /api/session` looks at the login
@@ -85,6 +91,10 @@ POST /api/auth/delete              { password }                  → 204, for go
   device, and `name` in the request is ignored unless the account has none. Tokens from before
   a login stay a guest's. Logging out, or a new password, ends the account's tokens (401, or
   close 4001): get a new session, as after a restart. A game that is open goes on.
+- The links in emails open `/verify-email?token=…` and `/reset-password?token=…` on the site.
+- Playing doesn't need a verified email. Changing the username or the password does (403,
+  `email_not_verified`); `next_step` of the user says so beforehand.
+- The routes for emails are 404 while the server has no email service.
 - A username has 3–20 letters, digits or `. _ - +`, in lowercase, and nobody else has it.
   `PUT /api/session/name` gives an account another name to play under, which it keeps; several
   players can have the same.

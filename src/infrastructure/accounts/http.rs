@@ -113,7 +113,7 @@ mod tests {
     async fn without_a_database_guests_still_play() {
         // Nothing listens there, as when Neon is down.
         let down = AccountStore::open("postgres://nobody@localhost:1/none").unwrap();
-        let down = AccountService::new(down, &AllowedOrigins::from_env(), Default::default());
+        let down = AccountService::new(down, &AllowedOrigins::from_env(), Default::default(), Default::default());
         for accounts in [None, Some(down)] {
             let state = AppState { accounts, ..AppState::for_tests(KeyedLimiter::new(1.0, 10.0)) };
             let state = web::Data::new(state);

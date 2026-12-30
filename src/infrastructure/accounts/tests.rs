@@ -10,7 +10,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use futures_util::future::join_all;
 use smith_auth::{
-    Accounts, AuthError, NewUser, Registration, Session, SessionStore, StoreError, UserChange, UserRecord, UserStore,
+    Accounts, AuthError, NewUser, Purpose, Registration, Session, SessionStore, StoreError, UserChange, UserRecord, UserStore,
+    Verification, VerificationStore,
 };
 use uuid::Uuid;
 
@@ -72,7 +73,7 @@ async fn users_are_found_by_id_name_and_email() {
     for found in [
         store.find_by_id(&ana.id).await,
         store.find_by_username(&name).await,
-        store.find_by_email(&format!("{name}@example.com")).await,
+        UserStore::find_by_email(&store, &format!("{name}@example.com")).await,
     ] {
         let found = found.unwrap().unwrap();
         assert_eq!((&found.id, &found.username, &*found.role), (&ana.id, &Some(name.clone()), "user"));
@@ -82,7 +83,7 @@ async fn users_are_found_by_id_name_and_email() {
     for nobody in ["", "nobody", "' OR '1'='1", "ñandú 🦀"] {
         assert!(store.find_by_id(nobody).await.unwrap().is_none());
         assert!(store.find_by_username(nobody).await.unwrap().is_none());
-        assert!(store.find_by_email(nobody).await.unwrap().is_none());
+        assert!(UserStore::find_by_email(&store, nobody).await.unwrap().is_none());
     }
 }
 
@@ -188,7 +189,7 @@ async fn logins_can_be_renewed_and_ended() {
     assert!(store.find(&phone.id).await.unwrap().is_none());
     assert!(store.find(&laptop.id).await.unwrap().is_some());
 
-    store.delete_for_user(&ana.id).await.unwrap();
+    SessionStore::delete_for_user(&store, &ana.id).await.unwrap();
     assert!(store.find(&laptop.id).await.unwrap().is_none());
     assert!(store.find(&bobs.id).await.unwrap().is_some());
 
@@ -210,6 +211,46 @@ async fn an_expired_login_is_not_renewed_and_is_deleted_by_the_next_one() {
     SessionStore::create(&store, new.clone()).await.unwrap();
     assert!(store.find(&old.id).await.unwrap().is_none());
     assert!(store.find(&new.id).await.unwrap().is_some());
+}
+
+#[tokio::test]
+#[ignore = "needs Postgres"]
+async fn a_link_works_once_and_a_code_has_few_guesses() {
+    let store = store().await;
+    let ana = UserStore::create(&store, new_user(&unique("ana"))).await.unwrap();
+    let email = ana.email.clone().unwrap();
+    let token = |purpose, code: Option<&str>, expires_at| Verification {
+        user_id: ana.id.clone(),
+        purpose,
+        email: email.clone(),
+        token_hash: unique("token"),
+        code_hash: code.map(String::from),
+        code_attempts: 0,
+        sent_at: now(),
+        expires_at,
+    };
+    let verify = token(Purpose::VerifyEmail, Some("code"), now() + HOUR);
+    let reset = token(Purpose::ResetPassword, None, now() + HOUR);
+    for new in [&verify, &reset] {
+        VerificationStore::create(&store, new.clone()).await.unwrap();
+        let found = store.find_by_token(&new.token_hash).await.unwrap().unwrap();
+        assert_eq!((&found.user_id, found.purpose, &found.code_hash), (&new.user_id, new.purpose, &new.code_hash));
+        assert_eq!((found.sent_at, found.expires_at, found.email), (new.sent_at, new.expires_at, email.clone()));
+        let sent = VerificationStore::find_by_email(&store, &email, new.purpose).await.unwrap();
+        assert_eq!(sent.iter().map(|sent| &sent.token_hash).collect::<Vec<_>>(), [&new.token_hash]);
+    }
+
+    let guesses = join_all((0..10).map(|_| store.count_attempt(&verify.token_hash, 5))).await;
+    assert_eq!(guesses.into_iter().filter(|counted| *counted.as_ref().unwrap()).count(), 5);
+    let clicks = join_all((0..10).map(|_| store.take(&reset.token_hash))).await;
+    assert_eq!(clicks.into_iter().filter(|taken| *taken.as_ref().unwrap()).count(), 1);
+
+    let old = token(Purpose::Invitation, None, now() - HOUR);
+    VerificationStore::create(&store, old.clone()).await.unwrap();
+    VerificationStore::create(&store, token(Purpose::ResetPassword, None, now() + HOUR)).await.unwrap();
+    assert!(store.find_by_token(&old.token_hash).await.unwrap().is_none(), "the next one deletes it");
+    VerificationStore::delete_for_user(&store, &ana.id).await.unwrap();
+    assert!(store.find_by_token(&verify.token_hash).await.unwrap().is_none());
 }
 
 /// `smith-auth` itself on our tables, from registering to deleting the account.

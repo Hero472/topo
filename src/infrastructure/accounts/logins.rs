@@ -53,7 +53,7 @@ impl SessionStore for Logins {
     }
 
     async fn delete_for_user(&self, user_id: &str) -> Result<(), StoreError> {
-        let deleted = self.store.delete_for_user(user_id).await;
+        let deleted = SessionStore::delete_for_user(&self.store, user_id).await;
         if let Ok(id) = Uuid::parse_str(user_id) {
             self.forget(|players| players.forget_account(PlayerId(id)));
         }
