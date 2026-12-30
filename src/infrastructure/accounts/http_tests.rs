@@ -5,9 +5,11 @@ use actix_web::dev::{Service, ServiceResponse};
 use actix_web::http::Method;
 use actix_web::{App, Error, test, web};
 use serde_json::{Value, json};
+use smith_auth::{AppMailer, MemoryEmails, Theme};
 
 use super::http::account_routes;
 use super::service::AccountService;
+use super::settings::Extras;
 use super::tests::{store, unique};
 use crate::app_state::AppState;
 use crate::infrastructure::http::routes::routes;
@@ -30,8 +32,12 @@ macro_rules! server {
 }
 
 async fn state() -> web::Data<AppState> {
+    state_with(Extras::default()).await
+}
+
+async fn state_with(extras: Extras) -> web::Data<AppState> {
     let state = AppState::for_tests(KeyedLimiter::new(1.0, 50.0));
-    let accounts = AccountService::new(store().await, &AllowedOrigins::from_env(), state.sessions.clone());
+    let accounts = AccountService::new(store().await, &AllowedOrigins::from_env(), state.sessions.clone(), extras);
     accounts.prepare().await;
     web::Data::new(AppState { accounts: Some(accounts), ..state })
 }
@@ -191,6 +197,60 @@ async fn whoever_is_logged_in_plays_as_their_account_until_they_log_out() {
     assert!(!works(&before));
     let (_, now) = phone.send(&app, post, session, &[], json!({})).await;
     assert_eq!((&now["player_id"], works(&now)), (&id, true), "still logged in here");
+}
+
+/// What the last email to someone has after `before`, up to a character that ends it.
+async fn in_last_email(inbox: &MemoryEmails, count: usize, before: &str, length: usize) -> String {
+    let sent = inbox.wait_for(count).await;
+    let text = &sent.last().unwrap().email.text;
+    let start = text.find(before).unwrap_or_else(|| panic!("no {before} in {text}")) + before.len();
+    text[start..].trim_start().chars().take(length).collect()
+}
+
+#[actix_web::test]
+#[ignore = "needs Postgres"]
+async fn emails_are_verified_and_a_forgotten_password_is_reset_once() {
+    let inbox = MemoryEmails::default();
+    let mailer = AppMailer::new(Theme::new("Topo"), "https://playtopo.cl", inbox.clone()).unwrap();
+    let state = state_with(Extras { mailer: Some(mailer), ..Default::default() }).await;
+    let app = server!(state);
+    let mut ana = Browser::new();
+    let name = unique("ana");
+    let name = &name[..16];
+    let post = Method::POST;
+
+    let (_, body) = ana.send(&app, post.clone(), "/api/auth/register", &[], registration(name)).await;
+    assert_eq!(body["user"]["next_step"], "email_not_verified");
+    let (_, player) = ana.send(&app, post.clone(), "/api/session", &[], json!({})).await;
+    assert_eq!(player["account"], true, "playing doesn't need it");
+    let rename = json!({ "username": format!("{name}-2") });
+    assert_eq!(ana.send(&app, Method::PUT, "/api/auth/username", &[], rename.clone()).await.0, 403);
+
+    let code = in_last_email(&inbox, 1, "code:", 6).await;
+    let wrong = if code == "000000" { "111111" } else { "000000" };
+    assert_eq!(ana.send(&app, post.clone(), "/api/auth/verify/code", &[], json!({ "code": wrong })).await.0, 400);
+    let verified = ana.send(&app, post.clone(), "/api/auth/verify/code", &[], json!({ "code": code })).await;
+    assert_eq!(verified.0, 204, "{}", verified.1);
+    assert_eq!(ana.send(&app, Method::PUT, "/api/auth/username", &[], rename).await.0, 200);
+
+    // Forgotten: the same answer whether or not there is an account.
+    let mut lost = Browser::new();
+    let forgot = "/api/auth/password/forgot";
+    for email in [format!("nobody-{name}@example.com"), format!("{name}@example.com")] {
+        assert_eq!(lost.send(&app, post.clone(), forgot, &[], json!({ "email": email })).await.0, 204);
+    }
+    let token = in_last_email(&inbox, 2, "https://playtopo.cl/reset-password?token=", 64).await;
+    let reset = json!({ "token": token, "new_password": "battery staple" });
+    let reset = async || Browser::new().send(&app, Method::POST, "/api/auth/password/reset", &[], reset.clone()).await.0;
+    let (first, second) = futures_util::join!(reset(), reset());
+    assert_eq!([first, second].iter().filter(|status| **status == 204).count(), 1, "twice at once: {first} {second}");
+    assert_eq!(reset().await, 400, "and never again");
+
+    assert_eq!(ana.send(&app, Method::GET, "/api/auth/me", &[], Value::Null).await.0, 401, "logged out everywhere");
+    let login = json!({ "login": format!("{name}@example.com"), "password": "battery staple" });
+    assert_eq!(lost.send(&app, post, "/api/auth/login", &[], login).await.0, 200);
+    let to: Vec<_> = inbox.sent().into_iter().map(|email| email.to).collect();
+    assert!(to.iter().all(|to| *to == format!("{name}@example.com")), "{to:?}");
 }
 
 /// The limits count players, not what a caller claims in `X-Forwarded-For`.

@@ -1,9 +1,11 @@
 //! Accounts: where `smith-auth` keeps its users and logins, in our own Postgres tables.
 //! Guests don't have any of it, and play the same when there is no database.
 
+mod email_tokens;
 pub mod http;
 pub mod service;
 mod sessions;
+pub mod settings;
 #[cfg(test)]
 mod http_tests;
 mod logins;
@@ -28,7 +30,7 @@ const IDLE_TIMEOUT: Duration = Duration::from_secs(60);
 /// How long a request waits for a connection. Waking Neon up takes about a second.
 const ACQUIRE_TIMEOUT: Duration = Duration::from_secs(5);
 
-/// The `users` and `sessions` tables, for `smith_auth::Accounts`. Clones share their connections.
+/// The tables of accounts, for `smith_auth::Accounts`. Clones share their connections.
 #[derive(Clone)]
 pub struct AccountStore {
     pool: PgPool,

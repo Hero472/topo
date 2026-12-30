@@ -10,6 +10,7 @@ use uuid::Uuid;
 
 use super::AccountStore;
 use super::logins::Logins;
+use super::settings::Extras;
 use crate::core::player::PlayerId;
 use crate::infrastructure::limits::allowed_origins::AllowedOrigins;
 use crate::infrastructure::stores::session_store::SessionStore;
@@ -56,7 +57,7 @@ impl AccountService {
             return None;
         };
         match AccountStore::open(&url) {
-            Ok(store) => Some(Self::new(store, allowed_origins, players)),
+            Ok(store) => Some(Self::new(store, allowed_origins, players, Extras::from_env())),
             Err(error) => {
                 log::error!("there are no accounts, DATABASE_URL is wrong: {error}");
                 None
@@ -65,13 +66,23 @@ impl AccountService {
     }
 
     /// `players` are the sessions to play with, which end together with the logins.
-    pub fn new(store: AccountStore, allowed_origins: &AllowedOrigins, players: Arc<Mutex<SessionStore>>) -> Self {
+    pub fn new(
+        store: AccountStore,
+        allowed_origins: &AllowedOrigins,
+        players: Arc<Mutex<SessionStore>>,
+        extras: Extras,
+    ) -> Self {
         let config = AccountsConfig {
             max_username_length: MAX_USERNAME,
             reserved_usernames: RESERVED.to_vec(),
+            // This is a card game, not a bank.
+            login_emails: false,
             ..Default::default()
         };
-        let accounts = Accounts::with_config(store.clone(), Logins::new(store.clone(), players), config);
+        let mut accounts = Accounts::with_config(store.clone(), Logins::new(store.clone(), players), config);
+        if let Some(mailer) = extras.mailer {
+            accounts = accounts.with_email(store.clone(), mailer);
+        }
         // Browsers only send a secure cookie over HTTPS, which `cargo run` doesn't have.
         let cookie = SessionConfig {
             cookie_name: LOGIN_COOKIE.into(),
