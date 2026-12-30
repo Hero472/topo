@@ -6,6 +6,7 @@ pub mod service;
 mod sessions;
 #[cfg(test)]
 mod http_tests;
+mod logins;
 #[cfg(test)]
 mod tests;
 mod users;
