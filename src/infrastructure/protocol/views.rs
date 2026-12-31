@@ -219,12 +219,7 @@ mod tests {
     use serde_json::json;
 
     use super::*;
-    use crate::core::game::{
-        actions::Action,
-        card::Suit,
-        dealer::CardDealer,
-        state::{Seconds, state_types::Seed},
-    };
+    use crate::core::game::{actions::Action, card::Suit, dealer::CardDealer, state::state_types::Seed};
     use crate::core::game_index::HandIdx;
 
     const TURN: TurnView = TurnView { seat: PlayerIdx(0), number: 1, ends_at: 1_000 };
@@ -254,7 +249,7 @@ mod tests {
                 vec![card(DeckColor::Red, 1), card(DeckColor::Blue, 2), card(DeckColor::Red, 3)],
             ),
         ];
-        GameState::test_new(boards, PlayerIdx(0), dealer, Seconds(30))
+        GameState::test_new(boards, PlayerIdx(0), dealer)
     }
 
     fn hands(view: &GameView) -> Vec<Vec<CardView>> {
@@ -304,7 +299,7 @@ mod tests {
         let hand = [run.clone(), vec![card(DeckColor::Red, 13)]].concat();
         let boards =
             vec![board(0, hand, vec![card(DeckColor::Red, 1)]), board(1, vec![], vec![card(DeckColor::Red, 2)])];
-        let mut game = GameState::test_new(boards, PlayerIdx(0), dealer, Seconds(30));
+        let mut game = GameState::test_new(boards, PlayerIdx(0), dealer);
         let first = HandIdx(0);
 
         game.apply_move(PlayerIdx(0), Action::Draw).unwrap();

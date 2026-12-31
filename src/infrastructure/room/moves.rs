@@ -98,11 +98,7 @@ pub fn moves(game: &GameState, seat: PlayerIdx, action: &Action, result: &MoveRe
 mod tests {
     use super::*;
     use crate::core::game::{
-        board::PlayerBoard,
-        card::Suit,
-        dealer::CardDealer,
-        deck::DeckColor,
-        state::{Seconds, state_types::Seed},
+        board::PlayerBoard, card::Suit, dealer::CardDealer, deck::DeckColor, state::state_types::Seed,
     };
     use crate::core::game_index::{HandIdx, ScaleIdx, StackIdx};
 
@@ -119,7 +115,7 @@ mod tests {
         let mut board = PlayerBoard::new(PlayerIdx(0), "A".into());
         board.hand = hand;
         board.side[1].extend(side_top);
-        GameState::test_new(vec![board], PlayerIdx(0), CardDealer::new(Seed(0)), Seconds(30))
+        GameState::test_new(vec![board], PlayerIdx(0), CardDealer::new(Seed(0)))
     }
 
     fn result(success: MoveSuccess, drawn: Option<Vec<Card>>) -> MoveResult {

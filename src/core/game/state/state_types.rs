@@ -10,12 +10,6 @@ impl Seconds {
     }
 }
 
-impl From<u64> for Seconds {
-    fn from(value: u64) -> Self {
-        Self(value)
-    }
-}
-
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 pub struct Seed(pub u64);
 
