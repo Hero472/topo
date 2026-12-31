@@ -128,7 +128,8 @@ impl SessionStore {
         Ok(player_id)
     }
 
-    pub fn len(&self) -> usize {
+    /// How many sessions there are.
+    pub fn count(&self) -> usize {
         self.sessions.len()
     }
 

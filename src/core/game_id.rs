@@ -6,7 +6,8 @@ use uuid::Uuid;
 pub struct GameId(pub String);
 
 impl GameId {
-    pub fn new() -> Self {
+    /// An id no other game has.
+    pub fn random() -> Self {
         Self(Uuid::new_v4().to_string())
     }
 

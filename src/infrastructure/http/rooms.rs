@@ -47,7 +47,7 @@ pub async fn create_game(
     };
     match open_room(&state, creator, state.client_ip(&req), settings) {
         Ok(created) => HttpResponse::Ok().json(created),
-        Err(refused) => refused,
+        Err(refused) => refused.response(),
     }
 }
 
@@ -89,7 +89,7 @@ pub async fn quick_match(
     }
     match open_room(&state, player, state.client_ip(&req), settings) {
         Ok(created) => HttpResponse::Ok().json(QuickMatchResponse { invite_code: created.invite_code, created: true }),
-        Err(refused) => refused,
+        Err(refused) => refused.response(),
     }
 }
 
@@ -109,26 +109,43 @@ async fn own_waiting_room(state: &AppState, player: PlayerId, settings: &RoomSet
     None
 }
 
+/// Why a room was not opened.
+#[derive(Debug, Clone, Copy)]
+enum RoomRefused {
+    ServerFull,
+    TooManyOwn,
+    TooManyFromNetwork,
+}
+
+impl RoomRefused {
+    fn response(self) -> HttpResponse {
+        let (mut response, error) = match self {
+            Self::ServerFull => (HttpResponse::ServiceUnavailable(), "Server busy, try again later"),
+            Self::TooManyOwn => (HttpResponse::TooManyRequests(), "You already have too many open games"),
+            Self::TooManyFromNetwork => {
+                (HttpResponse::TooManyRequests(), "Too many open games from your network, try again later")
+            }
+        };
+        response.json(serde_json::json!({ "error": error }))
+    }
+}
+
 /// Starts a room for `creator`, calling from `ip`, within the server's room limits.
-fn open_room(state: &AppState, creator: PlayerId, ip: Option<IpAddr>, settings: RoomSettings) -> Result<CreateGameResponse, HttpResponse> {
-    let game_id = GameId::new();
+fn open_room(state: &AppState, creator: PlayerId, ip: Option<IpAddr>, settings: RoomSettings) -> Result<CreateGameResponse, RoomRefused> {
+    let game_id = GameId::random();
 
     {
         // Checked and inserted under one lock, so two requests can't both take the last place.
         let mut rooms = state.rooms.lock().unwrap();
         if rooms.len() >= MAX_ROOMS {
             log::error!("the server is full: {MAX_ROOMS} rooms open");
-            return Err(HttpResponse::ServiceUnavailable().json(serde_json::json!({ "error": "Server busy, try again later" })));
+            return Err(RoomRefused::ServerFull);
         }
         if rooms.values().filter(|room| room.creator == Some(creator)).count() >= MAX_ROOMS_PER_CREATOR {
-            return Err(HttpResponse::TooManyRequests().json(serde_json::json!({
-                "error": "You already have too many open games"
-            })));
+            return Err(RoomRefused::TooManyOwn);
         }
         if ip.is_some() && rooms.values().filter(|room| room.creator_ip == ip).count() >= MAX_ROOMS_PER_IP {
-            return Err(HttpResponse::TooManyRequests().json(serde_json::json!({
-                "error": "Too many open games from your network, try again later"
-            })));
+            return Err(RoomRefused::TooManyFromNetwork);
         }
         log::info!(
             "room={} created player={creator} visibility={:?} turn_seconds={} rooms={}",
@@ -257,7 +274,7 @@ mod tests {
 
         // A new player for every room, as someone filling the server would do.
         assert!((0..MAX_ROOMS_PER_IP).all(|n| open(n, ip).is_ok()));
-        assert_eq!(open(1000, ip).err().unwrap().status().as_u16(), 429);
+        assert_eq!(open(1000, ip).err().unwrap().response().status().as_u16(), 429);
         assert!(open(1000, other).is_ok(), "other IPs are not affected");
     }
 

@@ -66,7 +66,7 @@ impl CardDealer {
             self.recycle_count += 1;
 
             let mut recycled = Deck {
-                cards: self.discard_pile.drain(..).collect(),
+                cards: std::mem::take(&mut self.discard_pile),
             };
             recycled.shuffle_with_seed(shuffle_seed);
             self.draw_pile.add_bottom(recycled.cards);
