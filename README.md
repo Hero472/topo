@@ -116,6 +116,7 @@ src/
 ├── bin/arena.rs        `cargo arena`: plays two bots against each other
 ├── bin/play.rs         `cargo play`: you against a bot, or watch two
 ├── bin/train.rs        `cargo train`: a bot learns by playing itself
+├── bin/ladder.rs       `cargo ladder`: puts a trained bot on the site
 ├── app_state.rs        what all requests share: rooms, sessions, limits
 ├── core/               the rules of the game; knows nothing about the network
 │   └── game/           cards, deck, board, scales, actions, state
@@ -129,6 +130,7 @@ src/
 │   ├── eval/           scores positions for bots that look ahead
 │   ├── train.rs        how a formula learns from its games
 │   ├── model.rs        saving and loading trained bots
+│   ├── lab.rs          what the tools in bin/ share
 │   ├── models/         the trained bots, made by `cargo train`
 │   └── bots/           one file per bot
 └── infrastructure/     everything around the rules
