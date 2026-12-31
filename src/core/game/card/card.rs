@@ -99,12 +99,10 @@ mod tests {
     }
 
     #[test]
-    fn test_copy_clone() {
+    fn test_copy() {
         let original = sample_card();
-        let copied = original;         // Copy because Card is Copy
-        let cloned = original.clone(); // Clone also works
+        let copied = original; // `original` can still be used: Card is Copy
         assert_eq!(original, copied);
-        assert_eq!(original, cloned);
     }
 
     #[test]

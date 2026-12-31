@@ -25,7 +25,9 @@ pub struct Health {
 impl Health {
     /// `None` if a crash left shared state unusable: every request would fail from then on.
     pub fn of(state: &AppState) -> Option<Self> {
-        let usable = !state.invite_codes.is_poisoned() && !state.sessions.is_poisoned();
+        if state.invite_codes.is_poisoned() || state.sessions.is_poisoned() {
+            return None;
+        }
         Some(Self {
             status: "ok",
             version: VERSION,
@@ -33,7 +35,6 @@ impl Health {
             rooms: state.rooms.lock().ok()?.values().filter(|room| room.listed.is_public()).count(),
             connections: state.open_sockets.count(),
         })
-        .filter(|_| usable)
     }
 }
 

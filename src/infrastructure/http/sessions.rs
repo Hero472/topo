@@ -49,7 +49,7 @@ pub async fn create_session(req: HttpRequest, state: web::Data<AppState>, body: 
         _ => None,
     };
     let mut sessions = state.sessions.lock().unwrap();
-    if sessions.len() >= MAX_SESSIONS {
+    if sessions.count() >= MAX_SESSIONS {
         log::error!("the server is full: {MAX_SESSIONS} sessions");
         return HttpResponse::ServiceUnavailable().json(serde_json::json!({ "error": "Server busy, try again later" }));
     }

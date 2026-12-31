@@ -37,12 +37,7 @@ impl Scale {
 
         if card.value == 13 {
             // King is a wildcard, but cannot be placed directly on another King
-            if let Some(top) = self.cards.last() {
-                if top.value == 13 {
-                    return false;
-                }
-            }
-            return true;
+            return self.cards.last().is_none_or(|top| top.value != 13);
         }
 
         card.value == expected

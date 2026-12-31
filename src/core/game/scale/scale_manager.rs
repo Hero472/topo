@@ -5,16 +5,14 @@ use crate::core::game_index::ScaleIdx;
 
 const MAX_SCALES: usize = 8;
 
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub struct ScaleManager {
     pub scales: [Option<Scale>; MAX_SCALES],
 }
 
 impl ScaleManager {
     pub fn new() -> Self {
-        Self {
-            scales: Default::default(),
-        }
+        Self::default()
     }
 
     pub fn can_place_on_scale(&self, scale_id: ScaleIdx, card: &Card) -> bool {

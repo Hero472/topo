@@ -76,8 +76,8 @@ mod tests {
             counts[card.value as usize] += 1;
         }
 
-        for value in 1..=13 {
-            assert_eq!(counts[value], 8, "Value {} should appear 8 times", value);
+        for (value, count) in counts.iter().enumerate().skip(1) {
+            assert_eq!(*count, 8, "Value {} should appear 8 times", value);
         }
     }
 

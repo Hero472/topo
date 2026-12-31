@@ -89,7 +89,6 @@ impl PlayerBoard {
 }
 
 #[cfg(test)]
-
 mod tests {
     use super::*;
     use crate::core::game::{card::{Card, Suit}, deck::DeckColor};

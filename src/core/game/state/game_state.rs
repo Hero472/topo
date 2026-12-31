@@ -159,7 +159,7 @@ impl GameState {
             self.hand_count,
         );
         for (board, (personal, hand)) in self.players.iter_mut().zip(
-            personal_piles.into_iter().zip(hands.into_iter())
+            personal_piles.into_iter().zip(hands)
         ) {
             board.set_personal(personal);
             board.hand = hand;
@@ -398,15 +398,15 @@ impl GameState {
                 } else {
                     self.players[idx].hand.insert(hand_idx.as_usize(), card);
 
-                    return Err(MoveError::InvalidIndex {
+                    Err(MoveError::InvalidIndex {
                         kind: IndexKind::Stack,
                         card_id: Some(card.key())
-                    });
+                    })
                 }
             }
 
             Action::MovePersonalToSide { stack_idx } => {
-                if self.players[idx].personal_top().map_or(true, |c| c.value != 13) {
+                if self.players[idx].personal_top().is_none_or(|c| c.value != 13) {
                     return Err(MoveError::NotAllowed);
                 }
 
@@ -483,7 +483,7 @@ mod tests {
         for p in &gs.players {
             assert_eq!(p.personal.len(), 13);
             assert_eq!(p.hand.len(), 5);
-            assert_eq!(p.side.iter().all(|s| s.is_empty()), true);
+            assert!(p.side.iter().all(|s| s.is_empty()));
         }
         assert_eq!(gs.phase, GamePhase::Playing);
         assert_eq!(gs.turn_phase, TurnPhase::Draw);
@@ -931,7 +931,6 @@ mod tests {
         } = gs.apply_move(PlayerIdx(0), Action::Draw).unwrap();
 
         assert_eq!(res, MoveSuccess::Success);
-        assert!(drawn.as_ref().unwrap().len() >= 1);
         assert!(!drawn.as_ref().unwrap().is_empty());
 
         gs.players[0].hand = vec![Card {
