@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 use tokio::sync::mpsc;
 
-use crate::{core::{game::{actions::Action, state::state_types::Seed}, player::PlayerId}, infrastructure::{protocol::message::{ReqId, ServerMsg}, room::{chat::Reaction, listing::InvitePreview, seat::ConnId, settings::RoomSettings}}};
+use crate::{core::{game::{actions::Action, state::state_types::Seed}, player::PlayerId}, infrastructure::{protocol::message::{ReqId, ServerMsg}, room::{bot::BotAnswer, chat::Reaction, listing::InvitePreview, seat::ConnId, settings::RoomSettings}}};
 use tokio::sync::oneshot;
 
 #[cfg_attr(test, derive(ts_rs::TS), ts(export))]
@@ -85,8 +85,9 @@ pub enum RoomCommand {
         reply: oneshot::Sender<InvitePreview>,
     },
 
-    /// The bot's answer to the room's `ticket`: what it plays now. `micros` is how long it thought.
-    BotAction { ticket: u64, action: Action, micros: u64 },
+    /// The bot's answer to the room's `ticket`: what it plays now and how long it thought, or
+    /// `None` if it crashed.
+    BotAction { ticket: u64, answer: Option<BotAnswer> },
 
     // ── Game Lifecycle ──
     /// Fixes the seed of the next game (tests; later, game setup).

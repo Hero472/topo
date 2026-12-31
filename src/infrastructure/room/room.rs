@@ -29,6 +29,7 @@ use super::{
     removal,
     seat_requests,
     settings::{self, RoomSettings, Visibility},
+    thinkers::Thinkers,
     chat::{self, Chat},
 };
 use crate::utils::invite_code;
@@ -85,6 +86,8 @@ pub struct Room {
     grace_deadlines: HashMap<PlayerId, Instant>,
     /// When the room closes if it is still in this phase. None while a game runs.
     expires_at: Option<Instant>,
+    /// Where the bot waits for its turn to think.
+    pub thinkers: Thinkers,
     /// Numbers the bot's answers, so the room knows the one it waits for.
     bot_tickets: u64,
 }
@@ -95,6 +98,7 @@ impl Room {
         settings: RoomSettings,
         creator: Option<PlayerId>,
         cmd_tx: mpsc::UnboundedSender<RoomCommand>,
+        thinkers: Thinkers,
     ) -> Self {
         // A bot takes the second seat at once, and the creator gets the first.
         let seats = [None, settings.bot.map(BotChoice::seat)];
@@ -116,6 +120,7 @@ impl Room {
             cmd_tx,
             grace_deadlines: HashMap::new(),
             expires_at: Some(Instant::now() + EMPTY_TTL),
+            thinkers,
             bot_tickets: 0,
         }
     }
@@ -523,8 +528,8 @@ impl Room {
                 None
             }
             RoomCommand::Request { player_id, req_id, request } => self.request(phase, player_id, req_id, request),
-            RoomCommand::BotAction { ticket, action, micros } => match phase {
-                Phase::Playing(playing) => bot::answer(self, playing, ticket, action, micros),
+            RoomCommand::BotAction { ticket, answer } => match phase {
+                Phase::Playing(playing) => bot::answer(self, playing, ticket, answer),
                 Phase::Lobby | Phase::Countdown(_) => None, // The game ended while it thought
             },
             RoomCommand::Shutdown => None, // Handled by the actor loop

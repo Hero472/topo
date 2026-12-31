@@ -103,6 +103,7 @@ impl PlayingState {
     fn start_turn(&mut self, turn_seconds: Seconds) {
         self.turn_deadline = Instant::now() + Duration::from_secs(turn_seconds.0);
         self.turn_number += 1;
+        self.bot.new_turn();
     }
 
     /// Starts the next turn, which `game` has already moved to, and announces it.
@@ -263,7 +264,7 @@ mod tests {
     use super::*;
     use crate::core::game::{board::PlayerBoard, card::{Card, Suit}, dealer::CardDealer, deck::DeckColor};
     use crate::core::game_id::GameId;
-    use crate::infrastructure::room::settings::RoomSettings;
+    use crate::infrastructure::room::{settings::RoomSettings, thinkers::Thinkers};
 
     fn card(value: u8) -> Card {
         Card { suit: Suit::Hearts, value, deck: DeckColor::Red }
@@ -273,7 +274,7 @@ mod tests {
     /// personal pile, so it can do nothing; seat 1 holds `seat_1_hand`.
     fn stuck(seat_1_hand: Vec<Card>) -> (Room, PlayingState) {
         let (cmd_tx, _) = mpsc::unbounded_channel();
-        let room = Room::new(GameId("test".into()), RoomSettings::default(), None, cmd_tx);
+        let room = Room::new(GameId("test".into()), RoomSettings::default(), None, cmd_tx, Thinkers::default());
         let mut seat_0 = PlayerBoard::new(PlayerIdx(0), "Alice".into());
         seat_0.set_personal(vec![card(5)]);
         let mut seat_1 = PlayerBoard::new(PlayerIdx(1), "Bob".into());

@@ -82,7 +82,7 @@ mod tests {
         for (n, visibility) in [Visibility::Public, Visibility::Private, Visibility::Public].into_iter().enumerate() {
             let (closed, _) = tokio::sync::mpsc::unbounded_channel();
             let (game_id, player) = (GameId(format!("game{n}")), PlayerId(uuid::Uuid::from_u128(n as u128)));
-            let room = RoomHandle::new_arc(game_id.clone(), RoomSettings { visibility, ..RoomSettings::default() }, player, None, closed);
+            let room = RoomHandle::new_arc(game_id.clone(), RoomSettings { visibility, ..RoomSettings::default() }, player, None, state.thinkers.clone(), closed);
             sockets.push(room.attach(player, "Alice".into(), None));
             // The room answers after it has seated the player and updated its listing.
             room.preview(None, None).await.unwrap();

@@ -15,6 +15,7 @@ pub mod room;
 pub mod seat;
 pub mod seat_requests;
 pub mod settings;
+pub mod thinkers;
 
 #[cfg(test)]
 mod tests;

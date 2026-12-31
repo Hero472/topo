@@ -17,6 +17,7 @@ use crate::infrastructure::limits::rate_limit::{
 };
 use crate::infrastructure::room::handle::RoomHandle;
 use crate::infrastructure::room::registry::RoomRegistry;
+use crate::infrastructure::room::thinkers::Thinkers;
 use crate::utils::invite_code::InviteCode;
 use crate::infrastructure::stores::session_store::SessionStore;
 
@@ -35,6 +36,8 @@ pub struct AppState {
     pub connect_limiter: Arc<Mutex<KeyedLimiter<PlayerId>>>,
     /// Limits how many WebSockets each IP has open.
     pub open_sockets: OpenSockets,
+    /// Limits how many bots think at once, in all rooms together.
+    pub thinkers: Thinkers,
     /// Proves that a request comes through the site's proxy, which then says who the player is.
     pub proxy_secret: Option<ProxySecret>,
     /// `None` without a database: then everyone is a guest.
@@ -63,6 +66,7 @@ impl AppState {
             code_limiter: Arc::new(Mutex::new(KeyedLimiter::new(WRONG_CODES_PER_SECOND, WRONG_CODE_BURST))),
             connect_limiter: Arc::new(Mutex::new(KeyedLimiter::new(CONNECTS_PER_SECOND, CONNECT_BURST))),
             open_sockets: OpenSockets::default(),
+            thinkers: Thinkers::default(),
             proxy_secret: ProxySecret::from_env(),
         }
     }
@@ -113,6 +117,7 @@ impl AppState {
             code_limiter: Arc::new(Mutex::new(KeyedLimiter::new(WRONG_CODES_PER_SECOND, WRONG_CODE_BURST))),
             connect_limiter: Arc::new(Mutex::new(KeyedLimiter::new(CONNECTS_PER_SECOND, CONNECT_BURST))),
             open_sockets: OpenSockets::default(),
+            thinkers: Thinkers::default(),
             proxy_secret: None,
             accounts: None,
         }
