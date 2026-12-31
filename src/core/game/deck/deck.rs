@@ -1,7 +1,7 @@
 use rand::seq::SliceRandom;
 
 use crate::core::game::{
-    card::{Card, Suit},
+    card::{ACE, Card, KING, Suit},
     deck::DeckColor,
 };
 
@@ -16,13 +16,10 @@ impl Deck {
     }
 
     pub fn new_with_colors(colors: &[DeckColor]) -> Self {
-        let suit_count = 4;
-        let values_per_suit = 13;
-        let capacity = suit_count * values_per_suit * colors.len();
-        let mut cards = Vec::with_capacity(capacity);
+        let mut cards = vec![];
         for &color in colors {
             for suit in [Suit::Hearts, Suit::Diamonds, Suit::Clubs, Suit::Spades] {
-                for value in 1..=13 {
+                for value in ACE..=KING {
                     cards.push(Card { suit, value, deck: color });
                 }
             }

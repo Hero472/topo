@@ -5,8 +5,7 @@ use rand::{RngExt, SeedableRng, rngs::StdRng};
 use crate::ai::sim::{Game, Passed, Rules, SCALES, SIDE_STACKS, Step};
 use crate::core::game::actions::{Action, MoveSuccess};
 use crate::core::game::card::Card;
-use crate::core::game::state::{GameState, Seconds, state_types::Seed};
-use crate::core::game_id::GameId;
+use crate::core::game::state::{GameState, state_types::Seed};
 use crate::core::game_index::{HandIdx, ScaleIdx, StackIdx};
 use crate::core::player::PlayerIdx;
 
@@ -119,8 +118,7 @@ fn compare(seed: u64, rules: Rules, every_action: bool, seen: &mut Seen) {
     let prefers_scales = rng.random_range(0..4) > 0;
 
     let mut game = Game::new(seed, rules);
-    let mut engine = GameState::new(GameId("test".into()), Seed(seed), rules.personal, rules.hand, Seconds(60));
-    engine.start_game();
+    let mut engine = GameState::new(Seed(seed), rules.personal, rules.hand);
     assert_same(&game, &engine, &format!("seed {seed}, dealt"));
 
     let mut turns = 1;

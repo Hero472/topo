@@ -2,7 +2,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::core::{
     game::card::Card,
-    game_index::StackIdx,
+    game_index::{HandIdx, StackIdx},
     player::{PlayerId, PlayerIdx},
 };
 
@@ -53,6 +53,16 @@ impl PlayerBoard {
     /// Current number of cards in hand.
     pub fn hand_len(&self) -> usize {
         self.hand.len()
+    }
+
+    /// The card at this index of the hand.
+    pub fn hand_card(&self, hand_idx: HandIdx) -> Option<Card> {
+        self.hand.get(hand_idx.as_usize()).copied()
+    }
+
+    /// The top card of a side stack.
+    pub fn side_top(&self, stack_idx: StackIdx) -> Option<Card> {
+        self.side.get(stack_idx.as_usize())?.last().copied()
     }
 
     /// Removes the card at the given index from the hand.

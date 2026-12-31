@@ -15,18 +15,6 @@ impl PlayerIdx {
     }
 }
 
-impl From<PlayerIdx> for usize {
-    fn from(idx: PlayerIdx) -> usize {
-        idx.0
-    }
-}
-
-impl From<usize> for PlayerIdx {
-    fn from(n: usize) -> Self {
-        PlayerIdx(n)
-    }
-}
-
 /// The start of the id: enough to follow one player through the logs.
 impl std::fmt::Display for PlayerId {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {

@@ -36,6 +36,22 @@ pub enum MoveError {
     InvalidIndex { kind: IndexKind, card_id: Option<String> },
 }
 
+impl MoveError {
+    pub fn does_not_fit(card: &Card) -> Self {
+        Self::DoesNotFit { card_id: Some(card.key()) }
+    }
+
+    /// There is no card where the action says.
+    pub fn no_card(kind: IndexKind) -> Self {
+        Self::InvalidIndex { kind, card_id: None }
+    }
+
+    /// There is no side stack where the action wants to put `card`.
+    pub fn no_stack(card: &Card) -> Self {
+        Self::InvalidIndex { kind: IndexKind::Stack, card_id: Some(card.key()) }
+    }
+}
+
 /// Which index of an action was invalid. Serialized as "hand_idx", "stack" or "personal".
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]

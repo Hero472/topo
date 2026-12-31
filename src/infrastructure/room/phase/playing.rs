@@ -129,9 +129,7 @@ pub fn start(room: &mut Room) -> PlayingState {
     let seed = room.seed.take().unwrap_or_else(|| Seed(rand::rng().random::<u64>()));
 
     let rules = room.settings.rules;
-    let mut game =
-        GameState::new(room.game_id.clone(), seed, rules.board_size, rules.hand_size, room.settings.turn_seconds);
-    game.start_game(); // The seed picks who starts the first game
+    let mut game = GameState::new(seed, rules.board_size, rules.hand_size); // The seed picks who starts the first game
     // After that, the players take turns starting.
     if let Some(last) = room.last_starter {
         game.set_first_turn(PlayerIdx(1 - last.as_usize()));
@@ -307,7 +305,7 @@ mod tests {
         seat_1.hand = seat_1_hand;
         let mut dealer = CardDealer::new(Seed(0));
         dealer.draw_pile.cards.clear();
-        let game = GameState::test_new(vec![seat_0, seat_1], PlayerIdx(0), dealer, Seconds(60));
+        let game = GameState::test_new(vec![seat_0, seat_1], PlayerIdx(0), dealer);
         let playing = PlayingState {
             game,
             turn_deadline: Instant::now(),

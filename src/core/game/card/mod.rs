@@ -3,5 +3,5 @@
 pub mod card;
 pub mod suit;
 
-pub use card::Card;
+pub use card::{ACE, Card, KING};
 pub use suit::Suit;

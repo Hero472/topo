@@ -13,7 +13,6 @@ use crate::core::{
         deck::DeckColor,
         state::{GameState, Seconds, state_types::Seed},
     },
-    game_id::GameId,
     game_index::{HandIdx, ScaleIdx, StackIdx},
     player::{PlayerId, PlayerIdx},
 };
@@ -48,8 +47,7 @@ fn card(value: u8, suit: Suit, deck: DeckColor) -> Card {
 }
 
 fn game() -> GameState {
-    let mut game = GameState::new(GameId("example".into()), Seed(42), 13, 5, Seconds(60));
-    game.start_game();
+    let mut game = GameState::new(Seed(42), 13, 5);
     game.assign_player(ALICE, player_id(1), "Alice".into());
     game.assign_player(BOB, player_id(2), "Bob".into());
     game

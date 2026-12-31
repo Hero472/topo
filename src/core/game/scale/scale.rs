@@ -7,6 +7,9 @@ use crate::core::{
 };
 use serde::{Deserialize, Serialize};
 
+/// Cards in a complete scale, from Ace to Queen.
+const FULL: usize = 12;
+
 #[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Scale {
@@ -29,26 +32,26 @@ impl Scale {
         }
 
         if self.cards.is_empty() {
-            return card.value == 1;
+            return card.is_ace();
         }
 
         let expected = self.next_value();
 
-        if card.value == 13 {
+        if card.is_king() {
             // King is a wildcard, but cannot be placed directly on another King
-            return self.cards.last().is_none_or(|top| top.value != 13);
+            return self.cards.last().is_none_or(|top| !top.is_king());
         }
 
         card.value == expected
     }
 
     pub fn is_complete(&self) -> bool {
-        self.cards.len() == 12
+        self.cards.len() == FULL
     }
 
     pub fn push(&mut self, card: Card) -> Result<MoveSuccess, MoveError> {
         if !self.accepts(&card) {
-            return Err(MoveError::DoesNotFit { card_id: Some(card.key()) });
+            return Err(MoveError::does_not_fit(&card));
         }
 
         self.cards.push(card);
