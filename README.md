@@ -136,7 +136,7 @@ src/
 └── infrastructure/     everything around the rules
     ├── background.rs   tasks that run all the time: clean-up and the status log
     ├── http/           the list of routes, their handlers, and request logs
-    ├── ws/             the WebSocket route and the count of open sockets
+    ├── ws/             the WebSocket route, each open connection, and their count
     ├── protocol/       the messages and views sent to clients
     │   └── snapshots/  an example of every message
     ├── room/           one task per room: seats, chat, settings
