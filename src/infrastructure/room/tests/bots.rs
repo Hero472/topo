@@ -1,5 +1,6 @@
 use super::*;
-use crate::infrastructure::room::bot::{BotAnswer, BotChoice, PAUSE};
+use crate::ai::ladder::BotChoice;
+use crate::infrastructure::room::bot::{BotAnswer, PAUSE};
 
 // ── Rooms with a bot ──
 

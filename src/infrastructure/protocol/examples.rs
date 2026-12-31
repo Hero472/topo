@@ -5,6 +5,7 @@
 use serde_json::{Value, json};
 use uuid::Uuid;
 
+use crate::ai::ladder::BotChoice;
 use crate::core::{
     game::{
         actions::Action,
@@ -27,7 +28,6 @@ use crate::infrastructure::{
         },
     },
     room::{
-        bot::BotChoice,
         chat::Reaction,
         command::{LobbyAction, Request},
         result::{EndReason, GameResult, PlayerStats, Score},

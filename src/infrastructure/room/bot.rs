@@ -12,16 +12,10 @@
 use std::time::Duration;
 
 use log::{debug, error};
-use serde::{Deserialize, Serialize};
 use tokio::time::Instant;
 use uuid::Uuid;
 
-use crate::ai::{
-    Bot,
-    bots::{RulesBot, SearchBot},
-    ladder::Trained,
-    live,
-};
+use crate::ai::{ladder::BotChoice, live};
 use crate::core::game::actions::{Action, TurnPhase};
 use crate::core::player::{PlayerId, PlayerIdx};
 
@@ -38,69 +32,7 @@ use super::{
 /// How long the bot waits before each action.
 pub const PAUSE: Duration = Duration::from_millis(750);
 
-/// Which bot plays: a level of the ladder, weakest first. It is a list, not a file name, so a
-/// client can only pick what the server offers. Each name stands for a level: a stronger
-/// trained bot can take Winston's place without the name changing.
-#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum BotChoice {
-    /// Level 1: plays by a few fixed rules. Was called `rules`.
-    #[serde(alias = "rules")]
-    Rex,
-    /// Level 2: tries out what it could do this turn and keeps the best, by a hand-made
-    /// formula. Was called `search`.
-    #[serde(alias = "search")]
-    Lenora,
-    /// Level 3: searches like Lenora, judging by a trained network.
-    Joule,
-    /// Level 4: the strongest trained network.
-    Winston,
-}
-
 impl BotChoice {
-    /// Every level, weakest first.
-    pub const ALL: [BotChoice; 4] = [BotChoice::Rex, BotChoice::Lenora, BotChoice::Joule, BotChoice::Winston];
-
-    /// Its level, from 1.
-    pub fn level(self) -> u8 {
-        match self {
-            BotChoice::Rex => 1,
-            BotChoice::Lenora => 2,
-            BotChoice::Joule => 3,
-            BotChoice::Winston => 4,
-        }
-    }
-
-    /// The name in logs.
-    pub fn as_str(self) -> &'static str {
-        match self {
-            BotChoice::Rex => "rex",
-            BotChoice::Lenora => "lenora",
-            BotChoice::Joule => "joule",
-            BotChoice::Winston => "winston",
-        }
-    }
-
-    /// The name players see in its seat.
-    pub fn seat_name(self) -> &'static str {
-        match self {
-            BotChoice::Rex => "Rex",
-            BotChoice::Lenora => "Lenora",
-            BotChoice::Joule => "Joule",
-            BotChoice::Winston => "Winston",
-        }
-    }
-
-    fn make(self) -> Box<dyn Bot> {
-        match self {
-            BotChoice::Rex => Box::new(RulesBot),
-            BotChoice::Lenora => Box::new(SearchBot::default()),
-            BotChoice::Joule => trained(Trained::Joule),
-            BotChoice::Winston => trained(Trained::Winston),
-        }
-    }
-
     /// A seat for this bot, with an id of its own.
     pub fn seat(self) -> Seat {
         Seat {
@@ -111,10 +43,6 @@ impl BotChoice {
             bot: Some(self),
         }
     }
-}
-
-fn trained(level: Trained) -> Box<dyn Bot> {
-    Box::new(SearchBot::new(level.name(), level.brain()))
 }
 
 /// Where the bot is in its turn.
@@ -238,7 +166,7 @@ pub fn answer(room: &mut Room, playing: &mut PlayingState, ticket: u64, answer: 
         error!(
             "room={} bot={} crashed while thinking seed={}",
             room.game_id.short(),
-            choice.as_str(),
+            choice.name(),
             playing.game.seed().as_u64()
         );
     }

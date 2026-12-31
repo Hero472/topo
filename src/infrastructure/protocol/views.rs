@@ -3,6 +3,7 @@
 
 use serde::Serialize;
 
+use crate::ai::ladder::BotChoice;
 use crate::core::{
     game::{board::PlayerBoard, card::Card, deck::DeckColor, scale::Scale, state::GameState},
     game_index::{ScaleIdx, StackIdx},
@@ -11,7 +12,6 @@ use crate::core::{
 use crate::infrastructure::{
     clock::UnixMs,
     room::{
-        bot::BotChoice,
         result::{GameResult, Score},
         settings::RoomSettings,
     },

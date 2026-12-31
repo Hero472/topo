@@ -4,6 +4,7 @@ use std::time::Duration;
 use log::{debug, info, warn};
 use tokio::{sync::mpsc, time::Instant};
 
+use crate::ai::ladder::BotChoice;
 use crate::core::{
     game::state::state_types::Seed,
     game_id::GameId,
@@ -20,7 +21,7 @@ use crate::infrastructure::{
 };
 
 use super::{
-    bot::{self, BotChoice},
+    bot,
     chat::{self, Chat},
     command::{LobbyAction, Request, RoomCommand},
     listing,
@@ -186,7 +187,7 @@ impl Room {
             self.seats[free] = Some(choice.seat());
             self.turn_away_knockers();
         }
-        info!("room={} bot={}", self.game_id.short(), self.settings.bot.map_or("none", BotChoice::as_str));
+        info!("room={} bot={}", self.game_id.short(), self.settings.bot.map_or("none", BotChoice::name));
         self.score = Score::default();
         self.last_starter = None;
         let everyone: Vec<PlayerId> = self.conns().map(|(id, _, _)| id).collect();
