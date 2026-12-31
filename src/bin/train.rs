@@ -13,16 +13,17 @@ use std::io::Write;
 use std::path::Path;
 use std::process::ExitCode;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
 use clap::{Parser, ValueEnum};
-use indicatif::{ProgressBar, ProgressStyle};
+use indicatif::ProgressBar;
 use rayon::prelude::*;
-use topo::ai::arena::{Arena, Score, Tally, thousands};
+use topo::ai::arena::{Arena, Score, thousands};
 use topo::ai::bots::{MakeBot, RulesBot, SearchBot, built_in};
 use topo::ai::eval::{Brain, FEATURES, Formula, Network};
-use topo::ai::model::{self, Model, models_dir};
+use topo::ai::lab;
+use topo::ai::model::{self, BIGGEST_LAYER, MOST_LAYERS, Model, models_dir};
 use topo::ai::sim::Rules;
 use topo::ai::train::{ADAM_RATE, Adam, Learner, NETWORK_RATE, Settings, TEST_DEALS, add_up, learn, play_game};
 
@@ -77,7 +78,7 @@ struct Args {
     /// Games against `rules` each check, on deals never used for training. 0 skips them.
     #[arg(long, default_value_t = 400)]
     test_games: u64,
-    /// Games against `search` (Ysolde) each check, on the same deals. 0 skips them.
+    /// Games against `search` (Lenora) each check, on the same deals. 0 skips them.
     #[arg(long, default_value_t = 200)]
     search_games: u64,
     /// Threads to play on [default: all cores but one]
@@ -94,13 +95,7 @@ enum Optimizer {
 const DEFAULT_GAMES: u64 = 1_000_000;
 
 fn main() -> ExitCode {
-    match run(Args::parse()) {
-        Ok(()) => ExitCode::SUCCESS,
-        Err(error) => {
-            eprintln!("{error}");
-            ExitCode::FAILURE
-        }
-    }
+    lab::exit(run(Args::parse()))
 }
 
 fn run(args: Args) -> Result<(), String> {
@@ -161,14 +156,11 @@ fn run(args: Args) -> Result<(), String> {
         return Ok(());
     }
 
-    let threads = args
-        .threads
-        .unwrap_or_else(|| std::thread::available_parallelism().map_or(1, |n| n.get().saturating_sub(1).max(1)));
-    let pool = rayon::ThreadPoolBuilder::new().num_threads(threads).build().expect("could not start the threads");
-    let progress = progress_bar(model.games, model.target);
-    let stop = Arc::new(AtomicBool::new(false));
-    stop_on_ctrl_c(stop.clone(), progress.clone());
-    say(
+    let pool = lab::thread_pool(args.threads);
+    let threads = pool.current_num_threads();
+    let progress = lab::progress_bar(model.games, model.target);
+    let stop = lab::stop_on_ctrl_c(&progress, "finishing this batch, then saving");
+    lab::say(
         &progress,
         &format!(
             "{name} ({}, {} rate {}, λ {}): games {} to {} on {threads} threads, saved to {}",
@@ -248,10 +240,7 @@ fn starting_brain(args: &Args, dir: &Path) -> Result<(Brain, Option<String>), St
         return Ok((
             match &args.layers {
                 Some(layers) => {
-                    if layers.is_empty() || layers.iter().any(|&size| !(1..=4096).contains(&size)) || layers.len() > 16
-                    {
-                        return Err("--layers takes up to 16 sizes from 1 to 4096, such as 64,32".into());
-                    }
+                    check_layers(layers)?;
                     Brain::Network(Network::new(layers, args.seed))
                 }
                 None => Brain::Formula(Formula::default()),
@@ -263,9 +252,7 @@ fn starting_brain(args: &Args, dir: &Path) -> Result<(Brain, Option<String>), St
     let brain = Model::load(&from_path).map_err(|e| format!("can't start from {}: {e}", from_path.display()))?.brain;
     match (&args.layers, brain) {
         (Some(layers), Brain::Network(network)) if network.hidden() != *layers => {
-            if layers.iter().any(|&size| !(1..=4096).contains(&size)) || layers.len() > 16 {
-                return Err("--layers takes up to 16 sizes from 1 to 4096, such as 64,32".into());
-            }
+            check_layers(layers)?;
             let grown = network.grown(layers, args.seed).map_err(|why| format!("can't grow {from}: {why}"))?;
             let said =
                 format!("grown from {from} ({}): it plays like {from} at first", Brain::Network(network).describe());
@@ -274,6 +261,13 @@ fn starting_brain(args: &Args, dir: &Path) -> Result<(Brain, Option<String>), St
         (Some(_), Brain::Formula(_)) => Err(format!("{from} is a formula: --layers needs a network to start from")),
         (_, brain) => Ok((brain, None)),
     }
+}
+
+fn check_layers(layers: &[usize]) -> Result<(), String> {
+    if model::are_valid_layers(layers) {
+        return Ok(());
+    }
+    Err(format!("--layers takes up to {MOST_LAYERS} sizes from 1 to {BIGGEST_LAYER}, such as 64,32"))
 }
 
 /// Plays one batch of games in parallel, then learns from them.
@@ -302,17 +296,9 @@ fn against(brain: &Brain, opponent: MakeBot, games: u64) -> Option<Score> {
         rules: Rules::default(),
         max_turns: 2000,
     };
-    let tally = (TEST_DEALS..TEST_DEALS + games.div_ceil(2))
-        .into_par_iter()
-        .fold(Tally::default, |mut tally, seed| {
-            arena.play_deal(seed, &mut tally).expect("both bots only answer with legal actions");
-            tally
-        })
-        .reduce(Tally::default, |mut a, b| {
-            a.merge(b);
-            a
-        });
-    tally.score()
+    let deals = TEST_DEALS..TEST_DEALS + games.div_ceil(2);
+    let play = |seed, tally: &mut _| arena.play_deal(seed, tally).expect("both bots only answer with legal actions");
+    lab::play_deals(deals, play).score()
 }
 
 /// A formula's weights are written down too; a network has too many. The scores against
@@ -360,41 +346,4 @@ fn append(
         write!(file, ",{},{}", weights.join(","), formula.bias)?;
     }
     writeln!(file, ",{}", columns(search))
-}
-
-/// Drawn only in a terminal; elsewhere, such as in a log, it is hidden.
-fn progress_bar(done: u64, target: u64) -> ProgressBar {
-    let bar = ProgressBar::new(target);
-    let style =
-        ProgressStyle::with_template("[{bar:30}] {human_pos}/{human_len} games  {per_sec:.0}  {eta} left  {msg}")
-            .expect("the template is valid")
-            .progress_chars("█░ ");
-    bar.set_style(style);
-    bar.set_position(done);
-    bar.reset_eta();
-    bar.enable_steady_tick(Duration::from_millis(200));
-    bar
-}
-
-/// Prints above the progress bar when there is one.
-fn say(progress: &ProgressBar, text: &str) {
-    if progress.is_hidden() { eprintln!("{text}") } else { progress.println(text) }
-}
-
-/// The first Ctrl+C finishes the batch in progress and saves; a second one quits at once,
-/// keeping the last save.
-fn stop_on_ctrl_c(stop: Arc<AtomicBool>, progress: ProgressBar) {
-    std::thread::spawn(move || {
-        let runtime =
-            tokio::runtime::Builder::new_current_thread().enable_all().build().expect("could not watch for Ctrl+C");
-        runtime.block_on(async {
-            if tokio::signal::ctrl_c().await.is_ok() {
-                stop.store(true, Ordering::Relaxed);
-                say(&progress, "stopping: finishing this batch, then saving (Ctrl+C again quits at once)");
-            }
-            if tokio::signal::ctrl_c().await.is_ok() {
-                std::process::exit(130);
-            }
-        });
-    });
 }

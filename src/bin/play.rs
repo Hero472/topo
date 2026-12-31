@@ -8,8 +8,7 @@ use std::process::ExitCode;
 use std::time::Duration;
 
 use clap::Parser;
-use clap::builder::PossibleValuesParser;
-use topo::ai::bots::{all_names, by_name};
+use topo::ai::lab;
 use topo::ai::play::{Outcome, play};
 use topo::ai::sim::{Game, Rules};
 use topo::ai::terminal::{Human, Pause, ReadLine, Shown, Table};
@@ -22,7 +21,7 @@ use topo::ai::{Bot, show};
 #[derive(Parser)]
 struct Args {
     /// One bot to play against, or two to watch
-    #[arg(required = true, num_args = 1..=2, value_parser = PossibleValuesParser::new(bot_names()))]
+    #[arg(required = true, num_args = 1..=2, value_parser = lab::bot_names())]
     bots: Vec<String>,
     /// The deal [default: a new one each time]
     #[arg(long)]
@@ -52,8 +51,7 @@ fn stdin_lines() -> ReadLine {
 fn main() -> ExitCode {
     let args = Args::parse();
     let seed = args.seed.unwrap_or_else(|| u64::from(rand::random::<u32>()));
-    let make =
-        |name: &str, bot: u64| by_name(name).unwrap_or_else(|e| fail(&e))(seed.wrapping_mul(2).wrapping_add(bot));
+    let make = |name: &str, bot: u64| lab::bot(name)(seed.wrapping_mul(2).wrapping_add(bot));
     let table = Table::default();
     let mut game = Game::new(seed, Rules::default());
     let replay = format!("cargo play {} --seed {seed}", args.bots.join(" "));
@@ -134,15 +132,4 @@ fn main() -> ExitCode {
     }
     println!("{} turns. To play this deal again: {replay}", finished.turns);
     ExitCode::SUCCESS
-}
-
-/// The built-in bots and the trained ones, for clap to check and list.
-fn bot_names() -> Vec<&'static str> {
-    all_names().into_iter().map(|name| &*name.leak()).collect()
-}
-
-/// For a trained bot whose file can't be read.
-fn fail(error: &str) -> ! {
-    eprintln!("{error}");
-    std::process::exit(1)
 }

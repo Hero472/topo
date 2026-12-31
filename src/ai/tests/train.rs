@@ -253,6 +253,16 @@ fn names_are_checked() {
     }
 }
 
+#[test]
+fn a_network_has_a_few_layers_that_are_not_too_big() {
+    for good in [vec![1], vec![64, 32], vec![4096; 16]] {
+        assert!(model::are_valid_layers(&good), "{good:?}");
+    }
+    for bad in [vec![0], vec![64, 0], vec![4097], vec![1; 17]] {
+        assert!(!model::are_valid_layers(&bad), "{bad:?}");
+    }
+}
+
 /// `cargo test --release -- --ignored --nocapture training`: a short training run, then both
 /// formulas against `rules` on the test deals.
 #[test]
