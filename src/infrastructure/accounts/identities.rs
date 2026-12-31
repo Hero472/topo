@@ -96,11 +96,12 @@ impl IdentityStore for AccountStore {
 
     async fn find_for_user(&self, user_id: &str) -> Result<Vec<Identity>, StoreError> {
         let Ok(user_id) = Uuid::parse_str(user_id) else { return Ok(vec![]) };
-        let rows: Vec<IdentityRow> = sqlx::query_as("SELECT * FROM identities WHERE user_id = $1 ORDER BY connected_at")
-            .bind(user_id)
-            .fetch_all(&self.pool)
-            .await
-            .map_err(store_error)?;
+        let rows: Vec<IdentityRow> =
+            sqlx::query_as("SELECT * FROM identities WHERE user_id = $1 ORDER BY connected_at")
+                .bind(user_id)
+                .fetch_all(&self.pool)
+                .await
+                .map_err(store_error)?;
         Ok(rows.into_iter().map(Identity::from).collect())
     }
 
@@ -117,7 +118,11 @@ impl IdentityStore for AccountStore {
 
     async fn disconnect_all(&self, user_id: &str) -> Result<(), StoreError> {
         let Ok(user_id) = Uuid::parse_str(user_id) else { return Ok(()) };
-        sqlx::query("DELETE FROM identities WHERE user_id = $1").bind(user_id).execute(&self.pool).await.map_err(store_error)?;
+        sqlx::query("DELETE FROM identities WHERE user_id = $1")
+            .bind(user_id)
+            .execute(&self.pool)
+            .await
+            .map_err(store_error)?;
         Ok(())
     }
 }

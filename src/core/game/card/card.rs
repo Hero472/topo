@@ -1,5 +1,5 @@
-use serde::{Deserialize, Serialize};
 use crate::core::game::deck::DeckColor;
+use serde::{Deserialize, Serialize};
 
 use super::suit::Suit;
 
@@ -32,11 +32,7 @@ impl Card {
     }
 
     pub fn dummy_card(&self) -> Card {
-        Card {
-            suit: Suit::Diamonds,
-            value: 0,
-            deck: self.deck
-        }
+        Card { suit: Suit::Diamonds, value: 0, deck: self.deck }
     }
 
     pub fn key(&self) -> String {
@@ -51,11 +47,7 @@ mod tests {
     use serde_json;
 
     fn sample_card() -> Card {
-        Card {
-            suit: Suit::Hearts,
-            value: 1,
-            deck: DeckColor::Red,
-        }
+        Card { suit: Suit::Hearts, value: 1, deck: DeckColor::Red }
     }
 
     #[test]
@@ -66,7 +58,7 @@ mod tests {
 
     #[test]
     fn display_value_numeric() {
-        for (val, expected) in (2..=10).zip(["2","3","4","5","6","7","8","9","10"]) {
+        for (val, expected) in (2..=10).zip(["2", "3", "4", "5", "6", "7", "8", "9", "10"]) {
             let card = Card { value: val, ..sample_card() };
             assert_eq!(card.display_value(), expected, "failed for value {}", val);
         }
@@ -107,11 +99,7 @@ mod tests {
 
     #[test]
     fn test_serialization_roundtrip() {
-        let card = Card {
-            suit: Suit::Clubs,
-            value: 10,
-            deck: DeckColor::Blue,
-        };
+        let card = Card { suit: Suit::Clubs, value: 10, deck: DeckColor::Blue };
         let json = serde_json::to_string(&card).expect("serialization failed");
         let deserialized: Card = serde_json::from_str(&json).expect("deserialization failed");
         assert_eq!(card, deserialized);

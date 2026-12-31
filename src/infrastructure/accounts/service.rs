@@ -1,7 +1,7 @@
 //! `smith-auth`, set up for Topo.
 
-use std::sync::{Arc, Mutex};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use smith_auth::{Accounts, AccountsConfig, AuthRoutes, SessionConfig};
@@ -93,11 +93,8 @@ impl AccountService {
             }
         }
         // Browsers only send a secure cookie over HTTPS, which `cargo run` doesn't have.
-        let cookie = SessionConfig {
-            cookie_name: LOGIN_COOKIE.into(),
-            secure: !cfg!(debug_assertions),
-            ..Default::default()
-        };
+        let cookie =
+            SessionConfig { cookie_name: LOGIN_COOKIE.into(), secure: !cfg!(debug_assertions), ..Default::default() };
         let routes = AuthRoutes::cookies(accounts.clone(), cookie.clone())
             .allowed_origins(allowed_origins.iter())
             .after_provider(AFTER_GOOGLE)

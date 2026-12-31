@@ -2,8 +2,16 @@ use serde::{Deserialize, Serialize};
 
 use crate::core::{
     game::{
-        actions::{Action, IndexKind, MoveError, MoveSuccess, TurnPhase, move_result::MoveResult}, board::PlayerBoard, card::Card, dealer::CardDealer, scale::ScaleManager, state::{Seconds, state_types::Seed},
-    }, game_id::GameId, game_index::ScaleIdx, player::{PlayerId, PlayerIdx}
+        actions::{Action, IndexKind, MoveError, MoveSuccess, TurnPhase, move_result::MoveResult},
+        board::PlayerBoard,
+        card::Card,
+        dealer::CardDealer,
+        scale::ScaleManager,
+        state::{Seconds, state_types::Seed},
+    },
+    game_id::GameId,
+    game_index::ScaleIdx,
+    player::{PlayerId, PlayerIdx},
 };
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -30,15 +38,8 @@ pub struct GameState {
     hand_count: usize,
 }
 
-
 impl GameState {
-    pub fn new(
-        game_id: GameId,
-        seed: Seed,
-        personal_count: usize,
-        hand_count: usize,
-        turn_seconds: Seconds
-    ) -> Self {
+    pub fn new(game_id: GameId, seed: Seed, personal_count: usize, hand_count: usize, turn_seconds: Seconds) -> Self {
         let num_players = 2;
         let mut dealer = CardDealer::new(seed);
 
@@ -50,7 +51,7 @@ impl GameState {
             .enumerate()
             .map(|(i, (personal, hand))| {
                 let mut board = PlayerBoard::new(PlayerIdx(i), String::new());
-                
+
                 board.set_personal(personal);
                 board.hand = hand;
                 board
@@ -153,14 +154,9 @@ impl GameState {
     /// (Re)start the game with a fresh deck, deal, and reset scales.
     pub fn start_game(&mut self) {
         self.card_dealer = CardDealer::new(self.seed);
-        let (personal_piles, hands) = self.card_dealer.deal_initial(
-            self.players.len(),
-            self.personal_count,
-            self.hand_count,
-        );
-        for (board, (personal, hand)) in self.players.iter_mut().zip(
-            personal_piles.into_iter().zip(hands)
-        ) {
+        let (personal_piles, hands) =
+            self.card_dealer.deal_initial(self.players.len(), self.personal_count, self.hand_count);
+        for (board, (personal, hand)) in self.players.iter_mut().zip(personal_piles.into_iter().zip(hands)) {
             board.set_personal(personal);
             board.hand = hand;
             board.side = Default::default();
@@ -197,10 +193,7 @@ impl GameState {
 
     // Helper to get vector index from PlayerIdx
     fn current_vec_index_of(&self, player_idx: PlayerIdx) -> usize {
-        self.players
-            .iter()
-            .position(|p| p.player_idx == player_idx)
-            .expect("Player not found")
+        self.players.iter().position(|p| p.player_idx == player_idx).expect("Player not found")
     }
 
     // ── Core draw ─────────────────────────────────────────────
@@ -258,20 +251,11 @@ impl GameState {
     // ── Shared end of a successful play ──────────────────────
 
     /// Sends a completed scale to the discard pile and refills the hand.
-    fn finish_play(
-        &mut self,
-        player_idx: PlayerIdx,
-        success: MoveSuccess,
-        discarded: Option<Vec<Card>>,
-    ) -> MoveResult {
+    fn finish_play(&mut self, player_idx: PlayerIdx, success: MoveSuccess, discarded: Option<Vec<Card>>) -> MoveResult {
         if let Some(cards) = &discarded {
             self.card_dealer.return_to_discard(cards.iter().cloned());
         }
-        MoveResult {
-            success,
-            drawn_cards: self.refill_hand_to_five(player_idx),
-            discarded_cards: discarded,
-        }
+        MoveResult { success, drawn_cards: self.refill_hand_to_five(player_idx), discarded_cards: discarded }
     }
 
     /// Places `card` on a scale. If it does not fit, `put_back` returns it to where it came from.
@@ -293,17 +277,8 @@ impl GameState {
     }
 
     // ── Apply an action from the current player ──────────────
-    pub fn apply_move(
-        &mut self,
-        player_idx: PlayerIdx,
-        action: Action
-    ) -> Result<MoveResult, MoveError> {
-
-        let idx = self
-            .players
-            .iter()
-            .position(|p| p.player_idx == player_idx)
-            .ok_or(MoveError::NotAllowed)?;
+    pub fn apply_move(&mut self, player_idx: PlayerIdx, action: Action) -> Result<MoveResult, MoveError> {
+        let idx = self.players.iter().position(|p| p.player_idx == player_idx).ok_or(MoveError::NotAllowed)?;
 
         if self.phase != GamePhase::Playing {
             return Err(MoveError::NotAllowed);
@@ -322,15 +297,12 @@ impl GameState {
             Action::Draw => {
                 let drawn = self.execute_draw_phase(player_idx);
                 self.turn_phase = TurnPhase::Play;
-                Ok(MoveResult {
-                    success: MoveSuccess::Success,
-                    drawn_cards: Some(drawn),
-                    discarded_cards: None,
-                })
+                Ok(MoveResult { success: MoveSuccess::Success, drawn_cards: Some(drawn), discarded_cards: None })
             }
 
             Action::OpenScale { hand_idx } => {
-                let card = self.players[idx].take_from_hand(hand_idx.as_usize())
+                let card = self.players[idx]
+                    .take_from_hand(hand_idx.as_usize())
                     .ok_or(MoveError::InvalidIndex { kind: IndexKind::HandIdx, card_id: None })?;
                 let success = self.scale_manager.open_scale(card).inspect_err(|_| {
                     self.players[idx].hand.insert(hand_idx.as_usize(), card);
@@ -339,7 +311,8 @@ impl GameState {
             }
 
             Action::PlayHand { hand_idx, scale_idx } => {
-                let card = self.players[idx].take_from_hand(hand_idx.as_usize())
+                let card = self.players[idx]
+                    .take_from_hand(hand_idx.as_usize())
                     .ok_or(MoveError::InvalidIndex { kind: IndexKind::HandIdx, card_id: None })?;
                 self.play_to_scale(idx, player_idx, scale_idx, card, |board, card| {
                     board.hand.insert(hand_idx.as_usize(), card)
@@ -347,7 +320,8 @@ impl GameState {
             }
 
             Action::PlayPersonal { scale_idx } => {
-                let card = self.players[idx].pop_personal()
+                let card = self.players[idx]
+                    .pop_personal()
                     .ok_or(MoveError::InvalidIndex { kind: IndexKind::Personal, card_id: None })?;
 
                 if card.value == 1 {
@@ -357,14 +331,13 @@ impl GameState {
                     })?;
                     Ok(self.finish_play(player_idx, success, None))
                 } else {
-                    self.play_to_scale(idx, player_idx, scale_idx, card, |board, card| {
-                        board.push_personal(card)
-                    })
+                    self.play_to_scale(idx, player_idx, scale_idx, card, |board, card| board.push_personal(card))
                 }
             }
 
             Action::PlaySide { stack_idx, scale_idx } => {
-                let card = self.players[idx].take_from_side(stack_idx)
+                let card = self.players[idx]
+                    .take_from_side(stack_idx)
                     .ok_or(MoveError::InvalidIndex { kind: IndexKind::Stack, card_id: None })?;
                 self.play_to_scale(idx, player_idx, scale_idx, card, |board, card| {
                     board.side[stack_idx.as_usize()].push(card)
@@ -372,7 +345,8 @@ impl GameState {
             }
 
             Action::MoveToSide { hand_idx, stack_idx } => {
-                let card = self.players[idx].take_from_hand(hand_idx.as_usize())
+                let card = self.players[idx]
+                    .take_from_hand(hand_idx.as_usize())
                     .ok_or(MoveError::InvalidIndex { kind: IndexKind::HandIdx, card_id: None })?;
 
                 if self.players[idx].place_on_side(stack_idx, card) {
@@ -380,28 +354,19 @@ impl GameState {
                         self.phase = GamePhase::Finished;
 
                         Ok(MoveResult {
-                            success: MoveSuccess::GameWon {
-                                winner_idx: player_idx,
-                            },
+                            success: MoveSuccess::GameWon { winner_idx: player_idx },
                             drawn_cards: None,
                             discarded_cards: None,
                         })
                     } else {
                         self.advance_turn();
 
-                        Ok(MoveResult {
-                            success: MoveSuccess::TurnEnded,
-                            drawn_cards: None,
-                            discarded_cards: None,
-                        })
+                        Ok(MoveResult { success: MoveSuccess::TurnEnded, drawn_cards: None, discarded_cards: None })
                     }
                 } else {
                     self.players[idx].hand.insert(hand_idx.as_usize(), card);
 
-                    Err(MoveError::InvalidIndex {
-                        kind: IndexKind::Stack,
-                        card_id: Some(card.key())
-                    })
+                    Err(MoveError::InvalidIndex { kind: IndexKind::Stack, card_id: Some(card.key()) })
                 }
             }
 
@@ -426,7 +391,7 @@ impl GameState {
 mod tests {
     use super::*;
     use crate::core::game::{
-        actions::{Action, MoveSuccess, MoveError, TurnPhase},
+        actions::{Action, MoveError, MoveSuccess, TurnPhase},
         card::{Card, Suit},
         deck::DeckColor,
         scale::Scale,
@@ -438,13 +403,7 @@ mod tests {
     // ── Helpers ─────────────────────────────────────────────────
 
     fn make_game() -> GameState {
-        let mut gs = GameState::new(
-            GameId("room".into()),
-            Seed(0),
-            13,
-            5,
-            Seconds(30)
-        );
+        let mut gs = GameState::new(GameId("room".into()), Seed(0), 13, 5, Seconds(30));
         gs.start_game(); // ensure start_game is pub(crate) or use make_game_via_add
         gs
     }
@@ -626,10 +585,7 @@ mod tests {
         assert_eq!(
             result,
             Ok(MoveResult {
-                success: MoveSuccess::ScaleOpened {
-                    scale_id: ScaleIdx(0),
-                    placed_card: card(1),
-                },
+                success: MoveSuccess::ScaleOpened { scale_id: ScaleIdx(0), placed_card: card(1) },
                 drawn_cards: Some(vec![]),
                 discarded_cards: None,
             })
@@ -663,29 +619,16 @@ mod tests {
         let _ = gs.apply_move(PlayerIdx(0), Action::Draw);
 
         gs.players[0].hand[0] = card(1);
-        let _ = gs.apply_move(PlayerIdx(0), Action::OpenScale {
-            hand_idx: HandIdx(0),
-        });
+        let _ = gs.apply_move(PlayerIdx(0), Action::OpenScale { hand_idx: HandIdx(0) });
 
         gs.players[0].hand[0] = card(2);
 
-        let result = gs
-            .apply_move(
-                PlayerIdx(0),
-                Action::PlayHand {
-                    hand_idx: HandIdx(0),
-                    scale_idx: ScaleIdx(0),
-                },
-            )
-            .unwrap();
+        let result =
+            gs.apply_move(PlayerIdx(0), Action::PlayHand { hand_idx: HandIdx(0), scale_idx: ScaleIdx(0) }).unwrap();
 
         assert_eq!(
             result.success,
-            MoveSuccess::ScalePlaced {
-                scale_id: ScaleIdx(0),
-                completed: false,
-                placed_card: card(2),
-            }
+            MoveSuccess::ScalePlaced { scale_id: ScaleIdx(0), completed: false, placed_card: card(2) }
         );
 
         assert_eq!(result.discarded_cards, None);
@@ -712,11 +655,7 @@ mod tests {
         gs.current_turn = PlayerIdx(0);
 
         let _ = gs.apply_move(PlayerIdx(0), Action::Draw);
-        gs.players[0].personal[12] = Card {
-            suit: Suit::Hearts,
-            value: 2,
-            deck: DeckColor::Red,
-        };
+        gs.players[0].personal[12] = Card { suit: Suit::Hearts, value: 2, deck: DeckColor::Red };
         let mut scale = Scale::new(ScaleIdx(0));
         scale.push(Card { suit: Suit::Hearts, value: 1, deck: DeckColor::Red }).unwrap();
         gs.scale_manager.scales[0] = Some(scale);
@@ -725,11 +664,7 @@ mod tests {
 
         assert_eq!(
             move_result.success,
-            MoveSuccess::ScalePlaced {
-                scale_id: ScaleIdx(0),
-                completed: false,
-                placed_card: card(2),
-            }
+            MoveSuccess::ScalePlaced { scale_id: ScaleIdx(0), completed: false, placed_card: card(2) }
         );
 
         assert!(move_result.discarded_cards.is_none());
@@ -751,11 +686,7 @@ mod tests {
         assert_eq!(
             result,
             Ok(MoveResult {
-                success: MoveSuccess::ScalePlaced {
-                    scale_id: ScaleIdx(0),
-                    completed: false,
-                    placed_card: card(2),
-                },
+                success: MoveSuccess::ScalePlaced { scale_id: ScaleIdx(0), completed: false, placed_card: card(2) },
                 drawn_cards: Some(vec![]),
                 discarded_cards: None,
             })
@@ -819,15 +750,8 @@ mod tests {
 
         let initial_turn = gs.current_turn;
 
-        let result = gs
-            .apply_move(
-                PlayerIdx(0),
-                Action::MoveToSide {
-                    hand_idx: HandIdx(0),
-                    stack_idx: StackIdx(0),
-                },
-            )
-            .unwrap();
+        let result =
+            gs.apply_move(PlayerIdx(0), Action::MoveToSide { hand_idx: HandIdx(0), stack_idx: StackIdx(0) }).unwrap();
 
         assert_eq!(result.success, MoveSuccess::TurnEnded);
         assert!(result.drawn_cards.is_none());
@@ -848,23 +772,12 @@ mod tests {
         let result = gs.apply_move(PlayerIdx(0), Action::Draw).unwrap();
         assert_eq!(result.success, MoveSuccess::Success);
 
-        let king = Card {
-            suit: Suit::Spades,
-            value: 13,
-            deck: DeckColor::Blue,
-        };
+        let king = Card { suit: Suit::Spades, value: 13, deck: DeckColor::Blue };
 
         gs.players[0].personal.clear();
         gs.players[0].personal.push(king);
 
-        let result = gs
-            .apply_move(
-                PlayerIdx(0),
-                Action::MovePersonalToSide {
-                    stack_idx: StackIdx(0),
-                },
-            )
-            .unwrap();
+        let result = gs.apply_move(PlayerIdx(0), Action::MovePersonalToSide { stack_idx: StackIdx(0) }).unwrap();
 
         assert_eq!(result.success, MoveSuccess::Success);
         assert!(result.discarded_cards.is_none());
@@ -895,20 +808,12 @@ mod tests {
         let _ = gs.apply_move(PlayerIdx(0), Action::Draw);
         gs.players[0].personal.clear();
         gs.players[0].hand = vec![Card { value: 2, ..gs.players[0].hand[0] }];
-        let result = gs.apply_move(
-            PlayerIdx(0),
-            Action::MoveToSide {
-                hand_idx: HandIdx(0),
-                stack_idx: StackIdx(0),
-            },
-        );
+        let result = gs.apply_move(PlayerIdx(0), Action::MoveToSide { hand_idx: HandIdx(0), stack_idx: StackIdx(0) });
 
         assert_eq!(
             result,
             Ok(MoveResult {
-                success: MoveSuccess::GameWon {
-                    winner_idx: PlayerIdx(0),
-                },
+                success: MoveSuccess::GameWon { winner_idx: PlayerIdx(0) },
                 drawn_cards: None,
                 discarded_cards: None,
             })
@@ -924,43 +829,20 @@ mod tests {
         let mut gs = make_game();
         gs.current_turn = PlayerIdx(0);
 
-        let MoveResult {
-            success: res,
-            drawn_cards: drawn,
-            discarded_cards: _,
-        } = gs.apply_move(PlayerIdx(0), Action::Draw).unwrap();
+        let MoveResult { success: res, drawn_cards: drawn, discarded_cards: _ } =
+            gs.apply_move(PlayerIdx(0), Action::Draw).unwrap();
 
         assert_eq!(res, MoveSuccess::Success);
         assert!(!drawn.as_ref().unwrap().is_empty());
 
-        gs.players[0].hand = vec![Card {
-            value: 1,
-            suit: Suit::Hearts,
-            deck: DeckColor::Red,
-        }];
+        gs.players[0].hand = vec![Card { value: 1, suit: Suit::Hearts, deck: DeckColor::Red }];
 
         assert_eq!(gs.players[0].hand.len(), 1);
 
-        let MoveResult {
-            success: res,
-            drawn_cards: refill_cards,
-            discarded_cards: _,
-        } = gs
-            .apply_move(
-                PlayerIdx(0),
-                Action::OpenScale {
-                    hand_idx: HandIdx(0),
-                },
-            )
-            .unwrap();
+        let MoveResult { success: res, drawn_cards: refill_cards, discarded_cards: _ } =
+            gs.apply_move(PlayerIdx(0), Action::OpenScale { hand_idx: HandIdx(0) }).unwrap();
 
-        assert_eq!(
-            res,
-            MoveSuccess::ScaleOpened {
-                scale_id: ScaleIdx(0),
-                placed_card: card(1),
-            }
-        );
+        assert_eq!(res, MoveSuccess::ScaleOpened { scale_id: ScaleIdx(0), placed_card: card(1) });
 
         assert_eq!(gs.players[0].hand.len(), 5);
 
@@ -986,19 +868,9 @@ mod tests {
 
         gs.players[0].hand[0] = Card { value: 1, suit: Suit::Hearts, deck: DeckColor::Red };
 
-        let result = gs
-            .apply_move(PlayerIdx(0), Action::OpenScale {
-                hand_idx: HandIdx(0),
-            })
-            .unwrap();
+        let result = gs.apply_move(PlayerIdx(0), Action::OpenScale { hand_idx: HandIdx(0) }).unwrap();
 
-        assert_eq!(
-            result.success,
-            MoveSuccess::ScaleOpened {
-                scale_id: ScaleIdx(0),
-                placed_card: card(1),
-            }
-        );
+        assert_eq!(result.success, MoveSuccess::ScaleOpened { scale_id: ScaleIdx(0), placed_card: card(1) });
 
         assert_eq!(result.drawn_cards, Some(vec![]));
         assert_eq!(result.discarded_cards, None);
@@ -1006,29 +878,14 @@ mod tests {
         assert_eq!(hand_len(&gs, 0), 5);
         assert_eq!(gs.scale_manager.scales.len(), 8);
 
-        gs.players[0].hand[0] = Card {
-            value: 2,
-            suit: Suit::Hearts,
-            deck: DeckColor::Red,
-        };
+        gs.players[0].hand[0] = Card { value: 2, suit: Suit::Hearts, deck: DeckColor::Red };
 
-        let result = gs
-            .apply_move(
-                PlayerIdx(0),
-                Action::PlayHand {
-                    hand_idx: HandIdx(0),
-                    scale_idx: ScaleIdx(0),
-                },
-            )
-            .unwrap();
+        let result =
+            gs.apply_move(PlayerIdx(0), Action::PlayHand { hand_idx: HandIdx(0), scale_idx: ScaleIdx(0) }).unwrap();
 
         assert_eq!(
             result.success,
-            MoveSuccess::ScalePlaced {
-                scale_id: ScaleIdx(0),
-                completed: false,
-                placed_card: card(2),
-            }
+            MoveSuccess::ScalePlaced { scale_id: ScaleIdx(0), completed: false, placed_card: card(2) }
         );
 
         assert_eq!(result.drawn_cards, Some(vec![]));
@@ -1036,15 +893,8 @@ mod tests {
 
         assert_eq!(hand_len(&gs, 0), 4);
 
-        let result = gs
-            .apply_move(
-                PlayerIdx(0),
-                Action::MoveToSide {
-                    hand_idx: HandIdx(0),
-                    stack_idx: StackIdx(0),
-                },
-            )
-            .unwrap();
+        let result =
+            gs.apply_move(PlayerIdx(0), Action::MoveToSide { hand_idx: HandIdx(0), stack_idx: StackIdx(0) }).unwrap();
 
         assert_eq!(result.success, MoveSuccess::TurnEnded);
         assert!(result.drawn_cards.is_none());
@@ -1061,24 +911,12 @@ mod tests {
         assert!(result.drawn_cards.is_some());
         assert_eq!(hand_len(&gs, 1), 6);
 
-        gs.players[1].hand[0] = Card {
-            value: 1,
-            suit: Suit::Hearts,
-            deck: DeckColor::Red,
-        };
+        gs.players[1].hand[0] = Card { value: 1, suit: Suit::Hearts, deck: DeckColor::Red };
 
         assert_eq!(
-            gs.apply_move(
-                PlayerIdx(1),
-                Action::OpenScale {
-                    hand_idx: HandIdx(0),
-                },
-            ),
+            gs.apply_move(PlayerIdx(1), Action::OpenScale { hand_idx: HandIdx(0) },),
             Ok(MoveResult {
-                success: MoveSuccess::ScaleOpened {
-                    scale_id: ScaleIdx(1),
-                    placed_card: card(1),
-                },
+                success: MoveSuccess::ScaleOpened { scale_id: ScaleIdx(1), placed_card: card(1) },
                 drawn_cards: Some(vec![]),
                 discarded_cards: None,
             })
@@ -1086,26 +924,12 @@ mod tests {
 
         assert_eq!(hand_len(&gs, 1), 5);
 
-        gs.players[1].hand[0] = Card {
-            value: 2,
-            suit: Suit::Hearts,
-            deck: DeckColor::Red,
-        };
+        gs.players[1].hand[0] = Card { value: 2, suit: Suit::Hearts, deck: DeckColor::Red };
 
         assert_eq!(
-            gs.apply_move(
-                PlayerIdx(1),
-                Action::PlayHand {
-                    hand_idx: HandIdx(0),
-                    scale_idx: ScaleIdx(1),
-                },
-            ),
+            gs.apply_move(PlayerIdx(1), Action::PlayHand { hand_idx: HandIdx(0), scale_idx: ScaleIdx(1) },),
             Ok(MoveResult {
-                success: MoveSuccess::ScalePlaced {
-                    scale_id: ScaleIdx(1),
-                    completed: false,
-                    placed_card: card(2),
-                },
+                success: MoveSuccess::ScalePlaced { scale_id: ScaleIdx(1), completed: false, placed_card: card(2) },
                 drawn_cards: Some(vec![]),
                 discarded_cards: None,
             })
@@ -1125,5 +949,4 @@ mod tests {
         gs.apply_move(PlayerIdx(0), Action::MoveToSide { hand_idx: HandIdx(0), stack_idx: StackIdx(0) }).unwrap();
         assert_eq!(gs.current_turn, PlayerIdx(1));
     }
-
 }

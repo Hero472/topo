@@ -53,7 +53,9 @@ fn main() -> ExitCode {
         rules: Rules::default(),
         max_turns: args.max_turns,
     };
-    let threads = args.threads.unwrap_or_else(|| std::thread::available_parallelism().map_or(1, |n| n.get().saturating_sub(1).max(1)));
+    let threads = args
+        .threads
+        .unwrap_or_else(|| std::thread::available_parallelism().map_or(1, |n| n.get().saturating_sub(1).max(1)));
     let pool = rayon::ThreadPoolBuilder::new().num_threads(threads).build().expect("could not start the threads");
 
     let progress = progress_bar(deals * 2);
@@ -143,7 +145,8 @@ fn print_progress_every_10s(progress: ProgressBar) -> mpsc::Sender<()> {
 /// The first Ctrl+C lets the games in progress finish; a second one quits at once.
 fn stop_on_ctrl_c(stop: Arc<AtomicBool>, progress: ProgressBar) {
     std::thread::spawn(move || {
-        let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().expect("could not watch for Ctrl+C");
+        let runtime =
+            tokio::runtime::Builder::new_current_thread().enable_all().build().expect("could not watch for Ctrl+C");
         runtime.block_on(async {
             if tokio::signal::ctrl_c().await.is_ok() {
                 stop.store(true, Ordering::Relaxed);

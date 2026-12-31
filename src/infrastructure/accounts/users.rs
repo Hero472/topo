@@ -165,11 +165,8 @@ impl UserStore for AccountStore {
     /// Their logins go with them (`ON DELETE CASCADE`).
     async fn delete(&self, id: &str) -> Result<bool, StoreError> {
         let Ok(id) = Uuid::parse_str(id) else { return Ok(false) };
-        let done = sqlx::query("DELETE FROM users WHERE id = $1")
-            .bind(id)
-            .execute(&self.pool)
-            .await
-            .map_err(store_error)?;
+        let done =
+            sqlx::query("DELETE FROM users WHERE id = $1").bind(id).execute(&self.pool).await.map_err(store_error)?;
         Ok(done.rows_affected() > 0)
     }
 }

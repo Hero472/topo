@@ -55,7 +55,8 @@ async fn a_socket_that_stops_reading_is_disconnected() {
     }
     settle().await;
 
-    let alice_disconnected = |e: &ServerEvent| matches!(e, ServerEvent::Connection { seat: PlayerIdx(0), connected: false, .. });
+    let alice_disconnected =
+        |e: &ServerEvent| matches!(e, ServerEvent::Connection { seat: PlayerIdx(0), connected: false, .. });
     assert!(has(&bob.events(), alice_disconnected));
 }
 

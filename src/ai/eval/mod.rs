@@ -89,7 +89,8 @@ pub fn steps_to(scales: &[Scale; SCALES], card: Value) -> u8 {
     if card == KING {
         return if scales.iter().any(|scale| scale.accepts(KING)) { 0 } else { 1 };
     }
-    scales.iter()
+    scales
+        .iter()
         .filter(|scale| scale.next_value() <= card)
         .map(|scale| card - scale.next_value())
         .min()

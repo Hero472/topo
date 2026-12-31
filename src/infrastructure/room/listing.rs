@@ -1,7 +1,10 @@
 //! What the public room list shows. Each room writes its own entry after every change,
 //! so the list is read without asking any room actor.
 
-use std::sync::{Arc, Mutex, PoisonError, atomic::{AtomicBool, Ordering}};
+use std::sync::{
+    Arc, Mutex, PoisonError,
+    atomic::{AtomicBool, Ordering},
+};
 
 use serde::Serialize;
 
@@ -9,7 +12,12 @@ use crate::infrastructure::clock::UnixMs;
 
 use crate::core::player::PlayerId;
 
-use super::{phase::Phase, seat::JoinStatus, settings::{RoomSettings, Visibility}, room::Room};
+use super::{
+    phase::Phase,
+    room::Room,
+    seat::JoinStatus,
+    settings::{RoomSettings, Visibility},
+};
 
 pub type SharedListing = Arc<Listing>;
 
@@ -84,7 +92,8 @@ pub fn preview(room: &Room, phase: &Phase, player_id: Option<PlayerId>, key: Opt
 
 /// The room's entry right now.
 fn listing(room: &Room, phase: &Phase) -> Option<Listed> {
-    let open = room.settings.visibility == Visibility::Public && matches!(phase, Phase::Lobby) && room.seated_count() == 1;
+    let open =
+        room.settings.visibility == Visibility::Public && matches!(phase, Phase::Lobby) && room.seated_count() == 1;
     if !open {
         return None;
     }

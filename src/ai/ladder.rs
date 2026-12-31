@@ -65,7 +65,8 @@ impl Trained {
 }
 
 fn read(level: Trained) -> Arc<Brain> {
-    let model = Model::from_bytes(level.bytes()).unwrap_or_else(|e| panic!("the ladder's {} is broken: {e}", level.name()));
+    let model =
+        Model::from_bytes(level.bytes()).unwrap_or_else(|e| panic!("the ladder's {} is broken: {e}", level.name()));
     Arc::new(model.brain)
 }
 

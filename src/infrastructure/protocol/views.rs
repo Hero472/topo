@@ -8,7 +8,14 @@ use crate::core::{
     game_index::{ScaleIdx, StackIdx},
     player::{PlayerId, PlayerIdx},
 };
-use crate::infrastructure::{clock::UnixMs, room::{bot::BotChoice, result::{GameResult, Score}, settings::RoomSettings}};
+use crate::infrastructure::{
+    clock::UnixMs,
+    room::{
+        bot::BotChoice,
+        result::{GameResult, Score},
+        settings::RoomSettings,
+    },
+};
 
 const PERSONAL_PREVIEW_SIZE: usize = 7;
 const DEALER_PREVIEW_SIZE: usize = 7;
@@ -176,7 +183,8 @@ pub fn final_view(game: &GameState, turn: TurnView) -> GameView {
 }
 
 fn board_views(game: &GameState, turn: TurnView, hand_shown: impl Fn(PlayerIdx) -> bool) -> GameView {
-    let mut boards: Vec<BoardView> = game.players().iter().map(|board| board_view(board, hand_shown(board.player_idx))).collect();
+    let mut boards: Vec<BoardView> =
+        game.players().iter().map(|board| board_view(board, hand_shown(board.player_idx))).collect();
     boards.sort_by_key(|b| b.seat.as_usize());
     GameView { boards, scales: game.scale_manager().scales.to_vec(), dealer: dealer_view(game), turn }
 }
@@ -211,8 +219,13 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+    use crate::core::game::{
+        actions::Action,
+        card::Suit,
+        dealer::CardDealer,
+        state::{Seconds, state_types::Seed},
+    };
     use crate::core::game_index::HandIdx;
-    use crate::core::game::{actions::Action, card::Suit, dealer::CardDealer, state::{Seconds, state_types::Seed}};
 
     const TURN: TurnView = TurnView { seat: PlayerIdx(0), number: 1, ends_at: 1_000 };
 
@@ -235,7 +248,11 @@ mod tests {
         dealer.draw_pile.cards = pile;
         let boards = vec![
             board(1, vec![card(DeckColor::Blue, 9)], vec![]),
-            board(0, vec![card(DeckColor::Red, 5)], vec![card(DeckColor::Red, 1), card(DeckColor::Blue, 2), card(DeckColor::Red, 3)]),
+            board(
+                0,
+                vec![card(DeckColor::Red, 5)],
+                vec![card(DeckColor::Red, 1), card(DeckColor::Blue, 2), card(DeckColor::Red, 3)],
+            ),
         ];
         GameState::test_new(boards, PlayerIdx(0), dealer, Seconds(30))
     }
@@ -247,19 +264,19 @@ mod tests {
     #[test]
     fn a_player_sees_their_own_hand_and_the_backs_of_the_other() {
         let view = game_view(&game(), Some(PlayerIdx(0)), TURN);
-        assert_eq!(hands(&view), vec![
-            vec![CardView::Face(card(DeckColor::Red, 5))],
-            vec![CardView::Back { deck: DeckColor::Blue }],
-        ]);
+        assert_eq!(
+            hands(&view),
+            vec![vec![CardView::Face(card(DeckColor::Red, 5))], vec![CardView::Back { deck: DeckColor::Blue }],]
+        );
     }
 
     #[test]
     fn a_spectator_sees_only_backs() {
         let view = game_view(&game(), None, TURN);
-        assert_eq!(hands(&view), vec![
-            vec![CardView::Back { deck: DeckColor::Red }],
-            vec![CardView::Back { deck: DeckColor::Blue }],
-        ]);
+        assert_eq!(
+            hands(&view),
+            vec![vec![CardView::Back { deck: DeckColor::Red }], vec![CardView::Back { deck: DeckColor::Blue }],]
+        );
     }
 
     #[test]
@@ -285,7 +302,8 @@ mod tests {
         dealer.draw_pile.cards.truncate(10);
         // The 13 keeps the hand from emptying, so nothing is drawn until the next turn.
         let hand = [run.clone(), vec![card(DeckColor::Red, 13)]].concat();
-        let boards = vec![board(0, hand, vec![card(DeckColor::Red, 1)]), board(1, vec![], vec![card(DeckColor::Red, 2)])];
+        let boards =
+            vec![board(0, hand, vec![card(DeckColor::Red, 1)]), board(1, vec![], vec![card(DeckColor::Red, 2)])];
         let mut game = GameState::test_new(boards, PlayerIdx(0), dealer, Seconds(30));
         let first = HandIdx(0);
 

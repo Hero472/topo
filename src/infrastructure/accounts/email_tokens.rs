@@ -80,12 +80,14 @@ impl VerificationStore for AccountStore {
 
     /// One query, so that guesses at the same moment can't get past the limit.
     async fn count_attempt(&self, token_hash: &str, max: u32) -> Result<bool, StoreError> {
-        let done = sqlx::query("UPDATE email_tokens SET code_attempts = code_attempts + 1 WHERE token_hash = $1 AND code_attempts < $2")
-            .bind(token_hash)
-            .bind(i32::try_from(max).unwrap_or(i32::MAX))
-            .execute(&self.pool)
-            .await
-            .map_err(store_error)?;
+        let done = sqlx::query(
+            "UPDATE email_tokens SET code_attempts = code_attempts + 1 WHERE token_hash = $1 AND code_attempts < $2",
+        )
+        .bind(token_hash)
+        .bind(i32::try_from(max).unwrap_or(i32::MAX))
+        .execute(&self.pool)
+        .await
+        .map_err(store_error)?;
         Ok(done.rows_affected() > 0)
     }
 
@@ -101,7 +103,11 @@ impl VerificationStore for AccountStore {
 
     async fn delete_for_user(&self, user_id: &str) -> Result<(), StoreError> {
         let Ok(user_id) = Uuid::parse_str(user_id) else { return Ok(()) };
-        sqlx::query("DELETE FROM email_tokens WHERE user_id = $1").bind(user_id).execute(&self.pool).await.map_err(store_error)?;
+        sqlx::query("DELETE FROM email_tokens WHERE user_id = $1")
+            .bind(user_id)
+            .execute(&self.pool)
+            .await
+            .map_err(store_error)?;
         Ok(())
     }
 }

@@ -20,10 +20,13 @@ fn an_ace_opens_the_first_free_scale() {
     game.apply(&Action::Draw).unwrap();
     game.apply(&Action::PlayPersonal { scale_idx: ScaleIdx(7) }).unwrap();
     assert_eq!(game.scales[0].next_value(), 2, "whichever scale was named");
-    assert_eq!(legal(&game)[..2], [
-        Action::PlaySide { stack_idx: StackIdx(2), scale_idx: ScaleIdx(1) },
-        Action::OpenScale { hand_idx: HandIdx(0) },
-    ]);
+    assert_eq!(
+        legal(&game)[..2],
+        [
+            Action::PlaySide { stack_idx: StackIdx(2), scale_idx: ScaleIdx(1) },
+            Action::OpenScale { hand_idx: HandIdx(0) },
+        ]
+    );
 }
 
 #[test]

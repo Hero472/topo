@@ -38,12 +38,17 @@ pub fn path(dir: &Path, name: &str) -> PathBuf {
 
 /// Whether `name` can name a trained bot: lowercase letters, digits, `-` and `_`.
 pub fn is_valid_name(name: &str) -> bool {
-    !name.is_empty() && name.len() <= 40 && name.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-' || b == b'_')
+    !name.is_empty()
+        && name.len() <= 40
+        && name.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-' || b == b'_')
 }
 
 /// The trained bots in `dir`, by name, sorted.
 pub fn saved(dir: &Path) -> Vec<String> {
-    let mut names: Vec<String> = fs::read_dir(dir).into_iter().flatten().flatten()
+    let mut names: Vec<String> = fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
         .filter_map(|entry| entry.file_name().to_str()?.strip_suffix("_bot.bin").map(String::from))
         .filter(|name| is_valid_name(name))
         .collect();
@@ -254,7 +259,13 @@ impl Model {
         if !r.0.is_empty() {
             return Err(LoadError::Damaged);
         }
-        Ok(Self { brain, settings: Settings { seed, rate, explore, limit, max_turns, batch, lambda }, games, target, adam })
+        Ok(Self {
+            brain,
+            settings: Settings { seed, rate, explore, limit, max_turns, batch, lambda },
+            games,
+            target,
+            adam,
+        })
     }
 }
 

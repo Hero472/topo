@@ -1,6 +1,11 @@
 //! What every bot has to respect. A new bot gets one test here that calls [`check`].
 
-use crate::ai::{Bot, BotView, bots::{RandomBot, RulesBot, ScalesFirstBot, SearchBot}, play::{BadAnswer, Finished, play}, sim::{Game, Rules}};
+use crate::ai::{
+    Bot, BotView,
+    bots::{RandomBot, RulesBot, ScalesFirstBot, SearchBot},
+    play::{BadAnswer, Finished, play},
+    sim::{Game, Rules},
+};
 use crate::core::game::actions::Action;
 
 const GAMES: u64 = 100;
@@ -77,7 +82,8 @@ impl Bot for Cheater {
 
 #[test]
 fn an_illegal_answer_stops_the_game_and_names_the_bot() {
-    let error = play(&mut Game::new(0, Rules::default()), [&mut Cheater, &mut RandomBot::new(1)], MAX_TURNS).unwrap_err();
+    let error =
+        play(&mut Game::new(0, Rules::default()), [&mut Cheater, &mut RandomBot::new(1)], MAX_TURNS).unwrap_err();
     assert_eq!(error, BadAnswer { bot: "cheater".into(), seat: 0, action: Action::Draw });
     assert!(error.to_string().contains("cheater"));
 }

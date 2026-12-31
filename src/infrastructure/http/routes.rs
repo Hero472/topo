@@ -40,7 +40,11 @@ mod tests {
         let state = web::Data::new(AppState::for_tests(KeyedLimiter::new(1.0, 10.0)));
         let app = test::init_service(App::new().app_data(state).configure(routes)).await;
         let status = async |method: Method, uri: &str, body: String| {
-            let req = test::TestRequest::default().method(method).uri(uri).insert_header(("Content-Type", "application/json")).set_payload(body);
+            let req = test::TestRequest::default()
+                .method(method)
+                .uri(uri)
+                .insert_header(("Content-Type", "application/json"))
+                .set_payload(body);
             test::call_service(&app, req.to_request()).await.status().as_u16()
         };
 

@@ -55,7 +55,15 @@ pub struct Rules {
 
 impl Default for RoomSettings {
     fn default() -> Self {
-        Self { name: String::new(), turn_seconds: Seconds(60), allow_spectators: false, chat: true, visibility: Visibility::Private, bot: None, rules: Rules::default() }
+        Self {
+            name: String::new(),
+            turn_seconds: Seconds(60),
+            allow_spectators: false,
+            chat: true,
+            visibility: Visibility::Private,
+            bot: None,
+            rules: Rules::default(),
+        }
     }
 }
 
@@ -84,7 +92,12 @@ impl RoomSettings {
 
 /// The host replaces the settings between games. Both players must get ready (or ask
 /// for the rematch) again, so nobody starts a game on terms they haven't seen.
-pub fn update(room: &mut Room, phase: &mut Phase, player_id: PlayerId, new: RoomSettings) -> Result<Option<Phase>, ReplyError> {
+pub fn update(
+    room: &mut Room,
+    phase: &mut Phase,
+    player_id: PlayerId,
+    new: RoomSettings,
+) -> Result<Option<Phase>, ReplyError> {
     if room.host().is_none_or(|host| room.player_at(host) != Some(player_id)) {
         return Err(ReplyError::new(ErrorCode::NotHost, "Only the host can change the settings"));
     }
@@ -98,7 +111,8 @@ pub fn update(room: &mut Room, phase: &mut Phase, player_id: PlayerId, new: Room
 
     let bot_changed = new.bot != room.settings.bot;
     // Checked before anything changes: a new bot needs a seat, its old one or a free one.
-    if bot_changed && new.bot.is_some() && !room.seats.iter().any(|seat| seat.as_ref().is_none_or(|s| s.bot.is_some())) {
+    if bot_changed && new.bot.is_some() && !room.seats.iter().any(|seat| seat.as_ref().is_none_or(|s| s.bot.is_some()))
+    {
         return Err(ReplyError::new(ErrorCode::NoFreeSeat, "Both seats are taken, so there is no seat for a bot"));
     }
 

@@ -1,22 +1,22 @@
-use std::net::IpAddr;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
-use tokio::sync::{mpsc, oneshot};
-use tokio::sync::mpsc::error::SendError;
 use crate::core::game_id::GameId;
 use crate::core::player::PlayerId;
 use crate::infrastructure::clock::{UnixMs, now_ms};
+use crate::infrastructure::room::command::{Request, RoomCommand};
+use crate::infrastructure::room::listing::InvitePreview;
 use crate::infrastructure::room::listing::SharedListing;
 use crate::infrastructure::room::room::Room;
+use crate::infrastructure::room::seat::{ConnId, OUTBOX};
 use crate::infrastructure::room::settings::RoomSettings;
 use crate::infrastructure::room::thinkers::Thinkers;
-use crate::infrastructure::room::listing::InvitePreview;
-use crate::infrastructure::room::seat::{ConnId, OUTBOX};
-use crate::infrastructure::room::command::{Request, RoomCommand};
 use crate::infrastructure::{
     protocol::message::{ReqId, ServerMsg},
     room::actor::room_actor,
 };
+use std::net::IpAddr;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use tokio::sync::mpsc::error::SendError;
+use tokio::sync::{mpsc, oneshot};
 
 pub struct RoomHandle {
     pub game_id: GameId,
@@ -59,12 +59,25 @@ impl RoomHandle {
 
     #[cfg(test)]
     pub fn new_with_tx(cmd_tx: mpsc::UnboundedSender<RoomCommand>) -> Self {
-        Self { game_id: GameId("test".into()), creator: None, creator_ip: None, created_at: 0, listed: SharedListing::default(), cmd_tx, next_conn_id: AtomicU64::new(0) }
+        Self {
+            game_id: GameId("test".into()),
+            creator: None,
+            creator_ip: None,
+            created_at: 0,
+            listed: SharedListing::default(),
+            cmd_tx,
+            next_conn_id: AtomicU64::new(0),
+        }
     }
 
     /// Connects a socket to the room, which seats, reconnects or lets the player watch.
     /// The room's messages for this socket arrive on the returned receiver.
-    pub fn attach(&self, player_id: PlayerId, username: String, key: Option<String>) -> (ConnId, mpsc::Receiver<ServerMsg>) {
+    pub fn attach(
+        &self,
+        player_id: PlayerId,
+        username: String,
+        key: Option<String>,
+    ) -> (ConnId, mpsc::Receiver<ServerMsg>) {
         let (sender, rx) = mpsc::channel(OUTBOX);
         let conn_id = ConnId(self.next_conn_id.fetch_add(1, Ordering::Relaxed));
         let _ = self.cmd_tx.send(RoomCommand::Attach { player_id, username, key, conn_id, sender });
@@ -88,7 +101,12 @@ impl RoomHandle {
     }
 
     /// Passes a client message to the room, which answers it on the player's socket.
-    pub fn request(&self, player_id: PlayerId, req_id: Option<ReqId>, request: Request) -> Result<(), SendError<RoomCommand>> {
+    pub fn request(
+        &self,
+        player_id: PlayerId,
+        req_id: Option<ReqId>,
+        request: Request,
+    ) -> Result<(), SendError<RoomCommand>> {
         self.cmd_tx.send(RoomCommand::Request { player_id, req_id, request })
     }
 }
@@ -97,7 +115,7 @@ impl RoomHandle {
 mod unit_tests {
     use crate::{
         core::{game::actions::Action, player::PlayerIdx},
-        infrastructure::{room::command::LobbyAction, protocol::server_event::ServerEvent},
+        infrastructure::{protocol::server_event::ServerEvent, room::command::LobbyAction},
     };
 
     use super::*;

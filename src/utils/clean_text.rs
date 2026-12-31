@@ -40,7 +40,8 @@ mod tests {
     #[test]
     fn a_name_has_nothing_invisible() {
         assert_eq!(clean_name("  Ana \u{00A0} B\u{0007} "), "Ana B");
-        for hidden in ['\u{200B}', '\u{200D}', '\u{202E}', '\u{2066}', '\u{3164}', '\u{FE0F}', '\u{FEFF}', '\u{E0041}'] {
+        for hidden in ['\u{200B}', '\u{200D}', '\u{202E}', '\u{2066}', '\u{3164}', '\u{FE0F}', '\u{FEFF}', '\u{E0041}']
+        {
             assert_eq!(clean_name(&format!("{hidden}A{hidden}na{hidden}")), "Ana", "{hidden:?}");
         }
         assert_eq!(clean_name("José Ñandú 王 👍🏽"), "José Ñandú 王 👍🏽");

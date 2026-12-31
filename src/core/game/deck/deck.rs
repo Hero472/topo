@@ -1,6 +1,9 @@
 use rand::seq::SliceRandom;
 
-use crate::core::game::{card::{Card, Suit}, deck::DeckColor};
+use crate::core::game::{
+    card::{Card, Suit},
+    deck::DeckColor,
+};
 
 #[derive(Debug, Clone)]
 pub struct Deck {
@@ -8,7 +11,6 @@ pub struct Deck {
 }
 
 impl Deck {
-
     pub fn iter(&self) -> impl DoubleEndedIterator<Item = &Card> {
         self.cards.iter()
     }

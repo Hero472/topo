@@ -104,10 +104,10 @@ mod tests {
     use actix_web::{App, test};
 
     use super::*;
+    use crate::infrastructure::accounts::AccountStore;
     use crate::infrastructure::http::routes::routes;
     use crate::infrastructure::limits::allowed_origins::AllowedOrigins;
     use crate::infrastructure::limits::rate_limit::KeyedLimiter;
-    use crate::infrastructure::accounts::AccountStore;
 
     #[actix_web::test]
     async fn without_a_database_guests_still_play() {
@@ -117,7 +117,8 @@ mod tests {
         for accounts in [None, Some(down)] {
             let state = AppState { accounts, ..AppState::for_tests(KeyedLimiter::new(1.0, 10.0)) };
             let state = web::Data::new(state);
-            let app = App::new().app_data(state.clone()).configure(account_routes(state.accounts.as_ref())).configure(routes);
+            let app =
+                App::new().app_data(state.clone()).configure(account_routes(state.accounts.as_ref())).configure(routes);
             let app = test::init_service(app).await;
 
             let login = test::TestRequest::post().uri("/api/auth/login").set_json(serde_json::json!({}));

@@ -115,7 +115,15 @@ impl Game {
     /// A game from what a room holds, for [`crate::ai::live`]. The draw pile is only counted:
     /// its cards are [`UNKNOWN`], as no player sees them. `drawn` says whether the player whose
     /// turn it is has drawn.
-    pub(in crate::ai) fn from_parts(boards: [Board; 2], scales: [Scale; SCALES], pile: usize, discard: &[Value], turn: usize, drawn: bool, hand_size: usize) -> Self {
+    pub(in crate::ai) fn from_parts(
+        boards: [Board; 2],
+        scales: [Scale; SCALES],
+        pile: usize,
+        discard: &[Value],
+        turn: usize,
+        drawn: bool,
+        hand_size: usize,
+    ) -> Self {
         Self { boards, scales, dealer: Dealer::unknown(pile, discard), turn, drawn, over: false, hand_size }
     }
 
@@ -165,7 +173,11 @@ impl Game {
             Action::PlayPersonal { scale_idx } => {
                 let card = *board.personal.last().ok_or(IllegalAction)?;
                 // An Ace opens the first free scale, whichever one was named
-                if card == ACE { self.open_scale(card)? } else { self.play(card, scale_idx.0)? }
+                if card == ACE {
+                    self.open_scale(card)?
+                } else {
+                    self.play(card, scale_idx.0)?
+                }
                 self.boards[self.turn].personal.pop();
             }
             Action::PlaySide { stack_idx, scale_idx } => {
@@ -205,7 +217,10 @@ impl Game {
         board.hand.is_empty()
             && self.dealer.is_out()
             && board.personal.last() != Some(&KING)
-            && !board.personal.last().into_iter()
+            && !board
+                .personal
+                .last()
+                .into_iter()
                 .chain(board.side.iter().filter_map(|stack| stack.last()))
                 .any(|card| self.scales.iter().any(|scale| scale.accepts(*card)))
     }

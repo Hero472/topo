@@ -69,7 +69,11 @@ impl SessionStore for AccountStore {
 
     async fn delete_for_user(&self, user_id: &str) -> Result<(), StoreError> {
         let Ok(user_id) = Uuid::parse_str(user_id) else { return Ok(()) };
-        sqlx::query("DELETE FROM sessions WHERE user_id = $1").bind(user_id).execute(&self.pool).await.map_err(store_error)?;
+        sqlx::query("DELETE FROM sessions WHERE user_id = $1")
+            .bind(user_id)
+            .execute(&self.pool)
+            .await
+            .map_err(store_error)?;
         Ok(())
     }
 }

@@ -8,7 +8,11 @@ fn every_trained_level_is_a_network_without_its_training_history() {
     for level in Trained::ALL {
         let model = Model::from_bytes(level.bytes()).unwrap_or_else(|e| panic!("{}: {e}", level.name()));
         assert!(matches!(model.brain, Brain::Network(_)), "{} is a network", level.name());
-        assert!(model.adam.is_none(), "{}: put it there with `cargo ladder`, which leaves Adam's history out", level.name());
+        assert!(
+            model.adam.is_none(),
+            "{}: put it there with `cargo ladder`, which leaves Adam's history out",
+            level.name()
+        );
     }
     ladder::load_all();
 }
@@ -18,7 +22,13 @@ fn every_trained_level_is_a_network_without_its_training_history() {
 fn every_trained_level_is_really_trained() {
     for level in Trained::ALL {
         let model = Model::from_bytes(level.bytes()).unwrap();
-        assert!(model.games >= 10_000, "{} has played only {} training games: put a real bot there with `cargo ladder <bot> {}`", level.name(), model.games, level.name());
+        assert!(
+            model.games >= 10_000,
+            "{} has played only {} training games: put a real bot there with `cargo ladder <bot> {}`",
+            level.name(),
+            model.games,
+            level.name()
+        );
     }
 }
 

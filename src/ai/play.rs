@@ -2,7 +2,10 @@ use std::fmt;
 
 use crate::core::game::actions::Action;
 
-use super::{Bot, sim::{Game, Passed, Step}};
+use super::{
+    Bot,
+    sim::{Game, Passed, Step},
+};
 
 /// How a game between two bots ended.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
