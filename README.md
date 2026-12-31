@@ -140,6 +140,12 @@ src/
     ├── protocol/       the messages and views sent to clients
     │   └── snapshots/  an example of every message
     ├── room/           one task per room: seats, chat, settings
+    │   ├── room.rs         who is in a room: seats, host, spectators
+    │   ├── connections.rs  sockets opening and dropping, and leaving
+    │   ├── requests.rs     sends each request to the module that handles it
+    │   ├── sending.rs      messages to one player or everyone
+    │   ├── view.rs         the room as each player sees it
+    │   ├── deadlines.rs    what runs out: turns, countdowns, lost seats
     │   └── phase/      lobby, countdown and the game being played
     ├── limits/         rate limits and allowed origins
     └── stores/         sessions and invite codes, kept in memory

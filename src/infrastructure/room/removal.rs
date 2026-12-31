@@ -9,10 +9,7 @@ use crate::infrastructure::protocol::{
     message::{ReplyError, ServerMsg, close_code},
 };
 
-use super::{
-    phase::Phase,
-    room::{LeaveReason, Room},
-};
+use super::{connections::LeaveReason, phase::Phase, room::Room};
 
 const REMOVED: &str = "The host removed you";
 
