@@ -14,6 +14,7 @@ use super::service::AccountService;
 use super::settings::Extras;
 use super::tests::{store, unique};
 use crate::app_state::AppState;
+use crate::core::player::PlayerId;
 use crate::infrastructure::http::routes::routes;
 use crate::infrastructure::limits::allowed_origins::AllowedOrigins;
 use crate::infrastructure::limits::rate_limit::KeyedLimiter;
@@ -142,6 +143,8 @@ async fn register_log_out_log_in_and_delete() {
     assert_eq!(Browser::new().send(&app, post.clone(), delete, &[], json!({ "password": PASSWORD })).await.0, 401);
     assert_eq!(ana.send(&app, post.clone(), delete, &[], json!({})).await.0, 403);
     assert_eq!(ana.send(&app, post.clone(), delete, &[], json!({ "password": "wrong password" })).await.0, 403);
+    let (status, body) = ana.send(&app, post.clone(), delete, &[], json!({ "password": 1 })).await;
+    assert_eq!((status, &body["code"]), (400, &json!("invalid")), "like the errors of smith-auth");
     assert_eq!(ana.send(&app, post.clone(), delete, &[], json!({ "password": PASSWORD })).await.0, 204);
     assert!(ana.cookie.is_none());
     assert_eq!(ana.send(&app, post, "/api/auth/login", &[], login(PASSWORD)).await.0, 401);
@@ -400,4 +403,34 @@ async fn each_address_has_its_own_limits() {
     }
     assert_eq!(last, 429, "after 30");
     assert_eq!(ana.send(&app, Method::POST, register, &[], registration(name)).await.0, 409, "taken, not limited");
+}
+
+#[actix_web::test]
+#[ignore = "needs Postgres"]
+async fn logging_out_while_a_session_starts_leaves_no_session_of_the_account() {
+    let state = state().await;
+    let app = server!(state);
+    let mut ana = Browser::new();
+    let name = unique("ana");
+    let (_, body) = ana.send(&app, Method::POST, "/api/auth/register", &[], registration(&name[..16])).await;
+    let id: uuid::Uuid = serde_json::from_value(body["user"]["id"].clone()).unwrap();
+
+    // While `users` is locked, the server has found her login and waits to read who she is.
+    let pool = store().await.pool;
+    let mut lock = pool.begin().await.unwrap();
+    sqlx::query("LOCK TABLE users IN ACCESS EXCLUSIVE MODE").execute(&mut *lock).await.unwrap();
+    let logs_out = async {
+        let waiting = "SELECT count(*) FROM pg_locks WHERE relation = 'users'::regclass AND NOT granted";
+        while sqlx::query_scalar::<_, i64>(waiting).fetch_one(&pool).await.unwrap() == 0 {
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+        sqlx::query("DELETE FROM sessions WHERE user_id = $1").bind(id).execute(&pool).await.unwrap();
+        state.sessions.lock().unwrap().forget_account(PlayerId(id));
+        lock.commit().await.unwrap();
+    };
+    let starts = ana.send(&app, Method::POST, "/api/session", &[], json!({}));
+    let ((status, started), ()) = tokio::join!(starts, logs_out);
+
+    assert_eq!((status, &started["account"]), (200, &json!(false)), "she plays as a guest");
+    assert_ne!(started["player_id"], json!(id));
 }

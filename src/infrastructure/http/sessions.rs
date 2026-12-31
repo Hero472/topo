@@ -51,12 +51,20 @@ pub async fn create_session(
     if !state.may_create_session(&req) {
         return Err(ApiError::TooManySessions);
     }
-    // Guests have no cookie, so they never wait for the database.
-    let account = match (&state.accounts, req.cookie(LOGIN_COOKIE)) {
-        (Some(accounts), Some(cookie)) => accounts.player(cookie.value()).await,
-        _ => None,
+    let (account, mut sessions) = loop {
+        let logouts = state.sessions.lock().unwrap().logouts();
+        // Guests have no cookie, so they never wait for the database.
+        let account = match (&state.accounts, req.cookie(LOGIN_COOKIE)) {
+            (Some(accounts), Some(cookie)) => accounts.player(cookie.value()).await,
+            _ => None,
+        };
+        let sessions = state.sessions.lock().unwrap();
+        // If someone logged out meanwhile, it may be them: a session started now would outlive
+        // the login. So look again.
+        if account.is_none() || sessions.logouts() == logouts {
+            break (account, sessions);
+        }
     };
-    let mut sessions = state.sessions.lock().unwrap();
     if sessions.count() >= MAX_SESSIONS {
         log::error!("the server is full: {MAX_SESSIONS} sessions");
         return Err(ApiError::ServerFull);

@@ -51,7 +51,8 @@ RUN cargo build --release --locked --bin topo
 # ==========================================
 FROM debian:bookworm-slim
 
-# Install runtime dependencies (ca-certificates is REQUIRED for MongoDB TLS/SSL connections)
+# Install runtime dependencies (ca-certificates: to check who we talk to when logging in
+# with Google)
 RUN apt-get update && apt-get install -y \
     ca-certificates \
     && rm -rf /var/lib/apt/lists/*

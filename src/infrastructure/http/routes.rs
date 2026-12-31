@@ -5,6 +5,7 @@ use actix_web::{HttpResponse, web};
 use crate::infrastructure::ws::handler::ws_handler;
 
 use super::{
+    error::ApiError,
     health::health,
     rooms::{create_game, get_game_status, list_rooms, quick_match},
     sessions::{create_session, rename_session},
@@ -15,7 +16,7 @@ const MAX_BODY: usize = 1024;
 
 pub fn routes(cfg: &mut web::ServiceConfig) {
     cfg.app_data(web::PayloadConfig::new(MAX_BODY))
-        .app_data(web::JsonConfig::default().limit(MAX_BODY))
+        .app_data(web::JsonConfig::default().limit(MAX_BODY).error_handler(|error, _| ApiError::from(error).into()))
         .route("/api/session", web::post().to(create_session))
         .route("/api/session/name", web::put().to(rename_session))
         .route("/api/games", web::post().to(create_game))
@@ -66,12 +67,14 @@ mod tests {
             401,
             "strangers' bodies are not read"
         );
-        assert_eq!(answer(&token, Method::PUT, "/api/session/name", large).await.status(), 413);
+        assert_eq!(answer(&token, Method::PUT, "/api/session/name", large.clone()).await.status(), 413);
 
         // Refusals, whoever makes them, say why in the same way.
         for (token, uri, body, why) in [
             ("", "/api/games", "{}", "Missing or unknown session token"),
             (&token, "/api/games", r#"{"settings":{"turn_seconds":1}}"#, "turn_seconds must be between 30 and 300"),
+            (&token, "/api/games", "{", "The request body is not valid"),
+            (&token, "/api/games", &large, "The request body is too large"),
         ] {
             let body: serde_json::Value =
                 test::read_body_json(answer(token, Method::POST, uri, body.into()).await).await;

@@ -3,10 +3,11 @@
 
 use actix_web::body::MessageBody;
 use actix_web::dev::{Payload, ServiceRequest, ServiceResponse};
+use actix_web::error::{InternalError, JsonPayloadError};
 use actix_web::http::Method;
 use actix_web::http::header::{HeaderName, HeaderValue};
 use actix_web::middleware::{Next, from_fn};
-use actix_web::{Error, HttpResponse, web};
+use actix_web::{Error, HttpResponse, ResponseError, web};
 use futures_util::stream;
 use serde::Deserialize;
 use smith_auth::{AuthError, CurrentUser};
@@ -25,6 +26,7 @@ pub fn account_routes(accounts: Option<&AccountService>) -> impl FnOnce(&mut web
         match accounts {
             Some(accounts) => {
                 let delete = web::resource("/delete")
+                    .app_data(web::JsonConfig::default().error_handler(|error, _| unreadable(error)))
                     // Whoever registered with a wrong email can leave too.
                     .wrap(accounts.routes.login_required().allow_unverified())
                     .route(web::post().to(delete_account));
@@ -57,6 +59,13 @@ async fn delete_account(
         return Err(error);
     }
     Ok(HttpResponse::NoContent().cookie(cookie.removal_cookie()).finish())
+}
+
+/// A body that can't be read, answered like `smith-auth` does on its own routes.
+fn unreadable(error: JsonPayloadError) -> Error {
+    let answer = serde_json::json!({ "message": error.to_string(), "code": "invalid" });
+    let response = HttpResponse::build(error.status_code()).json(answer);
+    InternalError::from_response(error, response).into()
 }
 
 /// Like the errors of `smith-auth`.

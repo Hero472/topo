@@ -13,6 +13,8 @@ pub struct BotView<'a> {
     pub opponent: SideView<'a>,
     /// How many cards the opponent holds.
     pub opponent_hand: usize,
+    /// How many cards an emptied hand is refilled up to.
+    pub hand_size: usize,
     pub scales: &'a [Scale; SCALES],
     /// How many cards are left to draw.
     pub draw_pile: usize,

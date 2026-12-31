@@ -23,6 +23,8 @@ const RENAMES_PER_SECOND: f64 = 1.0 / 300.0;
 #[derive(Default)]
 pub struct SessionStore {
     sessions: HashMap<String, Session>,
+    /// How many times logins were ended.
+    logouts: u64,
 }
 
 struct Session {
@@ -89,12 +91,20 @@ impl SessionStore {
 
     /// Ends what a login started: they logged out.
     pub fn forget_login(&mut self, login: &str) {
+        self.logouts += 1;
         self.sessions.retain(|_, session| session.login.as_deref() != Some(login));
     }
 
     /// Ends everything of an account, on every device.
     pub fn forget_account(&mut self, player_id: PlayerId) {
+        self.logouts += 1;
         self.sessions.retain(|_, session| session.login.is_none() || session.player_id != player_id);
+    }
+
+    /// Goes up whenever a login ends. If it is still the same after looking up a login, that
+    /// login has not ended meanwhile.
+    pub fn logouts(&self) -> u64 {
+        self.logouts
     }
 
     /// The player a token belongs to, if the token is known. Counts as a use.

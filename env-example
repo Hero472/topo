@@ -1,10 +1,18 @@
-# Environment Configuration
-# Copy this file to '.env' and update the values with your actual configuration
+# The server's settings. All are optional, and README.md says what each one does.
+# Nothing reads this file: set them where you run `cargo run`, or with `fly secrets set`.
 
-# ==========================================
-# JWT Authentication
-# ==========================================
-# Secret key for signing JWT tokens
-# Generate a secure random key: openssl rand -base64 64
-JWT_SECRET=your-super-secure-jwt-secret-key-change-this-in-production
-VITE_API_URL=a
+# DATABASE_URL=postgres://user:password@localhost:5432/topo
+
+# SMTP_HOST=smtp.example.com
+# SMTP_PORT=587
+# SMTP_USERNAME=
+# SMTP_PASSWORD=
+# SMTP_SENDER=Topo <no-reply@example.com>
+
+# GOOGLE_CLIENT_ID=
+# GOOGLE_CLIENT_SECRET=
+# SITE_URL=http://localhost:5173
+
+# ALLOWED_ORIGINS=http://localhost:5173
+# PROXY_SECRET=
+# RUST_LOG=info
