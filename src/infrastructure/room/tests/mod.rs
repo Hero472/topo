@@ -18,7 +18,9 @@ use crate::infrastructure::room::command::{LobbyAction, Request, RoomCommand};
 use crate::infrastructure::room::seat::{ConnId, JoinStatus, OUTBOX};
 use crate::infrastructure::room::listing::{Listed, SharedListing};
 use crate::infrastructure::room::result::{EndReason, GameResult, Score};
+use crate::infrastructure::room::room::Room;
 use crate::infrastructure::room::settings::{RoomSettings, Visibility};
+use crate::infrastructure::room::thinkers::Thinkers;
 use crate::infrastructure::protocol::server_event::{ServerEvent, TurnEnd};
 use crate::infrastructure::clock::now_ms;
 use crate::infrastructure::protocol::views::{CardView, PhaseView, RoomView, You, Zone};
@@ -56,6 +58,7 @@ struct TestRoom {
     cmd_tx: mpsc::UnboundedSender<RoomCommand>,
     shutdown_rx: mpsc::UnboundedReceiver<GameId>,
     listed: SharedListing,
+    thinkers: Thinkers,
 }
 
 /// One WebSocket connection, seen from the client side.
@@ -109,18 +112,13 @@ impl TestRoom {
         let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
         let (shutdown_tx, shutdown_rx) = mpsc::unbounded_channel();
         let listed = SharedListing::default();
-        tokio::spawn(room_actor(
-            GameId("test_room".into()),
-            settings,
-            Some(id(1)), // Alice
-            listed.clone(),
-            cmd_rx,
-            cmd_tx.clone(),
-            shutdown_tx,
-        ));
+        let thinkers = Thinkers::default();
+        let alice = Some(id(1));
+        let room = Room::new(GameId("test_room".into()), settings, alice, cmd_tx.clone(), thinkers.clone());
+        tokio::spawn(room_actor(room, listed.clone(), cmd_rx, shutdown_tx));
         // Seed 42 is even, so seat 0 (the first player to join) has the first turn.
         cmd_tx.send(RoomCommand::SetSeed(Seed(42))).unwrap();
-        Self { cmd_tx, shutdown_rx, listed }
+        Self { cmd_tx, shutdown_rx, listed, thinkers }
     }
 
     fn send(&self, cmd: RoomCommand) {

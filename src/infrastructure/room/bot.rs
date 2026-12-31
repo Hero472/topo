@@ -4,10 +4,10 @@
 //! the same path as a person (`playing::action`). At the start of its turn it draws; then it
 //! makes one action at a time, each after a short pause so the person can follow it.
 //!
-//! The pause is one more deadline of the room, like the turn clock. The thinking runs on
-//! tokio's blocking threads, on the bots' copy of the game, and the answer comes back as a
-//! [`RoomCommand::BotAction`]. An answer the room no longer waits for (the turn timed out,
-//! the game ended) is ignored.
+//! The pause is one more deadline of the room, like the turn clock. The thinking runs in
+//! [`Thinkers`](super::thinkers::Thinkers), a few bots at a time, on the bots' copy of the
+//! game, and the answer comes back as a [`RoomCommand::BotAction`]. An answer the room no
+//! longer waits for (the turn timed out, the game ended) is ignored.
 
 use std::time::Duration;
 
@@ -109,6 +109,21 @@ pub struct BotTurn {
     pub thought: Thinking,
 }
 
+impl BotTurn {
+    /// A turn began: whatever was planned or asked in the last one no longer counts.
+    pub fn new_turn(&mut self) {
+        self.due = None;
+        self.waiting = None;
+    }
+}
+
+/// What a bot plays, and how long it thought.
+#[derive(Debug)]
+pub struct BotAnswer {
+    pub action: Action,
+    pub micros: u64,
+}
+
 #[derive(Debug, Default, Clone, Copy)]
 pub struct Thinking {
     pub moves: u32,
@@ -153,42 +168,49 @@ pub fn think(room: &mut Room, playing: &mut PlayingState) {
     playing.bot.waiting = Some(ticket);
     let game = live::game(&playing.game);
     let cmd_tx = room.cmd_tx.clone();
-    tokio::task::spawn_blocking(move || {
-        let started = std::time::Instant::now();
-        let view = game.view(seat.as_usize());
-        let legal = view.legal_actions();
-        let action = choice.make().choose(&view, &legal);
-        let micros = started.elapsed().as_micros() as u64;
-        let _ = cmd_tx.send(RoomCommand::BotAction { ticket, action, micros });
+    let thinkers = room.thinkers.clone();
+    tokio::spawn(async move {
+        let answer = thinkers.run(move || {
+            let started = std::time::Instant::now();
+            let view = game.view(seat.as_usize());
+            let legal = view.legal_actions();
+            let action = choice.make().choose(&view, &legal);
+            BotAnswer { action, micros: started.elapsed().as_micros() as u64 }
+        });
+        let _ = cmd_tx.send(RoomCommand::BotAction { ticket, answer: answer.await });
     });
 }
 
-/// The bot answered. If the room still waits for this answer, its action is played; if the
-/// game refuses it, which would be a bug in the bots' copy of the game, the first legal
-/// action that the game accepts is played instead, so the game goes on.
-pub fn answer(room: &mut Room, playing: &mut PlayingState, ticket: u64, action: Action, micros: u64) -> Option<Phase> {
+/// The bot answered. If the room still waits for this answer, its action is played. If the
+/// bot crashed, or the game refuses the action, which would be a bug in the bots' copy of the
+/// game, the first legal action that the game accepts is played instead, so the game goes on.
+pub fn answer(room: &mut Room, playing: &mut PlayingState, ticket: u64, answer: Option<BotAnswer>) -> Option<Phase> {
     if playing.bot.waiting != Some(ticket) {
         debug!("room={} old bot answer ignored", room.game_id.short());
         return None;
     }
     playing.bot.waiting = None;
-    let thought = &mut playing.bot.thought;
-    thought.moves += 1;
-    thought.total_micros += micros;
-    thought.slowest_micros = thought.slowest_micros.max(micros);
+    let (seat, player_id, choice) = bot_to_play(room, playing)?;
+    if let Some(BotAnswer { action, micros }) = answer {
+        let thought = &mut playing.bot.thought;
+        thought.moves += 1;
+        thought.total_micros += micros;
+        thought.slowest_micros = thought.slowest_micros.max(micros);
 
-    let (seat, player_id, _) = bot_to_play(room, playing)?;
-    let refused = match playing::action(room, playing, player_id, action.clone()) {
-        Ok(next) => return next,
-        Err(refused) => refused,
-    };
-    error!(
-        "room={} the game refused the bot's {action:?}: {} seed={}",
-        room.game_id.short(), refused.message, playing.game.seed().as_u64(),
-    );
-    // Tests stop here: the copy must never be wrong.
-    if cfg!(test) {
-        panic!("the game refused the bot's {action:?}");
+        let refused = match playing::action(room, playing, player_id, action.clone()) {
+            Ok(next) => return next,
+            Err(refused) => refused,
+        };
+        error!(
+            "room={} the game refused the bot's {action:?}: {} seed={}",
+            room.game_id.short(), refused.message, playing.game.seed().as_u64(),
+        );
+        // Tests stop here: the copy must never be wrong.
+        if cfg!(test) {
+            panic!("the game refused the bot's {action:?}");
+        }
+    } else {
+        error!("room={} bot={} crashed while thinking seed={}", room.game_id.short(), choice.as_str(), playing.game.seed().as_u64());
     }
     let legal = live::game(&playing.game).view(seat.as_usize()).legal_actions();
     for action in legal {

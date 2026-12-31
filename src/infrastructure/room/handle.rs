@@ -7,7 +7,9 @@ use crate::core::game_id::GameId;
 use crate::core::player::PlayerId;
 use crate::infrastructure::clock::{UnixMs, now_ms};
 use crate::infrastructure::room::listing::SharedListing;
+use crate::infrastructure::room::room::Room;
 use crate::infrastructure::room::settings::RoomSettings;
+use crate::infrastructure::room::thinkers::Thinkers;
 use crate::infrastructure::room::listing::InvitePreview;
 use crate::infrastructure::room::seat::{ConnId, OUTBOX};
 use crate::infrastructure::room::command::{Request, RoomCommand};
@@ -35,22 +37,23 @@ impl RoomHandle {
         settings: RoomSettings,
         creator: PlayerId,
         creator_ip: Option<IpAddr>,
+        thinkers: Thinkers,
         shutdown_tx: mpsc::UnboundedSender<GameId>,
     ) -> Arc<Self> {
         let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
-        let actor_tx = cmd_tx.clone();
+        let room = Room::new(game_id.clone(), settings, Some(creator), cmd_tx.clone(), thinkers);
         let listed = SharedListing::default();
         let handle = Arc::new(Self {
-            game_id: game_id.clone(),
+            game_id,
             creator: Some(creator),
             creator_ip,
             created_at: now_ms(),
             listed: listed.clone(),
-            cmd_tx: cmd_tx.clone(),
+            cmd_tx,
             next_conn_id: AtomicU64::new(0),
         });
 
-        tokio::spawn(room_actor(game_id, settings, Some(creator), listed, cmd_rx, actor_tx, shutdown_tx));
+        tokio::spawn(room_actor(room, listed, cmd_rx, shutdown_tx));
         handle
     }
 

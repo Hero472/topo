@@ -139,6 +139,7 @@ fn open_room(state: &AppState, creator: PlayerId, ip: Option<IpAddr>, settings: 
             settings,
             creator,
             ip,
+            state.thinkers.clone(),
             state.room_shutdown_tx.clone(),
         );
         rooms.insert(game_id.clone(), room);
