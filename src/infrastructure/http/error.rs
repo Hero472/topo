@@ -2,7 +2,7 @@
 
 use std::fmt;
 
-use actix_web::{HttpResponse, ResponseError, http::StatusCode};
+use actix_web::{HttpResponse, ResponseError, error::JsonPayloadError, http::StatusCode};
 
 use crate::app_state::TooManyWrongCodes;
 use crate::infrastructure::stores::session_store::RenameRefused;
@@ -12,6 +12,10 @@ use crate::infrastructure::stores::session_store::RenameRefused;
 pub enum ApiError {
     /// Something they sent is not valid; the message says what.
     Invalid(&'static str),
+    /// The body can't be read as what the route takes.
+    BadBody,
+    NotJson,
+    BodyTooLarge,
     UnknownSession,
     NoSuchGame,
     TooManySessions,
@@ -28,6 +32,9 @@ impl ApiError {
         use StatusCode as S;
         match self {
             Self::Invalid(message) => (S::BAD_REQUEST, message),
+            Self::BadBody => (S::BAD_REQUEST, "The request body is not valid"),
+            Self::NotJson => (S::NOT_ACCEPTABLE, "The request body must be JSON"),
+            Self::BodyTooLarge => (S::PAYLOAD_TOO_LARGE, "The request body is too large"),
             Self::UnknownSession => (S::UNAUTHORIZED, "Missing or unknown session token"),
             Self::NoSuchGame => (S::NOT_FOUND, "No game with that code. It may have ended."),
             Self::TooManySessions => (S::TOO_MANY_REQUESTS, "Too many sessions, try again later"),
@@ -57,6 +64,17 @@ impl ResponseError for ApiError {
     fn error_response(&self) -> HttpResponse {
         let (status, message) = self.parts();
         HttpResponse::build(status).json(serde_json::json!({ "error": message }))
+    }
+}
+
+impl From<JsonPayloadError> for ApiError {
+    fn from(error: JsonPayloadError) -> Self {
+        log::debug!("could not read a request body: {error}");
+        match error {
+            JsonPayloadError::OverflowKnownLength { .. } | JsonPayloadError::Overflow { .. } => Self::BodyTooLarge,
+            JsonPayloadError::ContentType => Self::NotJson,
+            _ => Self::BadBody,
+        }
     }
 }
 
