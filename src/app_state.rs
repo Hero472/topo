@@ -98,11 +98,6 @@ impl AppState {
         Ok(room)
     }
 
-    /// The player whose session token is in the `Authorization: Bearer` header.
-    pub fn session_player(&self, req: &HttpRequest) -> Option<PlayerId> {
-        self.sessions.lock().unwrap().resolve(bearer_token(req)?, Instant::now())
-    }
-
     #[cfg(test)]
     pub fn for_tests(session_limiter: KeyedLimiter<IpAddr>) -> Self {
         let (room_shutdown_tx, _) = mpsc::unbounded_channel();
@@ -122,9 +117,4 @@ impl AppState {
             accounts: None,
         }
     }
-}
-
-/// The session token in `Authorization: Bearer …`.
-pub fn bearer_token(req: &HttpRequest) -> Option<&str> {
-    req.headers().get(actix_web::http::header::AUTHORIZATION)?.to_str().ok()?.strip_prefix("Bearer ")
 }

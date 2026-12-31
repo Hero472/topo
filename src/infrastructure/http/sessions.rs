@@ -1,13 +1,14 @@
 use std::time::Instant;
 
-use actix_web::{HttpRequest, HttpResponse, web};
+use actix_web::{HttpRequest, web};
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    app_state::{AppState, bearer_token},
+    app_state::AppState,
     core::player::PlayerId,
     infrastructure::accounts::service::{AccountPlayer, LOGIN_COOKIE},
-    infrastructure::stores::session_store::{RenameRefused, clean_player_name, guest_name},
+    infrastructure::http::{caller::Caller, error::ApiError},
+    infrastructure::stores::session_store::{clean_player_name, guest_name},
 };
 
 /// Most sessions the server keeps, whatever their IPs: the last guard for memory.
@@ -24,6 +25,12 @@ pub struct CreateSessionResponse {
     pub account: bool,
 }
 
+#[derive(Serialize)]
+pub struct RenameResponse {
+    /// The new name, cleaned.
+    pub name: String,
+}
+
 #[derive(Deserialize)]
 pub struct NameRequest {
     pub name: Option<String>,
@@ -36,17 +43,13 @@ pub async fn create_session(
     req: HttpRequest,
     state: web::Data<AppState>,
     body: Option<web::Json<NameRequest>>,
-) -> HttpResponse {
+) -> Result<web::Json<CreateSessionResponse>, ApiError> {
     let name = match body.and_then(|body| body.into_inner().name) {
-        Some(name) => match clean_player_name(&name) {
-            Ok(name) => name,
-            Err(error) => return HttpResponse::BadRequest().json(serde_json::json!({ "error": error })),
-        },
+        Some(name) => clean_player_name(&name).map_err(ApiError::Invalid)?,
         None => guest_name(),
     };
     if !state.may_create_session(&req) {
-        return HttpResponse::TooManyRequests()
-            .json(serde_json::json!({ "error": "Too many sessions, try again later" }));
+        return Err(ApiError::TooManySessions);
     }
     // Guests have no cookie, so they never wait for the database.
     let account = match (&state.accounts, req.cookie(LOGIN_COOKIE)) {
@@ -56,7 +59,7 @@ pub async fn create_session(
     let mut sessions = state.sessions.lock().unwrap();
     if sessions.count() >= MAX_SESSIONS {
         log::error!("the server is full: {MAX_SESSIONS} sessions");
-        return HttpResponse::ServiceUnavailable().json(serde_json::json!({ "error": "Server busy, try again later" }));
+        return Err(ApiError::ServerFull);
     }
     let response = match account {
         Some(AccountPlayer { player_id, name: own_name, login }) => {
@@ -69,48 +72,32 @@ pub async fn create_session(
             CreateSessionResponse { token, player_id, name, account: false }
         }
     };
-    HttpResponse::Ok().json(response)
+    Ok(web::Json(response))
 }
 
 /// `PUT /api/session/name`: renames the player, at once in every room they are in.
 pub async fn rename_session(
-    req: HttpRequest,
+    caller: Caller,
     state: web::Data<AppState>,
     body: web::Json<NameRequest>,
-) -> HttpResponse {
-    let Some(token) = bearer_token(&req) else {
-        return HttpResponse::Unauthorized().json(serde_json::json!({ "error": "Missing or unknown session token" }));
-    };
-    let name = match clean_player_name(body.into_inner().name.as_deref().unwrap_or_default()) {
-        Ok(name) => name,
-        Err(error) => return HttpResponse::BadRequest().json(serde_json::json!({ "error": error })),
-    };
-    let (renamed, is_account) = {
+) -> Result<web::Json<RenameResponse>, ApiError> {
+    let name = clean_player_name(body.into_inner().name.as_deref().unwrap_or_default()).map_err(ApiError::Invalid)?;
+    let (player_id, is_account) = {
         let mut sessions = state.sessions.lock().unwrap();
-        (sessions.rename(token, name.clone(), Instant::now()), sessions.is_account(token))
+        (sessions.rename(&caller.token, name.clone(), Instant::now())?, sessions.is_account(&caller.token))
     };
-    match renamed {
-        Ok(player_id) => {
-            // Rooms don't say who is in them, so every room is told; the others ignore it.
-            let rooms: Vec<_> = state.rooms.lock().unwrap().values().cloned().collect();
-            for room in rooms {
-                room.rename(player_id, name.clone());
-            }
-            if let (true, Some(accounts)) = (is_account, &state.accounts)
-                && let Err(error) = accounts.save_name(player_id, &name).await
-            {
-                log::error!("account={player_id} could not save a new name: {error}");
-                return HttpResponse::ServiceUnavailable()
-                    .json(serde_json::json!({ "error": "Your new name only lasts until you leave, try again later" }));
-            }
-            HttpResponse::Ok().json(serde_json::json!({ "name": name }))
-        }
-        Err(RenameRefused::UnknownSession) => {
-            HttpResponse::Unauthorized().json(serde_json::json!({ "error": "Missing or unknown session token" }))
-        }
-        Err(RenameRefused::TooFast) => HttpResponse::TooManyRequests()
-            .json(serde_json::json!({ "error": "Too many renames, try again in a few minutes" })),
+    // Rooms don't say who is in them, so every room is told; the others ignore it.
+    let rooms: Vec<_> = state.rooms.lock().unwrap().values().cloned().collect();
+    for room in rooms {
+        room.rename(player_id, name.clone());
     }
+    if let (true, Some(accounts)) = (is_account, &state.accounts)
+        && let Err(error) = accounts.save_name(player_id, &name).await
+    {
+        log::error!("account={player_id} could not save a new name: {error}");
+        return Err(ApiError::NameNotSaved);
+    }
+    Ok(web::Json(RenameResponse { name }))
 }
 
 #[cfg(test)]

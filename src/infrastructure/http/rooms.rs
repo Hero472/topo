@@ -6,9 +6,10 @@ use serde::{Deserialize, Serialize};
 use crate::{
     app_state::AppState,
     core::{game_id::GameId, player::PlayerId},
+    infrastructure::http::{caller::Caller, error::ApiError},
     infrastructure::room::{
         handle::RoomHandle,
-        listing::{Listed, PublicRoom},
+        listing::{InvitePreview, Listed, PublicRoom},
         seat::JoinStatus,
         settings::{RoomSettings, Visibility},
     },
@@ -39,22 +40,14 @@ pub struct CreateGameResponse {
 }
 
 pub async fn create_game(
+    caller: Caller,
     req: HttpRequest,
     state: web::Data<AppState>,
     request: web::Json<CreateGameRequest>,
-) -> HttpResponse {
-    let Some(creator) = state.session_player(&req) else {
-        return HttpResponse::Unauthorized().json(serde_json::json!({ "error": "Missing or unknown session token" }));
-    };
+) -> Result<web::Json<CreateGameResponse>, ApiError> {
     let CreateGameRequest { settings } = request.into_inner();
-    let settings = match settings.validate() {
-        Ok(settings) => settings,
-        Err(error) => return HttpResponse::BadRequest().json(serde_json::json!({ "error": error })),
-    };
-    match open_room(&state, creator, state.client_ip(&req), settings) {
-        Ok(created) => HttpResponse::Ok().json(created),
-        Err(refused) => refused.response(),
-    }
+    let settings = settings.validate().map_err(ApiError::Invalid)?;
+    open_room(&state, caller.player_id, state.client_ip(&req), settings).map(web::Json)
 }
 
 #[derive(Serialize)]
@@ -67,20 +60,16 @@ pub struct QuickMatchResponse {
 /// Finds an opponent: the longest-waiting public room with exactly these settings, or,
 /// if none, a new public room that others' quick match will find.
 pub async fn quick_match(
+    caller: Caller,
     req: HttpRequest,
     state: web::Data<AppState>,
     request: web::Json<CreateGameRequest>,
-) -> HttpResponse {
-    let Some(player) = state.session_player(&req) else {
-        return HttpResponse::Unauthorized().json(serde_json::json!({ "error": "Missing or unknown session token" }));
-    };
+) -> Result<web::Json<QuickMatchResponse>, ApiError> {
+    let player = caller.player_id;
     // Strangers are matched on how they play, not on a name.
     let settings =
         RoomSettings { visibility: Visibility::Public, name: String::new(), ..request.into_inner().settings };
-    let settings = match settings.validate() {
-        Ok(settings) => settings,
-        Err(error) => return HttpResponse::BadRequest().json(serde_json::json!({ "error": error })),
-    };
+    let settings = settings.validate().map_err(ApiError::Invalid)?;
 
     // Listed rooms have someone seated and online, so a match is never an empty room.
     let waiting = open_rooms(&state)
@@ -88,16 +77,14 @@ pub async fn quick_match(
         .filter(|(creator, room)| *creator != Some(player) && room.settings == settings)
         .min_by_key(|(_, room)| room.created_at);
     if let Some((_, room)) = waiting {
-        return HttpResponse::Ok().json(QuickMatchResponse { invite_code: room.invite_code, created: false });
+        return Ok(web::Json(QuickMatchResponse { invite_code: room.invite_code, created: false }));
     }
     // Asking again, even before connecting or after dropping, goes back to the same room.
     if let Some(invite_code) = own_waiting_room(&state, player, &settings).await {
-        return HttpResponse::Ok().json(QuickMatchResponse { invite_code, created: true });
+        return Ok(web::Json(QuickMatchResponse { invite_code, created: true }));
     }
-    match open_room(&state, player, state.client_ip(&req), settings) {
-        Ok(created) => HttpResponse::Ok().json(QuickMatchResponse { invite_code: created.invite_code, created: true }),
-        Err(refused) => refused.response(),
-    }
+    let CreateGameResponse { invite_code, .. } = open_room(&state, player, state.client_ip(&req), settings)?;
+    Ok(web::Json(QuickMatchResponse { invite_code, created: true }))
 }
 
 /// The invite code of a room `player` created with these settings that still has a seat for them.
@@ -122,34 +109,13 @@ async fn own_waiting_room(state: &AppState, player: PlayerId, settings: &RoomSet
     None
 }
 
-/// Why a room was not opened.
-#[derive(Debug, Clone, Copy)]
-enum RoomRefused {
-    ServerFull,
-    TooManyOwn,
-    TooManyFromNetwork,
-}
-
-impl RoomRefused {
-    fn response(self) -> HttpResponse {
-        let (mut response, error) = match self {
-            Self::ServerFull => (HttpResponse::ServiceUnavailable(), "Server busy, try again later"),
-            Self::TooManyOwn => (HttpResponse::TooManyRequests(), "You already have too many open games"),
-            Self::TooManyFromNetwork => {
-                (HttpResponse::TooManyRequests(), "Too many open games from your network, try again later")
-            }
-        };
-        response.json(serde_json::json!({ "error": error }))
-    }
-}
-
 /// Starts a room for `creator`, calling from `ip`, within the server's room limits.
 fn open_room(
     state: &AppState,
     creator: PlayerId,
     ip: Option<IpAddr>,
     settings: RoomSettings,
-) -> Result<CreateGameResponse, RoomRefused> {
+) -> Result<CreateGameResponse, ApiError> {
     let game_id = GameId::random();
 
     {
@@ -157,13 +123,13 @@ fn open_room(
         let mut rooms = state.rooms.lock().unwrap();
         if rooms.len() >= MAX_ROOMS {
             log::error!("the server is full: {MAX_ROOMS} rooms open");
-            return Err(RoomRefused::ServerFull);
+            return Err(ApiError::ServerFull);
         }
         if rooms.values().filter(|room| room.creator == Some(creator)).count() >= MAX_ROOMS_PER_CREATOR {
-            return Err(RoomRefused::TooManyOwn);
+            return Err(ApiError::TooManyOwnRooms);
         }
         if ip.is_some() && rooms.values().filter(|room| room.creator_ip == ip).count() >= MAX_ROOMS_PER_IP {
-            return Err(RoomRefused::TooManyFromNetwork);
+            return Err(ApiError::TooManyRoomsFromNetwork);
         }
         log::info!(
             "room={} created player={creator} visibility={:?} turn_seconds={} rooms={}",
@@ -224,35 +190,24 @@ fn open_rooms(state: &AppState) -> Vec<(Option<PlayerId>, PublicRoom)> {
         .collect()
 }
 
-/// What an invite opens, shown before joining. A session token, if sent, tells the
-/// caller whether they would be back in their own seat.
 #[derive(Deserialize)]
 pub struct PreviewQuery {
     /// The invite link's key, if the caller has the link.
     key: Option<String>,
 }
 
+/// What an invite opens, shown before joining. A session token, if sent, tells the
+/// caller whether they would be back in their own seat.
 pub async fn get_game_status(
+    caller: Option<Caller>,
     req: HttpRequest,
     state: web::Data<AppState>,
     path: web::Path<String>,
     query: web::Query<PreviewQuery>,
-) -> HttpResponse {
-    let Ok(room) = state.room_by_code(&req, &path) else {
-        return HttpResponse::TooManyRequests()
-            .json(serde_json::json!({ "error": "Too many wrong invite codes, try again later" }));
-    };
-    match room {
-        Some(room) => match room.preview(state.session_player(&req), query.into_inner().key).await {
-            Some(preview) => HttpResponse::Ok().json(preview),
-            None => room_not_found(),
-        },
-        None => room_not_found(),
-    }
-}
-
-fn room_not_found() -> HttpResponse {
-    HttpResponse::NotFound().json(serde_json::json!({ "error": "No game with that code. It may have ended." }))
+) -> Result<web::Json<InvitePreview>, ApiError> {
+    let room = state.room_by_code(&req, &path)?.ok_or(ApiError::NoSuchGame)?;
+    let preview = room.preview(caller.map(|caller| caller.player_id), query.into_inner().key).await;
+    preview.map(web::Json).ok_or(ApiError::NoSuchGame)
 }
 #[cfg(test)]
 mod tests {
@@ -312,7 +267,7 @@ mod tests {
 
         // A new player for every room, as someone filling the server would do.
         assert!((0..MAX_ROOMS_PER_IP).all(|n| open(n, ip).is_ok()));
-        assert_eq!(open(1000, ip).err().unwrap().response().status().as_u16(), 429);
+        assert_eq!(open(1000, ip).err(), Some(ApiError::TooManyRoomsFromNetwork));
         assert!(open(1000, other).is_ok(), "other IPs are not affected");
     }
 
