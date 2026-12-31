@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 
 use crate::ai::eval::{Evaluator, Formula};
-use crate::ai::sim::{Game, Rules, Step, UNKNOWN};
+use crate::ai::sim::{Game, Step, UNKNOWN};
 use crate::ai::{Bot, BotView};
 use crate::core::game::actions::Action;
 
@@ -46,7 +46,7 @@ impl<E: Evaluator> Bot for SearchBot<E> {
         if legal.len() == 1 {
             return legal[0].clone();
         }
-        let game = Game::from_view(view, Rules::default().hand);
+        let game = Game::from_view(view);
         let mut search = Search { evaluator: &self.evaluator, best: HashMap::new(), left: self.limit };
         let mut best = (f32::NEG_INFINITY, &legal[0]);
         for action in legal {

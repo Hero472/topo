@@ -89,11 +89,11 @@ impl Game {
 
     /// The game as the player of `view` knows it, for a bot to try out what it could do this
     /// turn. Every card it can't see is [`UNKNOWN`]. The player is in seat 0 and has drawn, and
-    /// a hand they empty is refilled up to `hand_size`.
+    /// a hand they empty is refilled as in the real game.
     ///
     /// The game can go on until a hidden card would show up: the next card of a personal pile,
     /// or the cards drawn when a hand is emptied. What shows up then is made up.
-    pub fn from_view(view: &BotView, hand_size: usize) -> Self {
+    pub fn from_view(view: &BotView) -> Self {
         let board = |side: &SideView, hand: Vec<Value>| {
             let mut personal = vec![UNKNOWN; side.personal_left];
             if let (Some(top), Some(last)) = (side.personal_top, personal.last_mut()) {
@@ -108,7 +108,7 @@ impl Game {
             turn: 0,
             drawn: true,
             over: false,
-            hand_size,
+            hand_size: view.hand_size,
         }
     }
 
@@ -140,6 +140,7 @@ impl Game {
             me: SideView::of(me),
             opponent: SideView::of(opponent),
             opponent_hand: opponent.hand.len(),
+            hand_size: self.hand_size,
             scales: &self.scales,
             draw_pile: self.dealer.pile.len(),
             discard: &self.dealer.discard,

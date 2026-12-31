@@ -114,7 +114,7 @@ fn a_game_made_from_a_view_looks_the_same() {
     for seed in 0..60 {
         let Some(game) = game_in_progress(seed, 30) else { continue };
         let view = game.view(game.turn());
-        let made = Game::from_view(&view, Rules::default().hand);
+        let made = Game::from_view(&view);
         assert_eq!(made.view(0), view, "seed {seed}");
         assert_eq!(made.view(0).legal_actions(), view.legal_actions());
         // It knows no more than the view does
@@ -150,4 +150,13 @@ fn the_formula_counts_what_it_says() {
     ];
     assert_eq!(features(&game.view(0), true), expected);
     assert_eq!(features(&game.view(0), false)[14], 0.0);
+}
+
+#[test]
+fn a_game_made_from_a_view_refills_hands_as_the_real_one() {
+    let mut game = Game::new(0, Rules { hand: 3, ..Rules::default() });
+    game.boards[0].hand = vec![1];
+    let mut made = Game::from_view(&game.view(0));
+    made.apply(&Action::OpenScale { hand_idx: HandIdx(0) }).unwrap();
+    assert_eq!(made.view(0).hand.len(), 3);
 }
