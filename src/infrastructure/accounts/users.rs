@@ -1,10 +1,10 @@
 use std::time::SystemTime;
 
 use smith_auth::{NewUser, StoreError, UserChange, UserRecord, UserStore, async_trait};
-use sqlx::types::chrono::{DateTime, Utc};
 use uuid::Uuid;
 
-use super::{AccountStore, store_error};
+use super::AccountStore;
+use super::queries::{Timestamp, store_error};
 use crate::core::player::PlayerId;
 
 /// A row of `users`, without what only Topo needs.
@@ -13,14 +13,14 @@ struct UserRow {
     id: Uuid,
     username: Option<String>,
     email: String,
-    email_verified_at: Option<DateTime<Utc>>,
+    email_verified_at: Option<Timestamp>,
     password_hash: Option<String>,
     role: String,
-    blocked_at: Option<DateTime<Utc>>,
-    blocked_until: Option<DateTime<Utc>>,
+    blocked_at: Option<Timestamp>,
+    blocked_until: Option<Timestamp>,
     blocked_reason: Option<String>,
-    created_at: DateTime<Utc>,
-    updated_at: DateTime<Utc>,
+    created_at: Timestamp,
+    updated_at: Timestamp,
 }
 
 impl From<UserRow> for UserRecord {
@@ -67,38 +67,25 @@ impl UserStore for AccountStore {
     async fn find_by_id(&self, id: &str) -> Result<Option<UserRecord>, StoreError> {
         // Ids are UUIDs, so anything else is nobody's.
         let Ok(id) = Uuid::parse_str(id) else { return Ok(None) };
-        let row: Option<UserRow> = sqlx::query_as("SELECT * FROM users WHERE id = $1")
-            .bind(id)
-            .fetch_optional(&self.pool)
-            .await
-            .map_err(store_error)?;
+        let row: Option<UserRow> = self.find_row(sqlx::query_as("SELECT * FROM users WHERE id = $1").bind(id)).await?;
         Ok(row.map(UserRecord::from))
     }
 
     async fn find_by_username(&self, username: &str) -> Result<Option<UserRecord>, StoreError> {
-        let row: Option<UserRow> = sqlx::query_as("SELECT * FROM users WHERE username = $1")
-            .bind(username)
-            .fetch_optional(&self.pool)
-            .await
-            .map_err(store_error)?;
+        let row: Option<UserRow> =
+            self.find_row(sqlx::query_as("SELECT * FROM users WHERE username = $1").bind(username)).await?;
         Ok(row.map(UserRecord::from))
     }
 
     async fn find_by_email(&self, email: &str) -> Result<Option<UserRecord>, StoreError> {
-        let row: Option<UserRow> = sqlx::query_as("SELECT * FROM users WHERE email = $1")
-            .bind(email)
-            .fetch_optional(&self.pool)
-            .await
-            .map_err(store_error)?;
+        let row: Option<UserRow> =
+            self.find_row(sqlx::query_as("SELECT * FROM users WHERE email = $1").bind(email)).await?;
         Ok(row.map(UserRecord::from))
     }
 
     async fn find_by_role(&self, role: &str) -> Result<Vec<UserRecord>, StoreError> {
-        let rows: Vec<UserRow> = sqlx::query_as("SELECT * FROM users WHERE role = $1")
-            .bind(role)
-            .fetch_all(&self.pool)
-            .await
-            .map_err(store_error)?;
+        let rows: Vec<UserRow> =
+            self.find_rows(sqlx::query_as("SELECT * FROM users WHERE role = $1").bind(role)).await?;
         Ok(rows.into_iter().map(UserRecord::from).collect())
     }
 
@@ -111,7 +98,7 @@ impl UserStore for AccountStore {
         .bind(Uuid::new_v4())
         .bind(user.username)
         .bind(user.email)
-        .bind(user.email_verified_at.map(DateTime::<Utc>::from))
+        .bind(user.email_verified_at.map(Timestamp::from))
         .bind(user.password_hash)
         .bind(user.role)
         .fetch_one(&self.pool)
@@ -137,36 +124,33 @@ impl UserStore for AccountStore {
                 sqlx::query("UPDATE users SET updated_at = now(), email = $2, email_verified_at = $3 WHERE id = $1")
                     .bind(id)
                     .bind(address)
-                    .bind(verified_at.map(DateTime::<Utc>::from))
+                    .bind(verified_at.map(Timestamp::from))
             }
             // Only if it is still their address: the link may be for an older one.
             UserChange::VerifyEmail { address, at } => {
                 sqlx::query("UPDATE users SET updated_at = now(), email_verified_at = $3 WHERE id = $1 AND email = $2")
                     .bind(id)
                     .bind(address)
-                    .bind(DateTime::<Utc>::from(at))
+                    .bind(Timestamp::from(at))
             }
             UserChange::Block { at, until, reason } => sqlx::query(
                 "UPDATE users SET updated_at = now(), blocked_at = $2, blocked_until = $3, blocked_reason = $4 WHERE id = $1",
             )
             .bind(id)
-            .bind(DateTime::<Utc>::from(at))
-            .bind(until.map(DateTime::<Utc>::from))
+            .bind(Timestamp::from(at))
+            .bind(until.map(Timestamp::from))
             .bind(reason),
             UserChange::Unblock => sqlx::query(
                 "UPDATE users SET updated_at = now(), blocked_at = NULL, blocked_until = NULL, blocked_reason = NULL WHERE id = $1",
             )
             .bind(id),
         };
-        let done = query.execute(&self.pool).await.map_err(store_error)?;
-        Ok(done.rows_affected() > 0)
+        self.run(query).await
     }
 
     /// Their logins go with them (`ON DELETE CASCADE`).
     async fn delete(&self, id: &str) -> Result<bool, StoreError> {
         let Ok(id) = Uuid::parse_str(id) else { return Ok(false) };
-        let done =
-            sqlx::query("DELETE FROM users WHERE id = $1").bind(id).execute(&self.pool).await.map_err(store_error)?;
-        Ok(done.rows_affected() > 0)
+        self.run(sqlx::query("DELETE FROM users WHERE id = $1").bind(id)).await
     }
 }

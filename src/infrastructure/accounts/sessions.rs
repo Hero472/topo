@@ -1,10 +1,10 @@
 use std::time::SystemTime;
 
 use smith_auth::{Session, SessionStore, StoreError, async_trait};
-use sqlx::types::chrono::{DateTime, Utc};
 use uuid::Uuid;
 
-use super::{AccountStore, store_error};
+use super::AccountStore;
+use super::queries::{Timestamp, other_error};
 
 /// Logins with a cookie only. A login with tokens (JWT) needs columns we don't have, so it is refused.
 #[async_trait]
@@ -14,28 +14,22 @@ impl SessionStore for AccountStore {
         if session.refresh_id.is_some() {
             return Err(StoreError::Other("only logins with a cookie are supported".into()));
         }
-        let user_id = Uuid::parse_str(&session.user_id).map_err(|e| StoreError::Other(e.to_string()))?;
-        sqlx::query(
+        let user_id = Uuid::parse_str(&session.user_id).map_err(other_error)?;
+        let query = sqlx::query(
             "WITH expired AS (DELETE FROM sessions WHERE expires_at <= now())
              INSERT INTO sessions (id, user_id, created_at, expires_at) VALUES ($1, $2, $3, $4)",
         )
         .bind(session.id)
         .bind(user_id)
-        .bind(DateTime::<Utc>::from(session.created_at))
-        .bind(DateTime::<Utc>::from(session.expires_at))
-        .execute(&self.pool)
-        .await
-        .map_err(store_error)?;
+        .bind(Timestamp::from(session.created_at))
+        .bind(Timestamp::from(session.expires_at));
+        self.run(query).await?;
         Ok(())
     }
 
     async fn find(&self, id: &str) -> Result<Option<Session>, StoreError> {
-        let row: Option<(Uuid, DateTime<Utc>, DateTime<Utc>)> =
-            sqlx::query_as("SELECT user_id, created_at, expires_at FROM sessions WHERE id = $1")
-                .bind(id)
-                .fetch_optional(&self.pool)
-                .await
-                .map_err(store_error)?;
+        let query = sqlx::query_as("SELECT user_id, created_at, expires_at FROM sessions WHERE id = $1").bind(id);
+        let row: Option<(Uuid, Timestamp, Timestamp)> = self.find_row(query).await?;
         Ok(row.map(|(user_id, created_at, expires_at)| Session {
             id: id.into(),
             user_id: user_id.to_string(),
@@ -53,27 +47,20 @@ impl SessionStore for AccountStore {
     }
 
     async fn extend(&self, id: &str, expires_at: SystemTime) -> Result<bool, StoreError> {
-        let done = sqlx::query("UPDATE sessions SET expires_at = $2 WHERE id = $1 AND expires_at > now()")
+        let query = sqlx::query("UPDATE sessions SET expires_at = $2 WHERE id = $1 AND expires_at > now()")
             .bind(id)
-            .bind(DateTime::<Utc>::from(expires_at))
-            .execute(&self.pool)
-            .await
-            .map_err(store_error)?;
-        Ok(done.rows_affected() > 0)
+            .bind(Timestamp::from(expires_at));
+        self.run(query).await
     }
 
     async fn delete(&self, id: &str) -> Result<(), StoreError> {
-        sqlx::query("DELETE FROM sessions WHERE id = $1").bind(id).execute(&self.pool).await.map_err(store_error)?;
+        self.run(sqlx::query("DELETE FROM sessions WHERE id = $1").bind(id)).await?;
         Ok(())
     }
 
     async fn delete_for_user(&self, user_id: &str) -> Result<(), StoreError> {
         let Ok(user_id) = Uuid::parse_str(user_id) else { return Ok(()) };
-        sqlx::query("DELETE FROM sessions WHERE user_id = $1")
-            .bind(user_id)
-            .execute(&self.pool)
-            .await
-            .map_err(store_error)?;
+        self.run(sqlx::query("DELETE FROM sessions WHERE user_id = $1").bind(user_id)).await?;
         Ok(())
     }
 }
