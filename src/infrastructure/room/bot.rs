@@ -16,11 +16,24 @@ use serde::{Deserialize, Serialize};
 use tokio::time::Instant;
 use uuid::Uuid;
 
-use crate::ai::{Bot, bots::{RulesBot, SearchBot}, ladder::Trained, live};
+use crate::ai::{
+    Bot,
+    bots::{RulesBot, SearchBot},
+    ladder::Trained,
+    live,
+};
 use crate::core::game::actions::{Action, TurnPhase};
 use crate::core::player::{PlayerId, PlayerIdx};
 
-use super::{command::RoomCommand, phase::{Phase, playing::{self, PlayingState}}, room::Room, seat::Seat};
+use super::{
+    command::RoomCommand,
+    phase::{
+        Phase,
+        playing::{self, PlayingState},
+    },
+    room::Room,
+    seat::Seat,
+};
 
 /// How long the bot waits before each action.
 pub const PAUSE: Duration = Duration::from_millis(750);
@@ -90,7 +103,13 @@ impl BotChoice {
 
     /// A seat for this bot, with an id of its own.
     pub fn seat(self) -> Seat {
-        Seat { player_id: PlayerId(Uuid::new_v4()), username: self.seat_name().into(), conn: None, ready: true, bot: Some(self) }
+        Seat {
+            player_id: PlayerId(Uuid::new_v4()),
+            username: self.seat_name().into(),
+            conn: None,
+            ready: true,
+            bot: Some(self),
+        }
     }
 }
 
@@ -151,7 +170,11 @@ pub fn step(room: &mut Room, phase: &mut Phase) -> Option<Phase> {
             Ok(None) => {}
             Ok(next) => return next,
             Err(refused) => {
-                error!("room={} the bot could not draw: {refused:?} seed={}", room.game_id.short(), playing.game.seed().as_u64());
+                error!(
+                    "room={} the bot could not draw: {refused:?} seed={}",
+                    room.game_id.short(),
+                    playing.game.seed().as_u64()
+                );
                 return None;
             }
         }
@@ -203,14 +226,21 @@ pub fn answer(room: &mut Room, playing: &mut PlayingState, ticket: u64, answer: 
         };
         error!(
             "room={} the game refused the bot's {action:?}: {} seed={}",
-            room.game_id.short(), refused.message, playing.game.seed().as_u64(),
+            room.game_id.short(),
+            refused.message,
+            playing.game.seed().as_u64(),
         );
         // Tests stop here: the copy must never be wrong.
         if cfg!(test) {
             panic!("the game refused the bot's {action:?}");
         }
     } else {
-        error!("room={} bot={} crashed while thinking seed={}", room.game_id.short(), choice.as_str(), playing.game.seed().as_u64());
+        error!(
+            "room={} bot={} crashed while thinking seed={}",
+            room.game_id.short(),
+            choice.as_str(),
+            playing.game.seed().as_u64()
+        );
     }
     let legal = live::game(&playing.game).view(seat.as_usize()).legal_actions();
     for action in legal {

@@ -21,16 +21,16 @@ use crate::infrastructure::{
 
 use super::{
     bot::{self, BotChoice},
+    chat::{self, Chat},
     command::{LobbyAction, Request, RoomCommand},
+    listing,
     phase::{Phase, lobby, playing},
+    removal,
     result::{GameResult, Score},
     seat::{Conn, ConnId, JoinStatus, Seat, Watcher},
-    listing,
-    removal,
     seat_requests,
     settings::{self, RoomSettings, Visibility},
     thinkers::Thinkers,
-    chat::{self, Chat},
 };
 use crate::utils::invite_code;
 
@@ -128,10 +128,7 @@ impl Room {
     // ── Seats ──
 
     pub fn seat_idx(&self, player_id: PlayerId) -> Option<PlayerIdx> {
-        self.seats
-            .iter()
-            .position(|seat| seat.as_ref().is_some_and(|s| s.player_id == player_id))
-            .map(PlayerIdx)
+        self.seats.iter().position(|seat| seat.as_ref().is_some_and(|s| s.player_id == player_id)).map(PlayerIdx)
     }
 
     pub fn seat(&self, player_id: PlayerId) -> Option<&Seat> {
@@ -163,9 +160,9 @@ impl Room {
     /// The seat that may change the settings: the creator's, or if the creator has no
     /// seat, whichever person is seated, so a room is never left without a host.
     pub fn host(&self) -> Option<PlayerIdx> {
-        self.creator
-            .and_then(|creator| self.seat_idx(creator))
-            .or_else(|| self.seats.iter().position(|seat| seat.as_ref().is_some_and(|s| s.bot.is_none())).map(PlayerIdx))
+        self.creator.and_then(|creator| self.seat_idx(creator)).or_else(|| {
+            self.seats.iter().position(|seat| seat.as_ref().is_some_and(|s| s.bot.is_none())).map(PlayerIdx)
+        })
     }
 
     /// Takes back everyone's ready, after a game or a change of settings. A bot is ready again at once.
@@ -184,7 +181,8 @@ impl Room {
             self.seats[old] = None;
         }
         if let Some(choice) = self.settings.bot {
-            let free = old.or_else(|| self.seats.iter().rposition(Option::is_none)).expect("checked: a seat for the bot");
+            let free =
+                old.or_else(|| self.seats.iter().rposition(Option::is_none)).expect("checked: a seat for the bot");
             self.seats[free] = Some(choice.seat());
             self.turn_away_knockers();
         }
@@ -226,7 +224,10 @@ impl Room {
     /// Both seats are taken: closes the door on everyone still knocking.
     pub fn turn_away_knockers(&mut self) {
         for watcher in self.knocking.values() {
-            let _ = watcher.conn.tx.try_send(ServerMsg::Close { code: close_code::ROOM_FULL, reason: "The room filled up" });
+            let _ = watcher
+                .conn
+                .tx
+                .try_send(ServerMsg::Close { code: close_code::ROOM_FULL, reason: "The room filled up" });
         }
         self.knocking.clear();
         let spectators = &self.spectators;
@@ -351,12 +352,15 @@ impl Room {
     /// The first message on a new socket: who the player is and the room as they see it.
     pub fn welcome(&self, phase: &Phase, player_id: PlayerId) {
         let seat = self.seat_idx(player_id);
-        self.send_to(player_id, ServerEvent::Welcome {
-            protocol: PROTOCOL_VERSION,
-            server_now: now_ms(),
-            you: You { player_id, seat },
-            room: Box::new(self.view(phase, seat)),
-        });
+        self.send_to(
+            player_id,
+            ServerEvent::Welcome {
+                protocol: PROTOCOL_VERSION,
+                server_now: now_ms(),
+                you: You { player_id, seat },
+                room: Box::new(self.view(phase, seat)),
+            },
+        );
     }
 
     pub fn send_to(&self, player_id: PlayerId, event: ServerEvent) {
@@ -398,7 +402,9 @@ impl Room {
                 warn!("room={} player={player_id} too slow, disconnecting", self.game_id.short());
                 let _ = self.cmd_tx.send(RoomCommand::NetworkDisconnect { player_id, conn_id: conn.id });
             }
-            Err(mpsc::error::TrySendError::Closed(_)) => debug!("room={} player={player_id} socket already closed", self.game_id.short()),
+            Err(mpsc::error::TrySendError::Closed(_)) => {
+                debug!("room={} player={player_id} socket already closed", self.game_id.short())
+            }
         }
     }
 
@@ -542,9 +548,19 @@ impl Room {
     }
 
     /// Carries out a client request and sends its one reply, after the events it caused.
-    fn request(&mut self, phase: &mut Phase, player_id: PlayerId, req_id: Option<ReqId>, request: Request) -> Option<Phase> {
+    fn request(
+        &mut self,
+        phase: &mut Phase,
+        player_id: PlayerId,
+        req_id: Option<ReqId>,
+        request: Request,
+    ) -> Option<Phase> {
         if self.knocking.contains_key(&player_id) && request != Request::Lobby(LobbyAction::Leave) {
-            self.reply(player_id, req_id, Err(ReplyError::new(ErrorCode::NotAPlayer, "Wait for the host to let you in")));
+            self.reply(
+                player_id,
+                req_id,
+                Err(ReplyError::new(ErrorCode::NotAPlayer, "Wait for the host to let you in")),
+            );
             return None;
         }
         let result = match request {
@@ -562,20 +578,28 @@ impl Room {
             Request::Lobby(LobbyAction::NotReady) => lobby::not_ready(self, phase, player_id),
             Request::Lobby(LobbyAction::Chat { text }) => chat::say(self, player_id, &text),
             Request::Lobby(LobbyAction::React { reaction }) => chat::react(self, player_id, reaction),
-            Request::Lobby(LobbyAction::UpdateSettings { settings: new }) => settings::update(self, phase, player_id, new),
+            Request::Lobby(LobbyAction::UpdateSettings { settings: new }) => {
+                settings::update(self, phase, player_id, new)
+            }
             Request::Lobby(LobbyAction::NewInviteLink) if self.is_host(player_id) => {
                 self.new_invite_key();
                 Ok(None)
             }
-            Request::Lobby(LobbyAction::NewInviteLink) => Err(ReplyError::new(ErrorCode::NotHost, "Only the host can make a new link")),
-            Request::Lobby(LobbyAction::Remove { player_id: target }) => removal::remove(self, phase, player_id, target),
+            Request::Lobby(LobbyAction::NewInviteLink) => {
+                Err(ReplyError::new(ErrorCode::NotHost, "Only the host can make a new link"))
+            }
+            Request::Lobby(LobbyAction::Remove { player_id: target }) => {
+                removal::remove(self, phase, player_id, target)
+            }
             Request::Lobby(LobbyAction::RequestSeat) => seat_requests::request(self, phase, player_id),
             Request::Lobby(LobbyAction::AnswerSeatRequest { player_id: requester, accept }) => {
                 seat_requests::answer(self, phase, player_id, requester, accept)
             }
             Request::Game(action) => match phase {
                 Phase::Playing(playing) => playing::action(self, playing, player_id, action),
-                Phase::Lobby | Phase::Countdown(_) => Err(ReplyError::new(ErrorCode::WrongPhase, "The game has not started")),
+                Phase::Lobby | Phase::Countdown(_) => {
+                    Err(ReplyError::new(ErrorCode::WrongPhase, "The game has not started"))
+                }
             },
         };
         match result {
@@ -597,7 +621,8 @@ impl Room {
     fn attach(&mut self, phase: &Phase, player_id: PlayerId, username: String, key: Option<&str>, conn: Conn) {
         let username = self.distinct_name(player_id, username);
         if self.removed.contains(&player_id) {
-            let _ = conn.tx.try_send(ServerMsg::Close { code: close_code::TURNED_AWAY, reason: "The host removed you" });
+            let _ =
+                conn.tx.try_send(ServerMsg::Close { code: close_code::TURNED_AWAY, reason: "The host removed you" });
             return;
         }
         let replaced = if let Some(seat) = self.seat_mut(player_id) {
@@ -624,7 +649,10 @@ impl Room {
             seat_requests::knock(self, player_id, username, conn)
         } else if matches!(phase, Phase::Lobby) && self.seated_count() < 2 {
             // Nobody is seated, or only a bot, which can't let anyone in.
-            let _ = conn.tx.try_send(ServerMsg::Close { code: close_code::NO_HOST, reason: "Nobody is in the room to let you in" });
+            let _ = conn.tx.try_send(ServerMsg::Close {
+                code: close_code::NO_HOST,
+                reason: "Nobody is in the room to let you in",
+            });
             None
         } else if self.spectators.contains_key(&player_id) || self.can_spectate() {
             info!("room={} player={player_id} watching", self.game_id.short());
@@ -643,7 +671,11 @@ impl Room {
 
     /// A name nobody can mistake for a seated player's: a copy of one gets " (2)".
     fn distinct_name(&self, player_id: PlayerId, name: String) -> String {
-        let taken = self.seats.iter().flatten().any(|seat| seat.player_id != player_id && seat.username.to_lowercase() == name.to_lowercase());
+        let taken = self
+            .seats
+            .iter()
+            .flatten()
+            .any(|seat| seat.player_id != player_id && seat.username.to_lowercase() == name.to_lowercase());
         if taken { format!("{name} (2)") } else { name }
     }
 
@@ -652,7 +684,8 @@ impl Room {
         let seat = self.seat_idx(player_id);
         if let Some(seated) = self.seat_mut(player_id) {
             seated.username = name.clone();
-        } else if let Some(visitor) = self.spectators.get_mut(&player_id).or_else(|| self.knocking.get_mut(&player_id)) {
+        } else if let Some(visitor) = self.spectators.get_mut(&player_id).or_else(|| self.knocking.get_mut(&player_id))
+        {
             visitor.name = name.clone();
         } else {
             return;
@@ -671,7 +704,9 @@ impl Room {
             } else {
                 JoinStatus::Knock
             }
-        } else if self.can_spectate() || (self.settings.allow_spectators && player_id.is_some_and(|id| self.spectators.contains_key(&id))) {
+        } else if self.can_spectate()
+            || (self.settings.allow_spectators && player_id.is_some_and(|id| self.spectators.contains_key(&id)))
+        {
             JoinStatus::Spectator
         } else {
             JoinStatus::Full

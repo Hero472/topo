@@ -14,7 +14,11 @@ pub fn game(state: &GameState) -> Game {
     let values = |cards: &[Card]| cards.iter().map(|card| card.value).collect::<Vec<Value>>();
     let board = |seat: usize| {
         let real = state.player(PlayerIdx(seat)).expect("two players");
-        Board { hand: values(&real.hand), personal: values(&real.personal), side: real.side.each_ref().map(|stack| values(stack)) }
+        Board {
+            hand: values(&real.hand),
+            personal: values(&real.personal),
+            side: real.side.each_ref().map(|stack| values(stack)),
+        }
     };
     let mut scales = [Scale::default(); SCALES];
     for (scale, real) in scales.iter_mut().zip(&state.scale_manager().scales) {

@@ -1,14 +1,16 @@
 use std::time::{Duration, Instant};
 
-use actix_web::{web, HttpRequest, HttpResponse};
+use actix_web::{HttpRequest, HttpResponse, web};
 use actix_ws::{CloseCode, CloseReason, Message, Session};
 use futures_util::StreamExt;
 use serde::Deserialize;
 
 use crate::app_state::AppState;
-use crate::infrastructure::protocol::error::ErrorCode;
-use crate::infrastructure::protocol::message::{ClientMsg, Envelope, PROTOCOL_VERSION, ReplyError, ReqIdOnly, ServerMsg, close_code};
 use crate::infrastructure::limits::rate_limit::TokenBucket;
+use crate::infrastructure::protocol::error::ErrorCode;
+use crate::infrastructure::protocol::message::{
+    ClientMsg, Envelope, PROTOCOL_VERSION, ReplyError, ReqIdOnly, ServerMsg, close_code,
+};
 use crate::infrastructure::room::command::Request;
 use crate::infrastructure::room::seat::JoinStatus;
 
@@ -38,7 +40,6 @@ pub async fn ws_handler(
     path: web::Path<String>,
     query: web::Query<WsQuery>,
 ) -> Result<HttpResponse, actix_web::Error> {
-
     let origin = req.headers().get(actix_web::http::header::ORIGIN).and_then(|v| v.to_str().ok());
     if !state.allowed_origins.allows(origin) {
         log::warn!("socket refused: origin {origin:?} is not allowed");
@@ -74,16 +75,17 @@ pub async fn ws_handler(
     match room.preview(Some(player_id), query.key.clone()).await.map(|preview| preview.join) {
         None => return refuse(&req, body, close_code::ROOM_CLOSED, "Room not found"),
         Some(JoinStatus::Full) => return refuse(&req, body, close_code::ROOM_FULL, "Room is full"),
-        Some(JoinStatus::NoHost) => return refuse(&req, body, close_code::NO_HOST, "Nobody is in the room to let you in"),
+        Some(JoinStatus::NoHost) => {
+            return refuse(&req, body, close_code::NO_HOST, "Nobody is in the room to let you in");
+        }
         Some(_) => {}
     }
 
     // ── 2. Upgrade, then attach: the room seats, reconnects or lets the player watch ──
-    let (response, mut session, msg_stream) = actix_ws::handle(&req, body)
-        .map_err(|e| {
-            log::warn!("room={} player={player_id} socket upgrade failed: {e}", room.game_id.short());
-            actix_web::error::ErrorInternalServerError(e)
-        })?;
+    let (response, mut session, msg_stream) = actix_ws::handle(&req, body).map_err(|e| {
+        log::warn!("room={} player={player_id} socket upgrade failed: {e}", room.game_id.short());
+        actix_web::error::ErrorInternalServerError(e)
+    })?;
 
     let mut msg_stream = msg_stream.max_frame_size(MAX_FRAME);
     let (conn_id, mut event_rx) = room.attach(player_id, username, query.key.clone());
@@ -213,7 +215,12 @@ fn close_reason(code: impl Into<CloseCode>, description: &str) -> CloseReason {
 
 /// Accepts the WebSocket only to close it straight away with `code`. Browsers can't read the
 /// HTTP status of a refused handshake, but they can read a close code.
-fn refuse(req: &HttpRequest, body: web::Payload, code: u16, description: &str) -> Result<HttpResponse, actix_web::Error> {
+fn refuse(
+    req: &HttpRequest,
+    body: web::Payload,
+    code: u16,
+    description: &str,
+) -> Result<HttpResponse, actix_web::Error> {
     log::info!("socket refused: {code} {description}");
     let (response, session, _msg_stream) = actix_ws::handle(req, body)?;
     let reason = close_reason(code, description);

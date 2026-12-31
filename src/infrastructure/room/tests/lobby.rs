@@ -8,13 +8,19 @@ async fn joining_announces_players_and_waits_for_the_second() {
     let mut alice = room.join(1, "Alice").await;
     let (you, view) = welcome(&alice.events()).expect("welcome");
     assert_eq!(you, You { player_id: alice.id, seat: Some(PlayerIdx(0)) });
-    assert_eq!((view.phase, view.seats[0].as_ref().map(|s| s.name.as_str()), view.seats[1].is_none()), (PhaseView::Lobby, Some("Alice"), true));
+    assert_eq!(
+        (view.phase, view.seats[0].as_ref().map(|s| s.name.as_str()), view.seats[1].is_none()),
+        (PhaseView::Lobby, Some("Alice"), true)
+    );
 
     let mut bob = room.join(2, "Bob").await;
     // The newcomer's welcome shows who is seated; the others hear of the newcomer.
     let (you, view) = welcome(&bob.events()).expect("welcome");
     assert_eq!(you.seat, Some(PlayerIdx(1)));
-    assert_eq!(view.seats.each_ref().map(|s| s.as_ref().map(|s| s.name.clone())), [Some("Alice".into()), Some("Bob".into())]);
+    assert_eq!(
+        view.seats.each_ref().map(|s| s.as_ref().map(|s| s.name.clone())),
+        [Some("Alice".into()), Some("Bob".into())]
+    );
     let alice_heard = alice.events();
     assert_eq!(alice_heard, vec![ServerEvent::PlayerJoined { seat: PlayerIdx(1), name: "Bob".into() }]);
 
@@ -72,7 +78,13 @@ async fn the_invite_preview_shows_the_host_and_the_free_seat() {
 
     let seen = preview().await;
     assert_eq!((seen.host_name.as_deref(), seen.host_online, seen.seats_free), (Some("Alice"), true, 1));
-    assert_eq!((seen.join, seen.settings), (JoinStatus::New, RoomSettings { turn_seconds: Seconds(TURN), visibility: Visibility::Public, ..RoomSettings::default() }));
+    assert_eq!(
+        (seen.join, seen.settings),
+        (
+            JoinStatus::New,
+            RoomSettings { turn_seconds: Seconds(TURN), visibility: Visibility::Public, ..RoomSettings::default() }
+        )
+    );
 
     room.disconnect(&alice);
     settle().await;

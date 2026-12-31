@@ -4,11 +4,7 @@
 #[derive(Debug, Clone)]
 pub struct AllowedOrigins(Vec<String>);
 
-const DEFAULT_ORIGINS: &[&str] = &[
-    "https://playtopo.cl",
-    "https://www.playtopo.cl",
-    "https://topo-frontend.pages.dev",
-];
+const DEFAULT_ORIGINS: &[&str] = &["https://playtopo.cl", "https://www.playtopo.cl", "https://topo-frontend.pages.dev"];
 /// The Vite dev server. Only in a debug build: in production, a page on a visitor's own
 /// computer is another site like any other.
 const DEV_ORIGIN: &str = "http://localhost:5173";

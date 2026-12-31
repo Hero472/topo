@@ -22,7 +22,9 @@ impl BotView<'_> {
 
         for (stack, cards) in self.me.side.iter().enumerate() {
             let Some(&card) = cards.last() else { continue };
-            actions.extend(self.scales_for(card).map(|scale_idx| Action::PlaySide { stack_idx: StackIdx(stack), scale_idx }));
+            actions.extend(
+                self.scales_for(card).map(|scale_idx| Action::PlaySide { stack_idx: StackIdx(stack), scale_idx }),
+            );
         }
 
         for (i, &card) in self.hand.iter().enumerate() {
@@ -43,7 +45,9 @@ impl BotView<'_> {
     /// The scales `card` fits on: only the first free one for an Ace.
     fn scales_for(&self, card: Value) -> impl Iterator<Item = ScaleIdx> {
         let limit = if card == ACE { 1 } else { usize::MAX };
-        self.scales.iter().enumerate()
+        self.scales
+            .iter()
+            .enumerate()
             .filter(move |(_, scale)| scale.accepts(card))
             .map(|(i, _)| ScaleIdx(i))
             .take(limit)
@@ -52,7 +56,10 @@ impl BotView<'_> {
     /// The side stacks a card can go to: only the first of the empty ones.
     fn stacks(&self) -> impl Iterator<Item = StackIdx> {
         let first_empty = self.me.side.iter().position(|stack| stack.is_empty());
-        self.me.side.iter().enumerate()
+        self.me
+            .side
+            .iter()
+            .enumerate()
             .filter(move |(i, stack)| !stack.is_empty() || first_empty == Some(*i))
             .map(|(i, _)| StackIdx(i))
     }

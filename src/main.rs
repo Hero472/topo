@@ -49,7 +49,8 @@ async fn main() -> std::io::Result<()> {
 }
 
 fn cors(allowed_origins: &AllowedOrigins) -> Cors {
-    allowed_origins.iter()
+    allowed_origins
+        .iter()
         .fold(Cors::default(), |cors, origin| cors.allowed_origin(origin))
         .allowed_methods(vec!["GET", "POST", "PUT", "OPTIONS"])
         .allowed_headers(vec!["Content-Type", "Authorization"])

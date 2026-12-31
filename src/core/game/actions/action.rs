@@ -1,4 +1,4 @@
-use serde::{Serialize, Deserialize};
+use serde::{Deserialize, Serialize};
 
 use crate::core::game_index::{HandIdx, ScaleIdx, StackIdx};
 
@@ -9,16 +9,16 @@ pub enum Action {
     Draw,
     /// Open a new scale using a card from the hand.
     OpenScale {
-        hand_idx: HandIdx
+        hand_idx: HandIdx,
     },
     /// Play a card from hand onto an existing scale.
     PlayHand {
         hand_idx: HandIdx,
-        scale_idx: ScaleIdx
+        scale_idx: ScaleIdx,
     },
     /// Play the top card of the personal pile onto an existing scale.
     PlayPersonal {
-        scale_idx: ScaleIdx
+        scale_idx: ScaleIdx,
     },
     /// Play the top card of a side stack onto an existing scale.
     PlaySide {

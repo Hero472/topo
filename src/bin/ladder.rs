@@ -46,7 +46,13 @@ fn main() -> ExitCode {
     let size = std::fs::metadata(&to).map_or(0, |m| m.len());
     println!(
         "{} ({}, {} games) is now {} at Level {}: {} ({} KB). Build and deploy the server to play it on the site.",
-        args.bot, bot.brain.describe(), bot.games, args.level, level.level(), to.display(), size / 1024,
+        args.bot,
+        bot.brain.describe(),
+        bot.games,
+        args.level,
+        level.level(),
+        to.display(),
+        size / 1024,
     );
     ExitCode::SUCCESS
 }

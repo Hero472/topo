@@ -16,12 +16,17 @@ async fn start(room: &TestRoom, alice: &mut Client) {
     room.ready_one(alice.id);
     sleep(Duration::from_secs(3)).await;
     settle().await;
-    assert!(alice.events().iter().any(|e| matches!(e, ServerEvent::GameStarted { game } if game.turn.seat == PlayerIdx(0))));
+    assert!(
+        alice.events().iter().any(|e| matches!(e, ServerEvent::GameStarted { game } if game.turn.seat == PlayerIdx(0)))
+    );
 }
 
 /// Cards the bot moved, among `events`.
 fn bot_moves(events: &[ServerEvent]) -> usize {
-    events.iter().filter(|e| matches!(e, ServerEvent::CardMoved { from, .. } if from_seat(from) == Some(PlayerIdx(1)))).count()
+    events
+        .iter()
+        .filter(|e| matches!(e, ServerEvent::CardMoved { from, .. } if from_seat(from) == Some(PlayerIdx(1))))
+        .count()
 }
 
 fn from_seat(zone: &Zone) -> Option<PlayerIdx> {
@@ -89,7 +94,13 @@ async fn the_bot_draws_at_once_then_moves_after_a_pause() {
     settle().await;
     let events = alice.events();
     assert_eq!(turn_started(&events), Some(PlayerIdx(1)));
-    assert!(has(&events, |e| matches!(e, ServerEvent::CardMoved { from: Zone::Dealer, to: Zone::Hand { seat: PlayerIdx(1), .. }, .. })), "the bot drew");
+    assert!(
+        has(&events, |e| matches!(
+            e,
+            ServerEvent::CardMoved { from: Zone::Dealer, to: Zone::Hand { seat: PlayerIdx(1), .. }, .. }
+        )),
+        "the bot drew"
+    );
     assert_eq!(bot_moves(&events), 0, "nothing before the pause");
 
     sleep(PAUSE).await;
@@ -105,9 +116,16 @@ async fn a_whole_game_against_each_bot_ends_and_a_rematch_starts() {
         let events = play_out(&room, &mut alice).await;
         let result = result(&events).expect("a result");
         // Alice only ever moves her first card aside, so once her hand is empty she misses turns.
-        assert!(matches!(result.reason, EndReason::Cleared | EndReason::NoMovesLeft | EndReason::MissedTurns), "{bot:?}: {:?}", result.reason);
+        assert!(
+            matches!(result.reason, EndReason::Cleared | EndReason::NoMovesLeft | EndReason::MissedTurns),
+            "{bot:?}: {:?}",
+            result.reason
+        );
         assert!(result.players[1].cards_played > 0, "{bot:?} played");
-        assert!(has(&events, |e| matches!(e, ServerEvent::PlayerReady { seat: PlayerIdx(1), ready: true })), "the bot wants a rematch");
+        assert!(
+            has(&events, |e| matches!(e, ServerEvent::PlayerReady { seat: PlayerIdx(1), ready: true })),
+            "the bot wants a rematch"
+        );
 
         room.request(alice.id, None, Request::Lobby(LobbyAction::PlayAgain));
         sleep(Duration::from_secs(3)).await;
@@ -242,6 +260,7 @@ async fn a_room_with_a_bot_is_never_listed() {
 
 #[test]
 fn a_room_with_a_bot_must_be_private() {
-    let settings = RoomSettings { bot: Some(BotChoice::Lenora), visibility: Visibility::Public, ..RoomSettings::default() };
+    let settings =
+        RoomSettings { bot: Some(BotChoice::Lenora), visibility: Visibility::Public, ..RoomSettings::default() };
     assert_eq!(settings.validate(), Err("a room with a bot must be private"));
 }

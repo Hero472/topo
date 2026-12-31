@@ -200,7 +200,11 @@ mod tests {
         }
         assert_eq!(store.rename(&token, "Spam".into(), now), Err(RenameRefused::TooFast));
         assert_eq!(store.guest(&token, now).unwrap().1, "Pedro 2");
-        assert_eq!(store.rename(&token, "Pedro".into(), now + Duration::from_secs(300)), Ok(player), "one more after 5 minutes");
+        assert_eq!(
+            store.rename(&token, "Pedro".into(), now + Duration::from_secs(300)),
+            Ok(player),
+            "one more after 5 minutes"
+        );
     }
 
     #[test]

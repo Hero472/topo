@@ -9,12 +9,12 @@ use crate::core::player::{PlayerId, PlayerIdx};
 use crate::infrastructure::clock::unix_ms;
 use crate::infrastructure::protocol::error::ErrorCode;
 use crate::infrastructure::protocol::message::ReplyError;
+use crate::infrastructure::protocol::server_event::{ServerEvent, TurnEnd};
+use crate::infrastructure::protocol::views::{GameView, TurnView, final_view, game_view};
 use crate::infrastructure::room::bot::{BotChoice, BotTurn};
 use crate::infrastructure::room::moves;
 use crate::infrastructure::room::result::{EndReason, GameResult, PlayerStats};
 use crate::infrastructure::room::room::{LeaveReason, Room};
-use crate::infrastructure::protocol::server_event::{ServerEvent, TurnEnd};
-use crate::infrastructure::protocol::views::{GameView, TurnView, final_view, game_view};
 
 use super::Phase;
 
@@ -52,7 +52,12 @@ impl PlayingState {
     fn result(&self, winner: Option<PlayerIdx>, reason: EndReason) -> GameResult {
         let stats = |seat: usize| PlayerStats {
             cards_played: self.played[seat],
-            cards_left: self.game.players().iter().find(|b| b.player_idx == PlayerIdx(seat)).map_or(0, |b| b.hand.len() + b.personal.len()),
+            cards_left: self
+                .game
+                .players()
+                .iter()
+                .find(|b| b.player_idx == PlayerIdx(seat))
+                .map_or(0, |b| b.hand.len() + b.personal.len()),
         };
         GameResult {
             winner,
@@ -81,7 +86,10 @@ impl PlayingState {
         if thought.moves > 0 {
             info!(
                 "room={} bot thought moves={} average_us={} slowest_us={}",
-                room.game_id.short(), thought.moves, thought.total_micros / u64::from(thought.moves), thought.slowest_micros,
+                room.game_id.short(),
+                thought.moves,
+                thought.total_micros / u64::from(thought.moves),
+                thought.slowest_micros,
             );
         }
         match winner {
@@ -120,7 +128,8 @@ pub fn start(room: &mut Room) -> PlayingState {
     let seed = room.seed.take().unwrap_or_else(|| Seed(rand::rng().random::<u64>()));
 
     let rules = room.settings.rules;
-    let mut game = GameState::new(room.game_id.clone(), seed, rules.board_size, rules.hand_size, room.settings.turn_seconds);
+    let mut game =
+        GameState::new(room.game_id.clone(), seed, rules.board_size, rules.hand_size, room.settings.turn_seconds);
     game.start_game(); // The seed picks who starts the first game
     // After that, the players take turns starting.
     if let Some(last) = room.last_starter {
@@ -136,12 +145,20 @@ pub fn start(room: &mut Room) -> PlayingState {
     }
 
     let mut playing = PlayingState {
-        game, turn_deadline: Instant::now(), turn_number: 0, missed: [0, 0], played: [0, 0], started_at: Instant::now(), bot: BotTurn::default(),
+        game,
+        turn_deadline: Instant::now(),
+        turn_number: 0,
+        missed: [0, 0],
+        played: [0, 0],
+        started_at: Instant::now(),
+        bot: BotTurn::default(),
     };
     playing.start_turn(room.settings.turn_seconds);
     info!(
         "room={} game started first_seat={} bot={}",
-        room.game_id.short(), playing.game.current_turn().as_usize(), room.settings.bot.map_or("none", BotChoice::as_str),
+        room.game_id.short(),
+        playing.game.current_turn().as_usize(),
+        room.settings.bot.map_or("none", BotChoice::as_str),
     );
     room.send_views(|seat| ServerEvent::GameStarted { game: playing.view(seat) });
 
@@ -188,7 +205,10 @@ pub fn action(
     if action != Action::Draw {
         playing.missed[player_idx.as_usize()] = 0;
     }
-    if matches!(action, Action::OpenScale { .. } | Action::PlayHand { .. } | Action::PlayPersonal { .. } | Action::PlaySide { .. }) {
+    if matches!(
+        action,
+        Action::OpenScale { .. } | Action::PlayHand { .. } | Action::PlayPersonal { .. } | Action::PlaySide { .. }
+    ) {
         playing.played[player_idx.as_usize()] += 1;
     }
     moves::announce(room, &playing.game, player_idx, &action, &result);
@@ -262,7 +282,12 @@ mod tests {
     use tokio::sync::mpsc;
 
     use super::*;
-    use crate::core::game::{board::PlayerBoard, card::{Card, Suit}, dealer::CardDealer, deck::DeckColor};
+    use crate::core::game::{
+        board::PlayerBoard,
+        card::{Card, Suit},
+        dealer::CardDealer,
+        deck::DeckColor,
+    };
     use crate::core::game_id::GameId;
     use crate::infrastructure::room::{settings::RoomSettings, thinkers::Thinkers};
 
@@ -282,7 +307,15 @@ mod tests {
         let mut dealer = CardDealer::new(Seed(0));
         dealer.draw_pile.cards.clear();
         let game = GameState::test_new(vec![seat_0, seat_1], PlayerIdx(0), dealer, Seconds(60));
-        let playing = PlayingState { game, turn_deadline: Instant::now(), turn_number: 1, missed: [0, 0], played: [0, 0], started_at: Instant::now(), bot: BotTurn::default() };
+        let playing = PlayingState {
+            game,
+            turn_deadline: Instant::now(),
+            turn_number: 1,
+            missed: [0, 0],
+            played: [0, 0],
+            started_at: Instant::now(),
+            bot: BotTurn::default(),
+        };
         (room, playing)
     }
 

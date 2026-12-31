@@ -8,7 +8,10 @@ async fn a_request_gets_one_reply_after_its_events() {
     settle().await;
 
     let msgs = alice.messages();
-    assert!(matches!(msgs.first(), Some(ServerMsg::Event { event: ServerEvent::CardMoved { from: Zone::Dealer, .. } })));
+    assert!(matches!(
+        msgs.first(),
+        Some(ServerMsg::Event { event: ServerEvent::CardMoved { from: Zone::Dealer, .. } })
+    ));
     assert_eq!(replies(&msgs), vec![&Reply { req_id: Some(1), ok: true, error: None }]);
     assert!(matches!(msgs.last(), Some(ServerMsg::Reply(_))), "the reply comes last");
 }
@@ -52,7 +55,8 @@ async fn ready_twice_is_answered_ok_both_times() {
     let msgs = alice.messages();
     let answered: Vec<_> = replies(&msgs).iter().map(|r| (r.req_id, r.ok)).collect();
     assert_eq!(answered, vec![(Some(1), true), (Some(2), true)]);
-    let readies = msgs.iter().filter(|m| matches!(m, ServerMsg::Event { event: ServerEvent::PlayerReady { .. } })).count();
+    let readies =
+        msgs.iter().filter(|m| matches!(m, ServerMsg::Event { event: ServerEvent::PlayerReady { .. } })).count();
     assert_eq!(readies, 1, "only the first one is announced");
 }
 

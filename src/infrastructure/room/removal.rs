@@ -4,13 +4,24 @@
 use log::info;
 
 use crate::core::player::PlayerId;
-use crate::infrastructure::protocol::{error::ErrorCode, message::{ReplyError, ServerMsg, close_code}};
+use crate::infrastructure::protocol::{
+    error::ErrorCode,
+    message::{ReplyError, ServerMsg, close_code},
+};
 
-use super::{phase::Phase, room::{LeaveReason, Room}};
+use super::{
+    phase::Phase,
+    room::{LeaveReason, Room},
+};
 
 const REMOVED: &str = "The host removed you";
 
-pub fn remove(room: &mut Room, phase: &mut Phase, host: PlayerId, target: PlayerId) -> Result<Option<Phase>, ReplyError> {
+pub fn remove(
+    room: &mut Room,
+    phase: &mut Phase,
+    host: PlayerId,
+    target: PlayerId,
+) -> Result<Option<Phase>, ReplyError> {
     if !room.is_host(host) {
         return Err(ReplyError::new(ErrorCode::NotHost, "Only the host can remove someone"));
     }

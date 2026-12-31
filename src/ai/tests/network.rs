@@ -3,13 +3,13 @@ use std::time::Instant;
 
 use super::train::{quick, sample, temporary, train};
 use super::*;
+use crate::ai::Bot;
 use crate::ai::arena::{Arena, Tally};
 use crate::ai::bots::{RulesBot, SearchBot, by_name_in};
 use crate::ai::eval::{Active, Brain, Evaluator, INPUTS, Network, inputs};
 use crate::ai::model::{self, LoadError, Model, checksum};
 use crate::ai::sim::{SCALES, Scale};
 use crate::ai::train::{Adam, Change, Settings, TEST_DEALS, add_up, batches, learn, play_game};
-use crate::ai::Bot;
 
 /// Where each part starts, from the layout in [`inputs`].
 const MY_HAND: usize = 0;
@@ -137,7 +137,10 @@ fn backpropagation_matches_the_slope_of_the_loss() {
         let layer = &network.layers[index];
         let first_layer_inputs: Vec<usize> = active.iter().map(|(i, _)| usize::from(*i)).take(5).collect();
         let weights: Vec<usize> = if index == 0 {
-            first_layer_inputs.iter().flat_map(|input| (0..layer.outputs).map(move |o| input * layer.outputs + o)).collect()
+            first_layer_inputs
+                .iter()
+                .flat_map(|input| (0..layer.outputs).map(move |o| input * layer.outputs + o))
+                .collect()
         } else {
             (0..layer.weights.len()).collect()
         };
@@ -145,13 +148,20 @@ fn backpropagation_matches_the_slope_of_the_loss() {
             let nudged = |by: f32| {
                 let mut copy = network.clone();
                 let layer = &mut copy.layers[index];
-                if is_bias { layer.bias[slot] += by } else { layer.weights[slot] += by }
+                if is_bias {
+                    layer.bias[slot] += by
+                } else {
+                    layer.weights[slot] += by
+                }
                 log_loss(&copy, &active, target)
             };
             let slope = (nudged(step) - nudged(-step)) / (2.0 * f64::from(step));
             let sum = &sums.layers[index];
             let back = -f64::from(if is_bias { sum.bias[slot] } else { sum.weights[slot] });
-            assert!((slope - back).abs() < 1e-3 + 0.02 * slope.abs(), "layer {index}, bias {is_bias}, slot {slot}: {slope} vs {back}");
+            assert!(
+                (slope - back).abs() < 1e-3 + 0.02 * slope.abs(),
+                "layer {index}, bias {is_bias}, slot {slot}: {slope} vs {back}"
+            );
             checked += 1;
         }
     }
@@ -258,7 +268,9 @@ fn stopping_and_going_on_with_adam_trains_the_same_network() {
     train_adam(&mut stopped, &mut stopped_adam, &settings, 0, 4);
     let saved = Model { brain: stopped.into(), settings, games: 4, target: 8, adam: Some(stopped_adam) }.to_bytes();
     let mut resumed = Model::from_bytes(&saved).unwrap();
-    let (Brain::Network(network), Some(adam)) = (&mut resumed.brain, &mut resumed.adam) else { panic!("it was a network with Adam") };
+    let (Brain::Network(network), Some(adam)) = (&mut resumed.brain, &mut resumed.adam) else {
+        panic!("it was a network with Adam")
+    };
     train_adam(network, adam, &resumed.settings, 4, 8);
 
     assert_eq!((&*network, &*adam), (&straight, &straight_adam));
@@ -372,7 +384,10 @@ fn a_grown_network_still_learns() {
     assert!(network.win_chance(&lost) < 0.1);
     // The first layer's new neurons (8 to 15) start with weights of 0 into the old ones (0 to 3)
     let into_old = |network: &Network| -> Vec<f32> {
-        (8..16).flat_map(|input| (0..4).map(move |output| (input, output))).map(|(i, o)| network.layers[1].weights[i * 8 + o]).collect()
+        (8..16)
+            .flat_map(|input| (0..4).map(move |output| (input, output)))
+            .map(|(i, o)| network.layers[1].weights[i * 8 + o])
+            .collect()
     };
     assert!(into_old(&start).iter().all(|&w| w == 0.0));
     assert!(into_old(&network).iter().any(|&w| w != 0.0), "then they found a use");
@@ -462,7 +477,8 @@ fn a_network_and_its_shared_copy_score_the_same() {
 #[ignore = "only means something in release"]
 fn network_moves_are_quick() {
     let mut bot = SearchBot::new("timed", Network::new(&[64, 32], 0));
-    let games: Vec<Game> = (0..400).filter_map(|seed| game_in_progress(seed, 10 + seed as usize % 60)).take(100).collect();
+    let games: Vec<Game> =
+        (0..400).filter_map(|seed| game_in_progress(seed, 10 + seed as usize % 60)).take(100).collect();
     let start = Instant::now();
     for game in &games {
         let view = game.view(game.turn());
@@ -485,7 +501,10 @@ fn network_training_makes_it_better() {
     let share = |network: Network| {
         let network = Arc::new(network);
         let arena = Arena {
-            bots: [Box::new(move |_| Box::new(SearchBot { limit: 200, ..SearchBot::new("net", network.clone()) })), Box::new(|_| Box::new(RulesBot))],
+            bots: [
+                Box::new(move |_| Box::new(SearchBot { limit: 200, ..SearchBot::new("net", network.clone()) })),
+                Box::new(|_| Box::new(RulesBot)),
+            ],
             rules: crate::ai::sim::Rules::default(),
             max_turns: 2000,
         };

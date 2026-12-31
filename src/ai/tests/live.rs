@@ -3,7 +3,12 @@
 
 use rand::{RngExt, SeedableRng, rngs::StdRng};
 
-use crate::ai::{Bot, bots::{RulesBot, SearchBot}, live, sim::{Game, Passed, Rules, Step}};
+use crate::ai::{
+    Bot,
+    bots::{RulesBot, SearchBot},
+    live,
+    sim::{Game, Passed, Rules, Step},
+};
 use crate::core::game::actions::{Action, MoveSuccess};
 use crate::core::game::state::{GameState, Seconds, state_types::Seed};
 use crate::core::game_id::GameId;
@@ -33,7 +38,9 @@ fn compare(seed: u64, mut bots: Option<[&mut dyn Bot; 2]>) -> usize {
         let context = format!("seed {seed}, action {played}, {action:?}");
         let seat = game.turn();
         let step = game.apply(&action).unwrap_or_else(|_| panic!("the simulator refuses, {context}"));
-        let real = engine.apply_move(PlayerIdx(seat), action.clone()).unwrap_or_else(|e| panic!("the engine refuses: {e:?}, {context}"));
+        let real = engine
+            .apply_move(PlayerIdx(seat), action.clone())
+            .unwrap_or_else(|e| panic!("the engine refuses: {e:?}, {context}"));
         if matches!(real.success, MoveSuccess::GameWon { .. }) {
             assert_eq!(step, Step::Won, "{context}");
             return played;

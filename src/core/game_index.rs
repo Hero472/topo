@@ -16,7 +16,11 @@ impl From<usize> for HandIdx {
     }
 }
 
-impl HandIdx { pub fn as_usize(self) -> usize { self.0 } }
+impl HandIdx {
+    pub fn as_usize(self) -> usize {
+        self.0
+    }
+}
 
 #[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -34,7 +38,11 @@ impl From<usize> for ScaleIdx {
     }
 }
 
-impl ScaleIdx { pub fn as_usize(self) -> usize { self.0 } }
+impl ScaleIdx {
+    pub fn as_usize(self) -> usize {
+        self.0
+    }
+}
 
 #[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -52,4 +60,8 @@ impl From<usize> for StackIdx {
     }
 }
 
-impl StackIdx { pub fn as_usize(self) -> usize { self.0 } }
+impl StackIdx {
+    pub fn as_usize(self) -> usize {
+        self.0
+    }
+}

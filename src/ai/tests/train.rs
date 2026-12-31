@@ -184,7 +184,13 @@ pub(super) fn sample() -> Model {
     let mut formula = Formula::default();
     formula.weights[14] = 0.25;
     formula.bias = -1.5;
-    Model { brain: formula.into(), settings: Settings { seed: 7, ..quick() }, games: 1234, target: 1_000_000, adam: None }
+    Model {
+        brain: formula.into(),
+        settings: Settings { seed: 7, ..quick() },
+        games: 1234,
+        target: 1_000_000,
+        adam: None,
+    }
 }
 
 #[test]
@@ -257,7 +263,10 @@ fn training_does_not_make_it_worse() {
     train(&mut trained, &settings, 0, 1_000);
     let share = |formula: Formula| {
         let arena = Arena {
-            bots: [Box::new(move |_| Box::new(SearchBot::new("trained", formula.clone()))), Box::new(|_| Box::new(RulesBot))],
+            bots: [
+                Box::new(move |_| Box::new(SearchBot::new("trained", formula.clone()))),
+                Box::new(|_| Box::new(RulesBot)),
+            ],
             rules: Rules::default(),
             max_turns: 2000,
         };

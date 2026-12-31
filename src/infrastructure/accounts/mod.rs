@@ -3,13 +3,13 @@
 
 mod email_tokens;
 pub mod http;
+#[cfg(test)]
+mod http_tests;
 mod identities;
+mod logins;
 pub mod service;
 mod sessions;
 pub mod settings;
-#[cfg(test)]
-mod http_tests;
-mod logins;
 #[cfg(test)]
 mod tests;
 mod users;

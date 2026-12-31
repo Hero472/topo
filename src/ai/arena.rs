@@ -50,7 +50,8 @@ impl Arena {
             let [moves0, moves1] = &mut deal.moves;
             let mut bot0 = Timed { bot: bot0.as_mut(), moves: moves0 };
             let mut bot1 = Timed { bot: bot1.as_mut(), moves: moves1 };
-            let seats: [&mut dyn Bot; 2] = if first_seat == 0 { [&mut bot0, &mut bot1] } else { [&mut bot1, &mut bot0] };
+            let seats: [&mut dyn Bot; 2] =
+                if first_seat == 0 { [&mut bot0, &mut bot1] } else { [&mut bot1, &mut bot0] };
             let result = play(&mut game, seats, self.max_turns).map_err(|error| DealError { seed, error })?;
             deal.turns += u64::from(result.turns);
             match result.outcome {
@@ -217,7 +218,12 @@ impl Tally {
             );
         }
         let turns = if self.deals == 0 { 0 } else { self.turns / self.games() };
-        let _ = write!(text, "draws {}, unfinished {}, {turns} turns a game", thousands(self.draws), thousands(self.unfinished));
+        let _ = write!(
+            text,
+            "draws {}, unfinished {}, {turns} turns a game",
+            thousands(self.draws),
+            thousands(self.unfinished)
+        );
         if self.unfinished > 0 {
             text.push_str(" (deals with an unfinished game are left out of the percentages)");
         }

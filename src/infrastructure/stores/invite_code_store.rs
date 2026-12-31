@@ -1,5 +1,5 @@
-use std::collections::HashMap;
 use crate::{core::game_id::GameId, utils::invite_code::InviteCode};
+use std::collections::HashMap;
 
 #[derive(Default)]
 pub struct InviteCodeStore {

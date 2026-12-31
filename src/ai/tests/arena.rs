@@ -128,7 +128,11 @@ impl Bot for Cheater {
 
 #[test]
 fn a_broken_contract_names_the_bot_and_the_deal() {
-    let arena = Arena { bots: [by_name("random").unwrap(), Box::new(|_| Box::new(Cheater))], rules: Rules::default(), max_turns: 2000 };
+    let arena = Arena {
+        bots: [by_name("random").unwrap(), Box::new(|_| Box::new(Cheater))],
+        rules: Rules::default(),
+        max_turns: 2000,
+    };
     let mut tally = Tally::default();
     let error = arena.play_deal(7, &mut tally).unwrap_err();
     assert!(matches!(&error, DealError { seed: 7, error: BadAnswer { bot, .. } } if bot == "cheater"), "{error:?}");

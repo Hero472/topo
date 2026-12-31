@@ -35,11 +35,16 @@ pub type ReqId = u64;
 #[serde(tag = "kind", rename_all = "snake_case")]
 #[allow(clippy::large_enum_variant)] // Nearly every message is an event; boxing them would cost more.
 pub enum ServerMsg {
-    Event { event: ServerEvent },
+    Event {
+        event: ServerEvent,
+    },
     Reply(Reply),
     /// Not sent as a message: tells the socket to close with this code. Always the last one.
     #[serde(skip)]
-    Close { code: u16, reason: &'static str },
+    Close {
+        code: u16,
+        reason: &'static str,
+    },
 }
 
 impl ServerMsg {
@@ -119,7 +124,10 @@ mod tests {
     #[test]
     fn an_event_is_wrapped_with_its_seq() {
         let msg = ServerMsg::event(ServerEvent::PlayerReady { seat: crate::core::player::PlayerIdx(1), ready: true });
-        assert_eq!(wire(7, &msg), json!({ "seq": 7, "kind": "event", "event": { "type": "player_ready", "seat": 1, "ready": true } }));
+        assert_eq!(
+            wire(7, &msg),
+            json!({ "seq": 7, "kind": "event", "event": { "type": "player_ready", "seat": 1, "ready": true } })
+        );
     }
 
     fn parse(json: &str) -> Result<ClientMsg<Request>, serde_json::Error> {

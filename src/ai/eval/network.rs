@@ -49,7 +49,8 @@ impl Network {
     pub fn new(hidden: &[usize], seed: u64) -> Self {
         let mut rng = StdRng::seed_from_u64(seed);
         let sizes: Vec<usize> = [INPUTS].into_iter().chain(hidden.iter().copied()).chain([1]).collect();
-        let layers = sizes.windows(2)
+        let layers = sizes
+            .windows(2)
             .map(|pair| {
                 let mut layer = Layer::zero(pair[0], pair[1]);
                 // He initialization, from a uniform distribution
@@ -77,13 +78,16 @@ impl Network {
             Some(last) if wider => hidden[last],
             _ => INPUTS,
         };
-        let deeper = wider && added.iter().all(|&size| {
-            let fits = size >= before;
-            before = size;
-            fits
-        });
+        let deeper = wider
+            && added.iter().all(|&size| {
+                let fits = size >= before;
+                before = size;
+                fits
+            });
         if !deeper {
-            return Err(format!("{old:?} can't grow into {hidden:?}: keep every layer and make each one the same size or bigger, and add layers only after them, each at least as big as the one before"));
+            return Err(format!(
+                "{old:?} can't grow into {hidden:?}: keep every layer and make each one the same size or bigger, and add layers only after them, each at least as big as the one before"
+            ));
         }
         let mut grown = Self::new(hidden, seed);
         // How many of the previous layer's values are the old network's
@@ -98,7 +102,8 @@ impl Network {
                 Some(was) => {
                     for input in 0..layer.inputs {
                         for output in 0..was.outputs {
-                            layer.weights[input * outputs + output] = if input < real { was.weights[input * was.outputs + output] } else { 0.0 };
+                            layer.weights[input * outputs + output] =
+                                if input < real { was.weights[input * was.outputs + output] } else { 0.0 };
                         }
                     }
                     layer.bias[..was.outputs].copy_from_slice(&was.bias);

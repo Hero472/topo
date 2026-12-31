@@ -1,5 +1,10 @@
 use super::*;
-use crate::ai::{Bot, bots::RandomBot, play::{Finished, Outcome, play}, sim::KING};
+use crate::ai::{
+    Bot,
+    bots::RandomBot,
+    play::{Finished, Outcome, play},
+    sim::KING,
+};
 use crate::core::game_index::{HandIdx, ScaleIdx, StackIdx};
 
 fn play_random(game: &mut Game, max_turns: u32) -> Finished {
@@ -54,6 +59,9 @@ fn a_king_does_not_go_on_a_king() {
     let king = Action::PlayHand { hand_idx: HandIdx(0), scale_idx: ScaleIdx(0) };
     game.apply(&king).unwrap();
     assert!(game.apply(&king).is_err());
-    assert!(game.apply(&Action::PlayHand { hand_idx: HandIdx(1), scale_idx: ScaleIdx(0) }).is_ok(), "the King stood in for a 2");
+    assert!(
+        game.apply(&Action::PlayHand { hand_idx: HandIdx(1), scale_idx: ScaleIdx(0) }).is_ok(),
+        "the King stood in for a 2"
+    );
     assert!(game.apply(&Action::MoveToSide { hand_idx: HandIdx(0), stack_idx: StackIdx(4) }).is_err());
 }

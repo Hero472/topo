@@ -5,13 +5,13 @@ use tokio::time::Instant;
 use crate::{
     core::player::{PlayerId, PlayerIdx},
     infrastructure::{
-        protocol::{
-            error::ErrorCode,
-            message::ReplyError,
-            server_event::ServerEvent,
-        },
         clock::unix_ms,
-        room::{result::Score, seat::{Conn, Seat}, room::Room},
+        protocol::{error::ErrorCode, message::ReplyError, server_event::ServerEvent},
+        room::{
+            result::Score,
+            room::Room,
+            seat::{Conn, Seat},
+        },
     },
 };
 

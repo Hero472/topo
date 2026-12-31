@@ -52,7 +52,8 @@ fn stdin_lines() -> ReadLine {
 fn main() -> ExitCode {
     let args = Args::parse();
     let seed = args.seed.unwrap_or_else(|| u64::from(rand::random::<u32>()));
-    let make = |name: &str, bot: u64| by_name(name).unwrap_or_else(|e| fail(&e))(seed.wrapping_mul(2).wrapping_add(bot));
+    let make =
+        |name: &str, bot: u64| by_name(name).unwrap_or_else(|e| fail(&e))(seed.wrapping_mul(2).wrapping_add(bot));
     let table = Table::default();
     let mut game = Game::new(seed, Rules::default());
     let replay = format!("cargo play {} --seed {seed}", args.bots.join(" "));
@@ -61,7 +62,13 @@ fn main() -> ExitCode {
         [name] => {
             let you = usize::from(args.seat);
             println!("You against {name}, deal {seed}. Cards: A, 2 … 10, J, Q, K.");
-            let human = Human { seat: you, table: table.clone(), read_line: stdin_lines(), out: Box::new(std::io::stdout()), opponent: name.clone() };
+            let human = Human {
+                seat: you,
+                table: table.clone(),
+                read_line: stdin_lines(),
+                out: Box::new(std::io::stdout()),
+                opponent: name.clone(),
+            };
             let bot = Shown {
                 bot: make(name, 1),
                 seat: 1 - you,

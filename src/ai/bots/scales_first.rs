@@ -21,8 +21,11 @@ impl Bot for ScalesFirstBot {
     }
 
     fn choose(&mut self, view: &BotView, legal: &[Action]) -> Action {
-        let scales: Vec<Action> =
-            legal.iter().filter(|action| !matches!(action, Action::MoveToSide { .. } | Action::MovePersonalToSide { .. })).cloned().collect();
+        let scales: Vec<Action> = legal
+            .iter()
+            .filter(|action| !matches!(action, Action::MoveToSide { .. } | Action::MovePersonalToSide { .. }))
+            .cloned()
+            .collect();
         self.0.choose(view, if scales.is_empty() { legal } else { &scales })
     }
 }
