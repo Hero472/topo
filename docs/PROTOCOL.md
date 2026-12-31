@@ -22,8 +22,9 @@ WS   /ws/{invite_code}?token=…&v=1&key=…
   Any field left out (or the whole `settings`) keeps the default shown. `turn_seconds` is 30–300;
   a bad value gets a 400 that says which field is wrong. `name` (at most 40 characters,
   cleaned like a player's name) shows in the room list and the preview; empty means
-  none, so show something like "Alice's room". `bot` (`"rules"` or `"search"`) puts a bot
-  in the second seat to play alone; a room with a bot must be `private`.
+  none, so show something like "Alice's room". `bot` (weakest first:
+  `"rex"`, `"lenora"`, `"joule"` or `"winston"`) puts a bot in the second seat to play
+  alone; a room with a bot must be `private`.
 - `GET /api/games/{invite_code}` previews an invite before joining (`InvitePreview`).
   `join` is how you would join right now: `new` (a free seat), `knock` (a private room
   without a valid link: the host must let you in), `no_host` (the same, but nobody is in

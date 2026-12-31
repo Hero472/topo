@@ -5,7 +5,8 @@ use crate::infrastructure::protocol::{error::ErrorCode, message::ReplyError, ser
 
 use crate::utils::clean_text::clean_name;
 
-use super::{bot::BotChoice, phase::Phase, room::Room};
+use super::{phase::Phase, room::Room};
+use crate::ai::ladder::BotChoice;
 
 /// Shortest and longest turn a room may have.
 const TURN_SECONDS: std::ops::RangeInclusive<u64> = 30..=300;
@@ -165,12 +166,11 @@ mod tests {
         let bot = |json: &str| serde_json::from_str::<RoomSettings>(json).map(|s| s.bot);
         for choice in BotChoice::ALL {
             let json = serde_json::to_string(&RoomSettings { bot: Some(choice), ..RoomSettings::default() }).unwrap();
-            assert!(json.contains(&format!("\"{}\"", choice.as_str())), "{json}");
+            assert!(json.contains(&format!("\"{}\"", choice.name())), "{json}");
             assert_eq!(bot(&json).unwrap(), Some(choice));
         }
         assert_eq!(bot(r#"{"bot":"rules"}"#).unwrap(), Some(BotChoice::Rex));
         assert_eq!(bot(r#"{"bot":"search"}"#).unwrap(), Some(BotChoice::Lenora));
         assert!(bot(r#"{"bot":"net-128-64-v1"}"#).is_err(), "only the ladder's names");
-        assert_eq!(BotChoice::ALL.map(BotChoice::level), [1, 2, 3, 4]);
     }
 }

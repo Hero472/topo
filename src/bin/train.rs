@@ -20,7 +20,7 @@ use clap::{Parser, ValueEnum};
 use indicatif::{ProgressBar, ProgressStyle};
 use rayon::prelude::*;
 use topo::ai::arena::{Arena, Score, Tally, thousands};
-use topo::ai::bots::{MakeBot, NAMES, RulesBot, SearchBot};
+use topo::ai::bots::{MakeBot, RulesBot, SearchBot, built_in};
 use topo::ai::eval::{Brain, FEATURES, Formula, Network};
 use topo::ai::model::{self, Model, models_dir};
 use topo::ai::sim::Rules;
@@ -108,7 +108,7 @@ fn run(args: Args) -> Result<(), String> {
     if !model::is_valid_name(name) {
         return Err(format!("{name:?} can't be a bot's name: use lowercase letters, digits, - and _"));
     }
-    if NAMES.contains(&name) {
+    if built_in().any(|built_in| built_in == name) {
         return Err(format!("{name:?} is a bot written in code: pick another name"));
     }
     let dir = models_dir();

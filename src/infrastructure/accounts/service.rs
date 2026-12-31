@@ -11,6 +11,7 @@ use uuid::Uuid;
 use super::AccountStore;
 use super::logins::Logins;
 use super::settings::Extras;
+use crate::ai::ladder::BotChoice;
 use crate::core::player::PlayerId;
 use crate::infrastructure::limits::allowed_origins::AllowedOrigins;
 use crate::infrastructure::stores::session_store::SessionStore;
@@ -26,9 +27,8 @@ const RETRY_AFTER: Duration = Duration::from_secs(30);
 const AFTER_GOOGLE: &str = "/profile";
 /// As long as a name in the game may be.
 const MAX_USERNAME: usize = 20;
-/// Names that would pass for the site itself, or for a bot of the ladder.
-const RESERVED: &[&str] =
-    &["admin", "administrator", "moderator", "support", "topo", "playtopo", "rex", "lenora", "joule", "winston"];
+/// Names that would pass for the site itself. Those of the bots are reserved too.
+const RESERVED: [&str; 6] = ["admin", "administrator", "moderator", "support", "topo", "playtopo"];
 
 /// Someone who is logged in, as they play.
 pub struct AccountPlayer {
@@ -76,7 +76,7 @@ impl AccountService {
     ) -> Self {
         let config = AccountsConfig {
             max_username_length: MAX_USERNAME,
-            reserved_usernames: RESERVED.to_vec(),
+            reserved_usernames: RESERVED.into_iter().chain(BotChoice::ALL.map(BotChoice::name)).collect(),
             // This is a card game, not a bank.
             login_emails: false,
             ..Default::default()

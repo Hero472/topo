@@ -142,8 +142,8 @@ fn a_broken_contract_names_the_bot_and_the_deal() {
 
 #[test]
 fn every_named_bot_can_be_made() {
-    for name in crate::ai::bots::NAMES {
-        assert_eq!(by_name(name).unwrap()(0).name(), *name);
+    for name in crate::ai::bots::built_in() {
+        assert_eq!(by_name(name).unwrap()(0).name(), name);
     }
     assert!(by_name("nobody").is_err());
 }

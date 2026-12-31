@@ -9,7 +9,7 @@ use std::process::ExitCode;
 
 use clap::Parser;
 use clap::builder::PossibleValuesParser;
-use topo::ai::ladder::{self, Trained};
+use topo::ai::ladder::{self, BotChoice};
 use topo::ai::model::{self, Model, models_dir};
 
 /// Puts a trained bot on the site's ladder, in a level's place.
@@ -18,13 +18,13 @@ struct Args {
     /// The trained bot, from src/ai/models/.
     bot: String,
     /// The level it plays as: joule is Level 3, winston Level 4.
-    #[arg(value_parser = PossibleValuesParser::new(Trained::ALL.map(Trained::name)))]
+    #[arg(value_parser = PossibleValuesParser::new(BotChoice::all_trained().map(BotChoice::name)))]
     level: String,
 }
 
 fn main() -> ExitCode {
     let args = Args::parse();
-    let level = Trained::from_name(&args.level).expect("clap checks the level");
+    let level = BotChoice::all_trained().find(|level| level.name() == args.level).expect("clap checks the level");
     if !model::is_valid_name(&args.bot) {
         eprintln!("{:?} can't name a trained bot: use lowercase letters, digits, - and _", args.bot);
         return ExitCode::FAILURE;

@@ -119,8 +119,9 @@ src/
 ├── app_state.rs        what all requests share: rooms, sessions, limits
 ├── core/               the rules of the game; knows nothing about the network
 │   └── game/           cards, deck, board, scales, actions, state
-├── ai/                 bots, and a fast copy of the rules for them to play on; the server doesn't use it yet
+├── ai/                 bots, and a fast copy of the rules for them to play on
 │   ├── bot.rs          the contract every bot follows
+│   ├── ladder.rs       the site's opponents, level by level
 │   ├── arena.rs        plays deals from both seats and keeps the score
 │   ├── show.rs         positions and moves as text
 │   ├── terminal.rs     a person as a bot, and bots whose moves are printed

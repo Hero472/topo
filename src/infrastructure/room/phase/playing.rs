@@ -3,6 +3,7 @@ use rand::RngExt;
 use std::time::Duration;
 use tokio::time::Instant;
 
+use crate::ai::ladder::BotChoice;
 use crate::core::game::actions::{Action, MoveError, MoveSuccess};
 use crate::core::game::state::{GameState, Seconds, state_types::Seed};
 use crate::core::player::{PlayerId, PlayerIdx};
@@ -11,7 +12,7 @@ use crate::infrastructure::protocol::error::ErrorCode;
 use crate::infrastructure::protocol::message::ReplyError;
 use crate::infrastructure::protocol::server_event::{ServerEvent, TurnEnd};
 use crate::infrastructure::protocol::views::{GameView, TurnView, final_view, game_view};
-use crate::infrastructure::room::bot::{BotChoice, BotTurn};
+use crate::infrastructure::room::bot::BotTurn;
 use crate::infrastructure::room::moves;
 use crate::infrastructure::room::result::{EndReason, GameResult, PlayerStats};
 use crate::infrastructure::room::room::{LeaveReason, Room};
@@ -158,7 +159,7 @@ pub fn start(room: &mut Room) -> PlayingState {
         "room={} game started first_seat={} bot={}",
         room.game_id.short(),
         playing.game.current_turn().as_usize(),
-        room.settings.bot.map_or("none", BotChoice::as_str),
+        room.settings.bot.map_or("none", BotChoice::name),
     );
     room.send_views(|seat| ServerEvent::GameStarted { game: playing.view(seat) });
 

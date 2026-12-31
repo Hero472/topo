@@ -1,7 +1,4 @@
-use crate::{
-    core::player::PlayerId,
-    infrastructure::{protocol::message::ServerMsg, room::bot::BotChoice},
-};
+use crate::{ai::ladder::BotChoice, core::player::PlayerId, infrastructure::protocol::message::ServerMsg};
 use tokio::sync::mpsc;
 
 /// Identifies one WebSocket connection. A new socket for the same player gets a new id,
