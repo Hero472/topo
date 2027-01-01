@@ -117,6 +117,8 @@ fn a_recorded_game_replays_to_the_same_board() {
         assert_eq!(read, record, "game {seed}");
         let replayed = read.replay().unwrap_or_else(|e| panic!("game {seed}: {e}"));
         assert_eq!(everything(&replayed), everything(&game), "game {seed}");
+        let text = record.to_text().unwrap_or_else(|e| panic!("game {seed}: {e}"));
+        assert_eq!(GameRecord::from_text(&text).as_ref(), Ok(&record), "game {seed}:\n{text}");
     }
     assert!(seen.won > 0 && seen.skipped > 0 && seen.no_moves_left > 0, "{seen:?}");
     assert!(seen.left_after_drawing > 0 && seen.recycled > 0 && seen.far_in_hand > 0, "{seen:?}");
@@ -293,4 +295,43 @@ fn a_game_saved_long_ago_still_replays_the_same() {
     end.push(format!("draw:{}", list(&game.card_dealer().draw_pile.cards)));
     end.push(format!("discard:{}", list(&game.card_dealer().discard_pile)));
     assert_eq!(end.join("\n"), SAVED_GAME_END);
+}
+
+/// Player 1 starts, seed 0, then these lines.
+fn text(moves: &str) -> String {
+    format!("GAME\nVERSION: 1\nSTARTS: P1\nSEED: 0\nMOVES\n{moves}")
+}
+
+#[test]
+fn text_that_is_not_a_game_is_refused() {
+    let read = |moves: &str| GameRecord::from_text(&text(moves)).map(|record| record.entries.len());
+    assert_eq!(read(""), Ok(0));
+    assert_eq!(read("P1:\nH1 -> E1 (9s)\nP2:\nTIMEOUT (60s)\nP1:\nDREW"), Ok(3));
+    assert_eq!(read("P1:\nH1 -> E1 (9s)\n\nFINAL\n  WINNER: P1"), Ok(1));
+
+    assert_eq!(read("P1:\nH1 -> E1"), Err(TextError::BadLine(7)), "a turn without its time");
+    assert_eq!(read("P1:\nP -> S1 (9s)"), Err(TextError::BadLine(7)), "the turn goes on");
+    assert_eq!(read("P1:\nDREW\nH1 -> E1 (9s)"), Err(TextError::BadLine(7)), "drawing is only said at the end");
+    for wrong in ["H0 -> S1", "H1 -> S9", "H1 -> E5 (9s)", "E1 -> E2", "S1 -> E1", "H1", "H1 -> E1 (9)", "hello"] {
+        assert_eq!(read(&format!("P1:\n{wrong}")), Err(TextError::BadLine(7)), "{wrong}");
+    }
+    assert_eq!(read("P2:\nH1 -> E1 (9s)"), Err(TextError::BadLine(6)), "it is the turn of P1");
+    assert_eq!(read("P1:\nH1 -> E1 (9s)\nP2:\nSTUCK"), Err(TextError::BadLine(8)), "P2 can play");
+    assert_eq!(read("P1:\nE1 -> S1"), Err(TextError::Replay(ReplayError(0))), "the side stack is empty");
+
+    assert_eq!(GameRecord::from_text("GAME\nVERSION: 1"), Err(TextError::CutShort));
+    assert_eq!(GameRecord::from_text("GAME\nVERSION: 2\nSTARTS: P1"), Err(TextError::BadLine(2)));
+    assert_eq!(GameRecord::from_text("GAME\nVERSION: 1\nSTARTS: P3"), Err(TextError::BadLine(3)));
+}
+
+#[test]
+fn the_example_in_the_docs_is_right() {
+    let docs = include_str!("../../../../docs/NOTATION.md").replace('\r', "");
+    let block = |start: &str| {
+        let found = docs.split("```").skip(1).step_by(2).map(str::trim).find(|block| block.starts_with(start));
+        found.unwrap_or_else(|| panic!("no example starts with {start}"))
+    };
+    let record = GameRecord::from_text(block("GAME")).expect("the text");
+    let hex = record.to_bytes().iter().map(|byte| format!("{byte:02X}")).collect::<Vec<_>>();
+    assert_eq!(block("01 01").split_whitespace().collect::<Vec<_>>(), hex);
 }
