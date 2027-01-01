@@ -5,7 +5,7 @@ use tokio::time::Instant;
 
 use crate::ai::ladder::BotChoice;
 use crate::core::game::actions::{Action, MoveError, MoveSuccess};
-use crate::core::game::state::{GameState, Seconds, state_types::Seed};
+use crate::core::game::state::{GameState, Passed, Seconds, state_types::Seed};
 use crate::core::player::{PlayerId, PlayerIdx};
 use crate::infrastructure::clock::unix_ms;
 use crate::infrastructure::protocol::error::ErrorCode;
@@ -238,18 +238,17 @@ pub fn timeout(room: &mut Room, playing: &mut PlayingState) -> Option<Phase> {
     pass_if_stuck(room, playing)
 }
 
-/// A player who can do nothing at all has their turn skipped, without it counting as
-/// missed. If the next player can't do anything either, nothing can ever change: a draw.
+/// Announces it if the game skips a stuck player, which doesn't count as a missed turn,
+/// or ends in a draw because neither can play.
 fn pass_if_stuck(room: &mut Room, playing: &mut PlayingState) -> Option<Phase> {
-    if !playing.game.is_stuck(playing.game.current_turn()) {
-        return None;
+    match playing.game.pass_if_stuck() {
+        Passed::No => None,
+        Passed::Skipped => {
+            playing.next_turn(room, TurnEnd::Stuck);
+            None
+        }
+        Passed::NoMovesLeft => Some(playing.end(room, None, EndReason::NoMovesLeft)),
     }
-    playing.game.advance_turn();
-    if playing.game.is_stuck(playing.game.current_turn()) {
-        return Some(playing.end(room, None, EndReason::NoMovesLeft));
-    }
-    playing.next_turn(room, TurnEnd::Stuck);
-    None
 }
 
 /// A player's seat was freed mid-game: the opponent wins.

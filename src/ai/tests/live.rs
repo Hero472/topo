@@ -45,9 +45,7 @@ fn compare(seed: u64, mut bots: Option<[&mut dyn Bot; 2]>) -> usize {
         }
         // What a room does after every action
         let passed = game.pass_if_stuck();
-        if engine.is_stuck(engine.current_turn()) {
-            engine.advance_turn();
-        }
+        assert_eq!(passed, engine.pass_if_stuck(), "{context}");
         if passed == Passed::NoMovesLeft {
             return played;
         }

@@ -153,12 +153,7 @@ fn compare(seed: u64, rules: Rules, every_action: bool, seen: &mut Seen) {
 
         // What a room does after every action, in `phase/playing.rs`
         let passed = game.pass_if_stuck();
-        let mut real_passed = Passed::No;
-        if engine.is_stuck(engine.current_turn()) {
-            engine.advance_turn();
-            real_passed = if engine.is_stuck(engine.current_turn()) { Passed::NoMovesLeft } else { Passed::Skipped };
-        }
-        assert_eq!(passed, real_passed, "{context}");
+        assert_eq!(passed, engine.pass_if_stuck(), "{context}");
         assert_same(&game, &engine, &context);
         if passed == Passed::NoMovesLeft {
             seen.no_moves_left += 1;

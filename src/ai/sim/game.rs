@@ -1,5 +1,5 @@
 use crate::ai::view::{BotView, SideView};
-use crate::core::game::actions::Action;
+use crate::core::game::{actions::Action, state::Passed};
 
 use super::{ACE, KING, SCALES, SIDE_STACKS, Scale, UNKNOWN, Value, dealer::Dealer};
 
@@ -48,17 +48,6 @@ pub enum Step {
     TurnEnded,
     /// The player who acted won.
     Won,
-}
-
-/// What [`Game::pass_if_stuck`] did.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Passed {
-    /// The player can play.
-    No,
-    /// They could do nothing, so it is the other player's turn.
-    Skipped,
-    /// Neither player can do anything: a draw.
-    NoMovesLeft,
 }
 
 /// The action is against the rules. The game is unchanged.

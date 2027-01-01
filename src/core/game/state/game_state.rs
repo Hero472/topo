@@ -22,6 +22,17 @@ pub enum GamePhase {
     Finished,
 }
 
+/// What [`GameState::pass_if_stuck`] did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Passed {
+    /// The player can play.
+    No,
+    /// They could do nothing, so it is the other player's turn.
+    Skipped,
+    /// Neither player can do anything: a draw.
+    NoMovesLeft,
+}
+
 #[derive(Debug)]
 pub struct GameState {
     phase: GamePhase,
@@ -158,6 +169,20 @@ impl GameState {
         self.current_turn = PlayerIdx(next_raw);
         self.turn_phase = TurnPhase::Draw;
         self.players[next_raw].player_idx
+    }
+
+    /// Skips a player who can do nothing at all. If the other one can't either, nothing can
+    /// ever change: a draw. Call it after every move and every turn lost to the clock.
+    pub fn pass_if_stuck(&mut self) -> Passed {
+        if self.phase != GamePhase::Playing || !self.is_stuck(self.current_turn) {
+            return Passed::No;
+        }
+        self.advance_turn();
+        if self.is_stuck(self.current_turn) {
+            self.phase = GamePhase::Finished;
+            return Passed::NoMovesLeft;
+        }
+        Passed::Skipped
     }
 
     /// Draws until the hand of the board at `idx` has `size` cards, or no card is left.
@@ -366,6 +391,26 @@ mod tests {
         let mut gs = stuck_game();
         gs.card_dealer.discard_pile.push(card(9)); // the discard refills the draw pile
         assert!(!gs.is_stuck(PlayerIdx(0)));
+    }
+
+    #[test]
+    fn a_stuck_player_is_skipped() {
+        let mut gs = stuck_game();
+        assert_eq!(gs.pass_if_stuck(), Passed::Skipped);
+        assert_eq!((gs.current_turn, gs.turn_phase), (PlayerIdx(1), TurnPhase::Draw));
+        assert_eq!(gs.pass_if_stuck(), Passed::No, "seat 1 still has a hand");
+        assert_eq!(gs.current_turn, PlayerIdx(1));
+    }
+
+    #[test]
+    fn when_both_players_are_stuck_the_game_is_over() {
+        let mut gs = stuck_game();
+        gs.players[1].hand.clear();
+        gs.players[1].set_personal(vec![card(5)]);
+        assert_eq!(gs.pass_if_stuck(), Passed::NoMovesLeft);
+        assert_eq!(gs.phase, GamePhase::Finished);
+        assert_eq!(gs.apply_move(PlayerIdx(1), Action::Draw).unwrap_err(), MoveError::NotAllowed);
+        assert_eq!(gs.pass_if_stuck(), Passed::No);
     }
 
     #[test]
