@@ -101,6 +101,11 @@ impl GameState {
         self.seed
     }
 
+    /// Whether someone won or neither can play. A game whose player left is not over here.
+    pub fn is_over(&self) -> bool {
+        self.phase == GamePhase::Finished
+    }
+
     pub fn current_turn(&self) -> PlayerIdx {
         self.current_turn
     }
