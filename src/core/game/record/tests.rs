@@ -48,6 +48,7 @@ struct Seen {
     timeouts_before_drawing: u32,
     timeouts_after_drawing: u32,
     recycled: u32,
+    far_in_hand: u32,
 }
 
 /// Plays a random game and records it, doing what a room does.
@@ -57,11 +58,13 @@ fn random_game(seed: u64, seen: &mut Seen) -> (GameState, GameRecord) {
     // In a rematch the seed doesn't decide who starts.
     game.set_first_turn(PlayerIdx(rng.random_range(0..2)));
     let mut record = GameRecord::start(&game).expect("the usual deal");
+    // Some players let many turns go, and their hands grow.
+    let times_out = if seed.is_multiple_of(10) { 0.4 } else { 0.03 };
     let leaves_after = rng.random_range(0..1_500);
 
     for _ in 0..leaves_after {
         let turn_time = Duration::from_secs(rng.random_range(0..300));
-        if rng.random_bool(0.03) {
+        if rng.random_bool(times_out) {
             match game.turn_phase() {
                 TurnPhase::Draw => seen.timeouts_before_drawing += 1,
                 TurnPhase::Play => seen.timeouts_after_drawing += 1,
@@ -84,6 +87,8 @@ fn random_game(seed: u64, seen: &mut Seen) -> (GameState, GameRecord) {
             let result = game.apply_move(seat, action.clone()).expect("a legal action");
             seen.recycled += u32::from(result.discarded_cards.is_some());
             record.played(&action, &result, turn_time);
+            let played = record.entries().last();
+            seen.far_in_hand += u32::from(matches!(played, Some(Entry::Move { from: From::Hand(HandIdx(9..)), .. })));
         }
         if game.is_over() {
             seen.won += 1;
@@ -114,7 +119,7 @@ fn a_recorded_game_replays_to_the_same_board() {
         assert_eq!(everything(&replayed), everything(&game), "game {seed}");
     }
     assert!(seen.won > 0 && seen.skipped > 0 && seen.no_moves_left > 0, "{seen:?}");
-    assert!(seen.left_after_drawing > 0 && seen.recycled > 0, "{seen:?}");
+    assert!(seen.left_after_drawing > 0 && seen.recycled > 0 && seen.far_in_hand > 0, "{seen:?}");
     assert!(seen.timeouts_before_drawing > 0 && seen.timeouts_after_drawing > 0, "{seen:?}");
 }
 
@@ -153,7 +158,9 @@ fn bytes_that_mean_nothing_are_refused() {
     assert_eq!(read(&[1, 3, 0, 0, 0, 0, 0, 0, 0, 0]), Err(ReadError::BadHeader), "there is no player 3");
     assert_eq!(read(&bytes(&[0x1B])), Err(ReadError::CutShort), "a turn without its time");
     assert_eq!(read(&bytes(&[0xF0])), Err(ReadError::CutShort));
-    for byte in [0x00, 0x01, 0x10, 0x19, 0x1A, 0x1F, 0xBB, 0xF3] {
+    assert_eq!(read(&bytes(&[0x01])), Err(ReadError::CutShort), "a hand card without its position");
+    assert_eq!(read(&bytes(&[0x01, 9])), Err(ReadError::BadByte(11)), "the 9th card is written 91");
+    for byte in [0x00, 0x10, 0x19, 0x1A, 0x1F, 0xBB, 0xF3] {
         assert_eq!(read(&bytes(&[byte])), Err(ReadError::BadByte(10)), "{byte:02X}");
     }
     assert_eq!(read(&bytes(&[0xF2])), Ok(1));
@@ -188,6 +195,33 @@ fn each_move_is_one_byte_and_each_turn_adds_its_seconds() {
         [&[1, 1, 0, 0, 0, 0, 0, 0x0C, 0xCE, 0x21][..], &[0x22, 0xA2, 0x1B, 12, 0xE8, 0xAD, 0xF1, 60, 0xF0, 255, 0xF2]];
     assert_eq!(record.to_bytes(), expected.concat());
     assert_eq!(GameRecord::from_bytes(&expected.concat()), Ok(record));
+}
+
+/// Each turn lost after drawing leaves one more card in the hand, with no limit.
+#[test]
+fn a_hand_can_have_more_than_nine_cards() {
+    let mut game = GameState::new(Seed(0), PERSONAL_CARDS, HAND_CARDS);
+    let mut record = GameRecord::start(&game).expect("the usual deal");
+    let second = Duration::from_secs(1);
+    let act = |game: &mut GameState, record: &mut GameRecord, action: Action| {
+        let result = game.apply_move(game.current_turn(), action.clone()).expect("a legal action");
+        record.played(&action, &result, second);
+    };
+    for _ in 0..2 * 7 {
+        act(&mut game, &mut record, Action::Draw);
+        record.timed_out(&game, second);
+        game.advance_turn();
+    }
+    act(&mut game, &mut record, Action::Draw);
+    act(&mut game, &mut record, Action::MoveToSide { hand_idx: HandIdx(8), stack_idx: StackIdx(0) });
+    act(&mut game, &mut record, Action::Draw);
+    act(&mut game, &mut record, Action::MoveToSide { hand_idx: HandIdx(11), stack_idx: StackIdx(3) });
+
+    let bytes = record.to_bytes();
+    assert_eq!(bytes[bytes.len() - 5..], [0x9B, 1, 0x0E, 12, 1]);
+    let read = GameRecord::from_bytes(&bytes).expect("a record");
+    assert_eq!(read, record);
+    assert_eq!(everything(&read.replay().expect("a game by the rules")), everything(&game));
 }
 
 #[test]

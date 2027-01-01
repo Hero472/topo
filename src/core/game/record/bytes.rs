@@ -4,9 +4,11 @@
 //! - One byte per move. Its first hex digit is where the card was: `1`-`9` the hand, `A` the
 //!   personal pile, `B`-`E` the side stacks. The second is where it went: `1`-`8` the scales,
 //!   `B`-`E` the side stacks.
+//! - Turns lost after drawing make a hand grow, so it can have more than 9 cards. From the 10th
+//!   on, the first digit is `0` and one more byte has the position.
 //! - `F0` and `F1`: a turn lost to the clock, before and after drawing. `F2`, only at the end:
 //!   the player drew and did nothing else.
-//! - After each byte that ends a turn (a hand card to a side stack, `F0` or `F1`), one byte
+//! - After each move that ends a turn (a hand card to a side stack, `F0` or `F1`), one byte
 //!   with the seconds it took.
 //!
 //! Saved games are in this format: to change it, add a version and keep reading this one.
@@ -22,6 +24,8 @@ use crate::core::{
 const VERSION: u8 = 1;
 const HEADER: usize = 10;
 
+/// The digit of a hand card whose position does not fit in one.
+const FAR_IN_HAND: u8 = 0;
 const PERSONAL: u8 = 0xA;
 const FIRST_SIDE: u8 = 0xB;
 const TIMEOUT_BEFORE_DRAWING: u8 = 0xF0;
@@ -36,7 +40,7 @@ pub enum ReadError {
     BadHeader,
     /// The byte at this position means nothing there.
     BadByte(usize),
-    /// The bytes end before the time of the last turn.
+    /// The bytes end in the middle of a move or a turn.
     CutShort,
 }
 
@@ -46,7 +50,7 @@ impl fmt::Display for ReadError {
             Self::UnknownVersion(version) => write!(f, "unknown version {version}"),
             Self::BadHeader => write!(f, "bad header"),
             Self::BadByte(at) => write!(f, "byte {at} means nothing there"),
-            Self::CutShort => write!(f, "the time of the last turn is missing"),
+            Self::CutShort => write!(f, "the last move or turn is not complete"),
         }
     }
 }
@@ -61,7 +65,9 @@ impl GameRecord {
         for entry in &self.entries {
             match *entry {
                 Entry::Move { from, to, seconds } => {
-                    bytes.push(from.digit() << 4 | to.digit());
+                    let (digit, position) = from.digit();
+                    bytes.push(digit << 4 | to.digit());
+                    bytes.extend(position);
                     bytes.extend(seconds);
                 }
                 Entry::Timeout { drawn, seconds } => {
@@ -87,17 +93,23 @@ impl GameRecord {
         let mut entries = vec![];
         let mut rest = moves.iter().copied().zip(HEADER..);
         while let Some((byte, at)) = rest.next() {
-            let mut seconds = || rest.next().map(|(seconds, _)| seconds).ok_or(ReadError::CutShort);
+            let mut next = || rest.next().ok_or(ReadError::CutShort);
             entries.push(match byte {
-                TIMEOUT_BEFORE_DRAWING => Entry::Timeout { drawn: false, seconds: seconds()? },
-                TIMEOUT_AFTER_DRAWING => Entry::Timeout { drawn: true, seconds: seconds()? },
+                TIMEOUT_BEFORE_DRAWING => Entry::Timeout { drawn: false, seconds: next()?.0 },
+                TIMEOUT_AFTER_DRAWING => Entry::Timeout { drawn: true, seconds: next()?.0 },
                 DREW if at + 1 == bytes.len() => Entry::Drew,
                 _ => {
-                    let from = From::of_digit(byte >> 4).ok_or(ReadError::BadByte(at))?;
                     let to = To::of_digit(byte & 0xF).ok_or(ReadError::BadByte(at))?;
+                    let from = match byte >> 4 {
+                        FAR_IN_HAND => match next()? {
+                            (position @ 10.., _) => From::Hand(HandIdx(usize::from(position - 1))),
+                            (_, at) => return Err(ReadError::BadByte(at)),
+                        },
+                        digit => From::of_digit(digit).ok_or(ReadError::BadByte(at))?,
+                    };
                     let seconds = match (from, to) {
                         (From::Side(_), To::Side(_)) => return Err(ReadError::BadByte(at)),
-                        (From::Hand(_), To::Side(_)) => Some(seconds()?),
+                        (From::Hand(_), To::Side(_)) => Some(next()?.0),
                         _ => None,
                     };
                     Entry::Move { from, to, seconds }
@@ -109,12 +121,16 @@ impl GameRecord {
 }
 
 impl From {
-    fn digit(self) -> u8 {
+    /// And the position in the hand, if the digit can't tell it. There are 104 cards, so it
+    /// fits in a byte.
+    fn digit(self) -> (u8, Option<u8>) {
         match self {
-            // At most 6 cards with this deal: 5, and one more drawn with a full hand.
-            From::Hand(hand) => hand.as_usize() as u8 + 1,
-            From::Personal => PERSONAL,
-            From::Side(stack) => FIRST_SIDE + stack.as_usize() as u8,
+            From::Hand(hand) => match hand.as_usize() as u8 + 1 {
+                position @ 1..=9 => (position, None),
+                position => (FAR_IN_HAND, Some(position)),
+            },
+            From::Personal => (PERSONAL, None),
+            From::Side(stack) => (FIRST_SIDE + stack.as_usize() as u8, None),
         }
     }
 
