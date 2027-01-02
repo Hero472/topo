@@ -7,6 +7,7 @@ use tokio::sync::{mpsc, watch};
 use tokio::task::JoinHandle;
 
 use super::AccountStore;
+use crate::core::player::PlayerId;
 use crate::core::rating;
 use crate::infrastructure::room::finished::{Contestant, FinishedGame};
 
@@ -14,6 +15,9 @@ use crate::infrastructure::room::finished::{Contestant, FinishedGame};
 const RETRY_AFTER: Duration = Duration::from_secs(30);
 /// How long a server that stops keeps saving. Fly kills it 5 seconds after asking it to stop.
 const FINISH_WITHIN: Duration = Duration::from_secs(3);
+/// Rated games two players can have with each other in 24 hours. The rest are saved without moving
+/// any rating, so friends can't trade wins to climb.
+const RATED_A_DAY: i64 = 3;
 
 impl AccountStore {
     /// Saves a game. Saving it again changes nothing. An account deleted since the game started
@@ -33,7 +37,9 @@ impl AccountStore {
             Contestant::Account(_) | Contestant::Guest(_) => None,
         });
         let rating_change = match game.players {
-            [Contestant::Account(one), Contestant::Account(two)] if game.rated => {
+            [Contestant::Account(one), Contestant::Account(two)]
+                if game.rated && self.may_rate(one, two, game.ended_at.into()).await? =>
+            {
                 let ratings = [self.rating(one).await?.current, self.rating(two).await?.current];
                 Some(rating::change(ratings, game.winner) as i16)
             }
@@ -65,6 +71,21 @@ impl AccountStore {
         .execute(&self.pool)
         .await?;
         Ok(())
+    }
+
+    /// Whether a game between two players that ended at `ended_at` is within their limit.
+    async fn may_rate(&self, one: PlayerId, two: PlayerId, ended_at: DateTime<Utc>) -> Result<bool, sqlx::Error> {
+        let rated: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM games
+             WHERE ((player1_id = $1 AND player2_id = $2) OR (player1_id = $2 AND player2_id = $1))
+               AND rating_change IS NOT NULL AND ended_at > $3 - interval '24 hours'",
+        )
+        .bind(one.0)
+        .bind(two.0)
+        .bind(ended_at)
+        .fetch_one(&self.pool)
+        .await?;
+        Ok(rated < RATED_A_DAY)
     }
 }
 

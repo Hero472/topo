@@ -9,7 +9,7 @@ use sqlx::types::chrono::{DateTime, Utc};
 use uuid::Uuid;
 
 use super::AccountStore;
-use super::games_tests::{account, game, guest, user};
+use super::games_tests::{DAY, account, game, guest, user};
 use super::http::account_routes;
 use super::http_tests::{Browser, registration, server, state};
 use super::stats::{RIVALS_PER_PAGE, Rating, Results, RivalOrder, Streak};
@@ -78,10 +78,10 @@ async fn the_rating_counts_rated_games_and_remembers_the_best() {
     let rating = async |id| store.stats(PlayerId(id), "UTC").await.unwrap().unwrap().rating;
     assert_eq!(rating(ana).await, Rating { current: 1200, best: 1200, games: 0 });
 
-    let start = SystemTime::now() - 60 * MINUTE;
+    let start = SystemTime::now() - 10 * DAY;
     let play = async |n: u32, winner: usize, rated| {
         let winner = Some(PlayerIdx(winner));
-        let played = FinishedGame { winner, rated, ended_at: start + n * MINUTE, ..game(account(ana), account(bob)) };
+        let played = FinishedGame { winner, rated, ended_at: start + n * DAY, ..game(account(ana), account(bob)) };
         store.save_game(&played).await.unwrap();
     };
     for (n, winner) in [0, 0, 1, 1, 1].into_iter().enumerate() {

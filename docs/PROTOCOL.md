@@ -105,7 +105,8 @@ GET  /api/profile/rivals?sort=games&page=0                       → RivalsPage
   if it is missing or unknown. `sort` is `games` or `win_rate`, and a page has 20 rivals. Games against
   bots count only for the time and the days played. Rivals are players with an account.
 - **Rating:** `rating` in `ProfileStats` is an Elo rating that starts at 1200. Only games that started in
-  a public room between two accounts move it. With `games` at 0 the player has no real rating yet.
+  a public room between two accounts move it, and of those the first 3 in 24 hours between the same
+  two players. With `games` at 0 the player has no real rating yet.
 - The links in emails open `/verify-email?token=…` and `/reset-password?token=…` on the site.
 - Playing doesn't need a verified email. Changing the username or the password does (403,
   `email_not_verified`); `next_step` of the user says so beforehand.
