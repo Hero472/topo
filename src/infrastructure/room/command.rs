@@ -71,6 +71,8 @@ pub enum RoomCommand {
     Attach {
         player_id: PlayerId,
         username: String,
+        /// Whether they play as their account, and not as a guest.
+        account: bool,
         /// The invite link's key, if the player came by the link.
         key: Option<String>,
         conn_id: ConnId,

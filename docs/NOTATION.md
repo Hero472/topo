@@ -44,7 +44,8 @@ A1 52 2D 1F
 B1 F1 3C
 ```
 
-The names and the `FINAL` part are not in the bytes. They are saved next to them.
+The names and the `FINAL` part are not in the bytes. They are saved next to them, in the same row
+of the `games` table.
 
 ## Places
 
@@ -65,6 +66,9 @@ The hand, the pile and the side stacks are always of the player whose turn it is
 - `STUCK`: the player could do nothing at all, so their turn was skipped. If both are stuck,
   the game is a draw.
 - `DREW`: only at the end. The player drew, and the game ended before they did anything else.
+
+The third turn in a row that a player lets run out ends the game, so it is not written as a
+timeout: the reason, `missed_turns`, says it.
 
 Every turn starts by drawing, so it is not written. Time is in whole seconds, and the longest
 is `(255s or more)`.

@@ -144,6 +144,7 @@ fn open_room(
             creator,
             ip,
             state.thinkers.clone(),
+            state.finished_games.clone(),
             state.room_shutdown_tx.clone(),
         );
         rooms.insert(game_id.clone(), room);

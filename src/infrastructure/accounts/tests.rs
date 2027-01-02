@@ -34,7 +34,7 @@ pub fn unique(prefix: &str) -> String {
     format!("{prefix}-{}", &Uuid::new_v4().simple().to_string()[..12])
 }
 
-fn new_user(name: &str) -> NewUser {
+pub fn new_user(name: &str) -> NewUser {
     NewUser {
         username: Some(name.into()),
         email: Some(format!("{name}@example.com")),

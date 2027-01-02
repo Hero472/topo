@@ -5,15 +5,17 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use smith_auth::{Accounts, AccountsConfig, AuthRoutes, SessionConfig};
-use tokio::sync::Semaphore;
+use tokio::sync::{Semaphore, mpsc};
 use uuid::Uuid;
 
 use super::AccountStore;
+use super::games::GameSaver;
 use super::logins::Logins;
 use super::settings::Extras;
 use crate::ai::ladder::BotChoice;
 use crate::core::player::PlayerId;
 use crate::infrastructure::limits::allowed_origins::AllowedOrigins;
+use crate::infrastructure::room::finished::FinishedGame;
 use crate::infrastructure::stores::session_store::SessionStore;
 
 /// Requests that may check or store a password at once. Each keeps the CPU busy for a good part
@@ -139,6 +141,11 @@ impl AccountService {
             None
         });
         Some(AccountPlayer { player_id, name: chosen.or(user.username), login: user.session_id? })
+    }
+
+    /// Starts saving the games that come out of `finished`.
+    pub fn save_games(&self, finished: mpsc::Receiver<FinishedGame>) -> GameSaver {
+        GameSaver::start(self.store.clone(), finished)
     }
 
     /// Remembers the name an account plays under.

@@ -25,7 +25,10 @@ impl Room {
         debug!("room={} handling {cmd:?}", self.game_id.short());
 
         let next = match cmd {
-            RoomCommand::Attach { player_id, username, key, conn_id, sender } => {
+            RoomCommand::Attach { player_id, username, account, key, conn_id, sender } => {
+                if account {
+                    self.accounts.insert(player_id);
+                }
                 self.attach(phase, player_id, username, key.as_deref(), Conn { id: conn_id, tx: sender });
                 None
             }

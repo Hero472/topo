@@ -148,9 +148,19 @@ impl UserStore for AccountStore {
         self.run(query).await
     }
 
-    /// Their logins go with them (`ON DELETE CASCADE`).
+    /// Their logins go with them (`ON DELETE CASCADE`), and so do the games where nobody else
+    /// has an account. The other games stay for the other player, without them.
     async fn delete(&self, id: &str) -> Result<bool, StoreError> {
         let Ok(id) = Uuid::parse_str(id) else { return Ok(false) };
-        self.run(sqlx::query("DELETE FROM users WHERE id = $1").bind(id)).await
+        let mut tx = self.pool.begin().await.map_err(store_error)?;
+        let deleted =
+            sqlx::query("DELETE FROM users WHERE id = $1").bind(id).execute(&mut *tx).await.map_err(store_error)?;
+        // After the user, so that of two players who leave at once, the last one sees it.
+        sqlx::query("DELETE FROM games WHERE player1_id IS NULL AND player2_id IS NULL")
+            .execute(&mut *tx)
+            .await
+            .map_err(store_error)?;
+        tx.commit().await.map_err(store_error)?;
+        Ok(deleted.rows_affected() > 0)
     }
 }

@@ -2,6 +2,7 @@ use crate::core::game_id::GameId;
 use crate::core::player::PlayerId;
 use crate::infrastructure::clock::{UnixMs, now_ms};
 use crate::infrastructure::room::command::{Request, RoomCommand};
+use crate::infrastructure::room::finished::FinishedGames;
 use crate::infrastructure::room::listing::InvitePreview;
 use crate::infrastructure::room::listing::SharedListing;
 use crate::infrastructure::room::room::Room;
@@ -38,10 +39,11 @@ impl RoomHandle {
         creator: PlayerId,
         creator_ip: Option<IpAddr>,
         thinkers: Thinkers,
+        finished: FinishedGames,
         shutdown_tx: mpsc::UnboundedSender<GameId>,
     ) -> Arc<Self> {
         let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
-        let room = Room::new(game_id.clone(), settings, Some(creator), cmd_tx.clone(), thinkers);
+        let room = Room::new(game_id.clone(), settings, Some(creator), cmd_tx.clone(), thinkers, finished);
         let listed = SharedListing::default();
         let handle = Arc::new(Self {
             game_id,
@@ -76,11 +78,12 @@ impl RoomHandle {
         &self,
         player_id: PlayerId,
         username: String,
+        account: bool,
         key: Option<String>,
     ) -> (ConnId, mpsc::Receiver<ServerMsg>) {
         let (sender, rx) = mpsc::channel(OUTBOX);
         let conn_id = ConnId(self.next_conn_id.fetch_add(1, Ordering::Relaxed));
-        let _ = self.cmd_tx.send(RoomCommand::Attach { player_id, username, key, conn_id, sender });
+        let _ = self.cmd_tx.send(RoomCommand::Attach { player_id, username, account, key, conn_id, sender });
         (conn_id, rx)
     }
 
@@ -151,8 +154,8 @@ mod unit_tests {
         let (cmd_tx, mut cmd_rx) = mpsc::unbounded_channel();
         let handle = RoomHandle::new_with_tx(cmd_tx);
 
-        let (first, _rx) = handle.attach(id(99), "Joe".into(), None);
-        let (second, _rx) = handle.attach(id(99), "Joe".into(), None);
+        let (first, _rx) = handle.attach(id(99), "Joe".into(), false, None);
+        let (second, _rx) = handle.attach(id(99), "Joe".into(), false, None);
         assert_ne!(first, second, "every socket gets its own id");
 
         match cmd_rx.recv().await.unwrap() {

@@ -13,6 +13,7 @@ use crate::infrastructure::limits::rate_limit::{
     CONNECT_BURST, CONNECTS_PER_SECOND, KeyedLimiter, ProxySecret, SESSION_BURST, SESSIONS_PER_SECOND,
     WRONG_CODE_BURST, WRONG_CODES_PER_SECOND, client_ip,
 };
+use crate::infrastructure::room::finished::FinishedGames;
 use crate::infrastructure::room::handle::RoomHandle;
 use crate::infrastructure::room::registry::RoomRegistry;
 use crate::infrastructure::room::thinkers::Thinkers;
@@ -38,6 +39,8 @@ pub struct AppState {
     pub open_sockets: OpenSockets,
     /// Limits how many bots think at once, in all rooms together.
     pub thinkers: Thinkers,
+    /// Where rooms leave their finished games to be saved.
+    pub finished_games: FinishedGames,
     /// Proves that a request comes through the site's proxy, which then says who the player is.
     pub proxy_secret: Option<ProxySecret>,
     /// `None` without a database: then everyone is a guest.
@@ -50,8 +53,9 @@ pub struct TooManyWrongCodes;
 
 impl AppState {
     /// The state of a server that just started, set up from the environment variables.
-    /// Rooms send their id to `room_shutdown_tx` when they shut down.
-    pub fn from_env(room_shutdown_tx: mpsc::UnboundedSender<GameId>) -> Self {
+    /// Rooms send their id to `room_shutdown_tx` when they shut down, and their games to
+    /// `finished_games` when they end.
+    pub fn from_env(room_shutdown_tx: mpsc::UnboundedSender<GameId>, finished_games: FinishedGames) -> Self {
         let allowed_origins = AllowedOrigins::from_env();
         let sessions = Arc::new(Mutex::new(SessionStore::new()));
         Self {
@@ -67,6 +71,7 @@ impl AppState {
             connect_limiter: Arc::new(Mutex::new(KeyedLimiter::new(CONNECTS_PER_SECOND, CONNECT_BURST))),
             open_sockets: OpenSockets::default(),
             thinkers: Thinkers::default(),
+            finished_games,
             proxy_secret: ProxySecret::from_env(),
         }
     }
@@ -113,6 +118,7 @@ impl AppState {
             connect_limiter: Arc::new(Mutex::new(KeyedLimiter::new(CONNECTS_PER_SECOND, CONNECT_BURST))),
             open_sockets: OpenSockets::default(),
             thinkers: Thinkers::default(),
+            finished_games: FinishedGames::queue().0,
             proxy_secret: None,
             accounts: None,
         }
