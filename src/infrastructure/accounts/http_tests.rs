@@ -9,6 +9,7 @@ use smith_auth::{
     AppMailer, LoginRequest, MemoryEmails, Provider, ProviderError, ProviderKind, ProviderUser, Theme, async_trait,
 };
 
+use super::AccountStore;
 use super::http::account_routes;
 use super::service::AccountService;
 use super::settings::Extras;
@@ -37,8 +38,13 @@ pub async fn state() -> web::Data<AppState> {
 }
 
 async fn state_with(extras: Extras) -> web::Data<AppState> {
+    state_of(store().await, extras).await
+}
+
+/// The server, with its accounts in `store`.
+pub async fn state_of(store: AccountStore, extras: Extras) -> web::Data<AppState> {
     let state = AppState::for_tests(KeyedLimiter::new(1.0, 50.0));
-    let accounts = AccountService::new(store().await, &AllowedOrigins::from_env(), state.sessions.clone(), extras);
+    let accounts = AccountService::new(store, &AllowedOrigins::from_env(), state.sessions.clone(), extras);
     accounts.prepare().await;
     web::Data::new(AppState { accounts: Some(accounts), ..state })
 }

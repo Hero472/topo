@@ -9,6 +9,9 @@ pub mod http;
 #[cfg(test)]
 mod http_tests;
 mod identities;
+mod leaderboard;
+#[cfg(test)]
+mod leaderboard_tests;
 mod logins;
 mod profile;
 #[cfg(test)]
