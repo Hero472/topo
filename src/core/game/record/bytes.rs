@@ -21,7 +21,7 @@ use crate::core::{
     player::PlayerIdx,
 };
 
-const VERSION: u8 = 1;
+pub(super) const VERSION: u8 = 1;
 const HEADER: usize = 10;
 
 /// The digit of a hand card whose position does not fit in one.

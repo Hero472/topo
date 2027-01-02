@@ -5,8 +5,9 @@ use std::fmt;
 use super::{Entry, From, GameRecord, HAND_CARDS, PERSONAL_CARDS, To};
 use crate::core::game::{
     actions::{Action, MoveSuccess, TurnPhase},
-    state::GameState,
+    state::{GameState, Passed},
 };
+use crate::core::player::PlayerIdx;
 
 /// The entry at this position is against the rules, so no game was played like this.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -26,23 +27,32 @@ struct Refused;
 impl GameRecord {
     /// The game after its last entry, with every card where it was.
     pub fn replay(&self) -> Result<GameState, ReplayError> {
+        self.replay_with(|_, _, _| {})
+    }
+
+    /// Calls `seen` after each entry, with the player whose turn it was and whether the next
+    /// one to play was stuck.
+    pub(super) fn replay_with(
+        &self,
+        mut seen: impl FnMut(PlayerIdx, &Entry, Passed),
+    ) -> Result<GameState, ReplayError> {
         let mut game = GameState::new(self.seed(), PERSONAL_CARDS, HAND_CARDS);
         game.set_first_turn(self.starter);
         for (i, entry) in self.entries.iter().enumerate() {
-            step(&mut game, *entry).map_err(|Refused| ReplayError(i))?;
+            let player = game.current_turn();
+            let passed = step(&mut game, *entry).map_err(|Refused| ReplayError(i))?;
+            seen(player, entry, passed);
         }
         Ok(game)
     }
 }
 
-fn step(game: &mut GameState, entry: Entry) -> Result<(), Refused> {
+fn step(game: &mut GameState, entry: Entry) -> Result<Passed, Refused> {
     if game.is_over() {
         return Err(Refused);
     }
     match entry {
-        Entry::Drew => {
-            act(game, Action::Draw)?;
-        }
+        Entry::Drew => act(game, Action::Draw).map(|(_, passed)| passed),
         Entry::Timeout { drawn, .. } => {
             if drawn {
                 draw_if_needed(game)?;
@@ -50,20 +60,20 @@ fn step(game: &mut GameState, entry: Entry) -> Result<(), Refused> {
                 return Err(Refused);
             }
             game.advance_turn();
-            game.pass_if_stuck();
+            Ok(game.pass_if_stuck())
         }
         Entry::Move { from, to, .. } => {
             draw_if_needed(game)?;
-            let success = act(game, action(from, to)?)?;
+            let (success, passed) = act(game, action(from, to)?)?;
             // An Ace from the personal pile opens the first free scale, whatever the move says.
             if let (To::Scale(scale), MoveSuccess::ScaleOpened { scale_id, .. }) = (to, success)
                 && scale != scale_id
             {
                 return Err(Refused);
             }
+            Ok(passed)
         }
     }
-    Ok(())
 }
 
 fn draw_if_needed(game: &mut GameState) -> Result<(), Refused> {
@@ -74,10 +84,9 @@ fn draw_if_needed(game: &mut GameState) -> Result<(), Refused> {
 }
 
 /// What a room does with an action.
-fn act(game: &mut GameState, action: Action) -> Result<MoveSuccess, Refused> {
+fn act(game: &mut GameState, action: Action) -> Result<(MoveSuccess, Passed), Refused> {
     let result = game.apply_move(game.current_turn(), action).map_err(|_| Refused)?;
-    game.pass_if_stuck();
-    Ok(result.success)
+    Ok((result.success, game.pass_if_stuck()))
 }
 
 fn action(from: From, to: To) -> Result<Action, Refused> {

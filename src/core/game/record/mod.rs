@@ -7,9 +7,11 @@ mod bytes;
 mod replay;
 #[cfg(test)]
 mod tests;
+mod text;
 
 pub use bytes::ReadError;
 pub use replay::ReplayError;
+pub use text::TextError;
 
 use std::time::Duration;
 
@@ -48,6 +50,12 @@ pub enum Entry {
     /// The player drew and has not done anything else. Only ever the last entry: a move or a
     /// timeout after it already says that they drew.
     Drew,
+}
+
+impl Entry {
+    fn ends_turn(&self) -> bool {
+        matches!(self, Entry::Move { seconds: Some(_), .. } | Entry::Timeout { .. })
+    }
 }
 
 /// Where a card was. Hand and side stack are of the player whose turn it is.
