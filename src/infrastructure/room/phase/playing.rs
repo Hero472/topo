@@ -20,6 +20,7 @@ use crate::infrastructure::room::finished::{Contestant, FinishedGame};
 use crate::infrastructure::room::moves;
 use crate::infrastructure::room::result::{EndReason, GameResult, PlayerStats};
 use crate::infrastructure::room::room::Room;
+use crate::infrastructure::room::settings::Visibility;
 
 use super::Phase;
 
@@ -43,6 +44,8 @@ pub struct PlayingState {
     /// Who plays, by seat: an account that logs out, or a guest who logs in, changes nothing.
     /// `None` if the game can't be saved.
     contestants: Option<[Contestant; 2]>,
+    /// Whether the game moves ratings: two accounts in a public room, as the game started.
+    rated: bool,
     /// Everything played so far, to save it. `None` if the deal is not one it knows.
     record: Option<GameRecord>,
     /// Where a bot is in its turn, in a room with a bot.
@@ -86,6 +89,7 @@ impl PlayingState {
         room.finished.add(FinishedGame {
             id: Uuid::new_v4(),
             players: players.clone(),
+            rated: self.rated,
             winner: result.winner,
             reason: result.reason,
             ended_at: SystemTime::now(),
@@ -169,9 +173,14 @@ pub fn start(room: &mut Room) -> PlayingState {
         }
     }
 
+    let contestants = room.contestant(PlayerIdx(0)).zip(room.contestant(PlayerIdx(1))).map(|(one, two)| [one, two]);
+    // In a private room, two friends could trade wins.
+    let rated = room.settings.visibility == Visibility::Public
+        && matches!(contestants, Some([Contestant::Account(_), Contestant::Account(_)]));
     let mut playing = PlayingState {
         record: GameRecord::start(&game),
-        contestants: room.contestant(PlayerIdx(0)).zip(room.contestant(PlayerIdx(1))).map(|(one, two)| [one, two]),
+        contestants,
+        rated,
         game,
         turn_deadline: Instant::now(),
         turn_number: 0,
@@ -357,6 +366,7 @@ mod tests {
             started_at: Instant::now(),
             turn_started_at: Instant::now(),
             contestants: None,
+            rated: false,
             record: None,
             bot: BotTurn::default(),
         };

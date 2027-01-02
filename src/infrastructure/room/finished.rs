@@ -29,6 +29,8 @@ pub struct FinishedGame {
     pub id: Uuid,
     /// Indexed by seat.
     pub players: [Contestant; 2],
+    /// Whether it moves the ratings of its players.
+    pub rated: bool,
     /// `None` for a draw.
     pub winner: Option<PlayerIdx>,
     pub reason: EndReason,

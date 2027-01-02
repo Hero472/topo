@@ -107,3 +107,27 @@ async fn a_guest_is_saved_by_name_and_only_against_an_account() {
     settle().await;
     assert!(room.finished.try_recv().is_err(), "nobody to save it for");
 }
+
+#[tokio::test(start_paused = true)]
+async fn only_a_public_game_between_two_accounts_is_rated() {
+    for (alice_account, bob_account) in [(true, true), (true, false), (false, true)] {
+        let (mut room, _alice, bob) = playing_as(alice_account, bob_account).await;
+        room.leave(bob.id);
+        settle().await;
+        assert_eq!(room.finished.try_recv().unwrap().rated, alice_account && bob_account);
+    }
+
+    let mut room = TestRoom::new(false);
+    let alice = room.open(id(1), 1, "Alice", true, None);
+    settle().await;
+    let bob = room.open(id(2), 2, "Bob", true, None);
+    settle().await;
+    update_settings(&room, &alice, RoomSettings::default());
+    settle().await;
+    room.ready(&alice, &bob).await;
+    sleep(Duration::from_secs(3)).await;
+    settle().await;
+    room.leave(bob.id);
+    settle().await;
+    assert!(!room.finished.try_recv().unwrap().rated, "made private before it started");
+}
