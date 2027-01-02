@@ -30,8 +30,9 @@ macro_rules! server {
         .await
     };
 }
+pub(super) use server;
 
-async fn state() -> web::Data<AppState> {
+pub async fn state() -> web::Data<AppState> {
     state_with(Extras::default()).await
 }
 
@@ -43,7 +44,7 @@ async fn state_with(extras: Extras) -> web::Data<AppState> {
 }
 
 /// One person's browser, with an address of its own and the cookies of its login.
-struct Browser {
+pub struct Browser {
     ip: [u8; 4],
     cookie: Option<Cookie<'static>>,
     /// Kept while they are at Google.
@@ -53,13 +54,13 @@ struct Browser {
 }
 
 impl Browser {
-    fn new() -> Self {
+    pub fn new() -> Self {
         let [a, b, c, ..] = *uuid::Uuid::new_v4().as_bytes();
         Self { ip: [10, a, b, c], cookie: None, at_google: None, location: String::new() }
     }
 
     /// Sends a request, keeps the cookie it gets, and returns the status and the answer.
-    async fn send<S, B>(
+    pub async fn send<S, B>(
         &mut self,
         app: &S,
         method: Method,
@@ -98,7 +99,7 @@ impl Browser {
     }
 }
 
-fn registration(name: &str) -> Value {
+pub fn registration(name: &str) -> Value {
     json!({ "username": name, "email": format!("{name}@example.com"), "password": PASSWORD })
 }
 

@@ -29,19 +29,19 @@ async fn find(store: &AccountStore, game: &FinishedGame) -> Option<Row> {
     sqlx::query_as("SELECT * FROM games WHERE id = $1").bind(game.id).fetch_optional(&store.pool).await.unwrap()
 }
 
-async fn user(store: &AccountStore) -> Uuid {
+pub async fn user(store: &AccountStore) -> Uuid {
     UserStore::create(store, new_user(&unique("player"))).await.unwrap().id.parse().unwrap()
 }
 
-fn account(id: Uuid) -> Contestant {
+pub fn account(id: Uuid) -> Contestant {
     Contestant::Account(PlayerId(id))
 }
 
-fn guest() -> Contestant {
+pub fn guest() -> Contestant {
     Contestant::Guest("Ñandú 🦀".into())
 }
 
-fn game(one: Contestant, two: Contestant) -> FinishedGame {
+pub fn game(one: Contestant, two: Contestant) -> FinishedGame {
     FinishedGame {
         id: Uuid::new_v4(),
         players: [one, two],

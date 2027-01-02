@@ -10,10 +10,14 @@ pub mod http;
 mod http_tests;
 mod identities;
 mod logins;
+mod profile;
+#[cfg(test)]
+mod profile_tests;
 mod queries;
 pub mod service;
 mod sessions;
 pub mod settings;
+mod stats;
 #[cfg(test)]
 mod tests;
 mod users;
