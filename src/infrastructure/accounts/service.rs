@@ -48,7 +48,7 @@ pub struct AccountService {
     pub(super) routes: AuthRoutes,
     pub(super) cookie: SessionConfig,
     pub(super) passwords: Arc<Semaphore>,
-    store: AccountStore,
+    pub(super) store: AccountStore,
     /// Whether the tables are there and up to date.
     ready: Arc<AtomicBool>,
 }

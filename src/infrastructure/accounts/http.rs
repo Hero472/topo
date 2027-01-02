@@ -1,5 +1,5 @@
 //! `/api/auth`: registering, logging in and out, and more. All but `/delete` are the ready-made
-//! routes of `smith-auth`.
+//! routes of `smith-auth`. The routes of `/api/profile` are in `profile`, behind the same guard.
 
 use actix_web::body::MessageBody;
 use actix_web::dev::{Payload, ServiceRequest, ServiceResponse};
@@ -12,6 +12,7 @@ use futures_util::stream;
 use serde::Deserialize;
 use smith_auth::{AuthError, CurrentUser};
 
+use super::profile;
 use super::service::AccountService;
 use crate::app_state::AppState;
 
@@ -23,6 +24,7 @@ pub fn account_routes(accounts: Option<&AccountService>) -> impl FnOnce(&mut web
     let accounts = accounts.cloned();
     move |cfg| {
         let scope = web::scope("/api/auth");
+        let profile = web::scope("/api/profile");
         match accounts {
             Some(accounts) => {
                 let delete = web::resource("/delete")
@@ -31,9 +33,12 @@ pub fn account_routes(accounts: Option<&AccountService>) -> impl FnOnce(&mut web
                     .wrap(accounts.routes.login_required().allow_unverified())
                     .route(web::post().to(delete_account));
                 cfg.service(scope.wrap(from_fn(guard)).service(delete).configure(accounts.routes.routes()));
+                let login = accounts.routes.login_required().allow_unverified();
+                cfg.service(profile.wrap(login).wrap(from_fn(guard)).configure(profile::routes(accounts)));
             }
             None => {
                 cfg.service(scope.default_service(web::to(async || unavailable())));
+                cfg.service(profile.default_service(web::to(async || unavailable())));
             }
         }
     }
@@ -132,7 +137,8 @@ mod tests {
 
             let login = test::TestRequest::post().uri("/api/auth/login").set_json(serde_json::json!({}));
             let me = test::TestRequest::get().uri("/api/auth/me");
-            for req in [login, me] {
+            let stats = test::TestRequest::get().uri("/api/profile/stats");
+            for req in [login, me, stats] {
                 let response = test::call_service(&app, req.to_request()).await;
                 assert_eq!(response.status(), 503);
                 let body: serde_json::Value = test::read_body_json(response).await;

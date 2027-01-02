@@ -90,6 +90,9 @@ GET  /api/auth/providers                                         → ["google"],
 GET  /api/auth/providers/google/login                            a normal link, not a fetch
 POST /api/auth/providers/google/connect    { password }          → { url } to open
 POST /api/auth/providers/google/disconnect { password }
+
+GET  /api/profile/stats?tz=America/Santiago                      → ProfileStats
+GET  /api/profile/rivals?sort=games&page=0                       → RivalsPage
 ```
 
 - **Get a new session after every login and logout.** `POST /api/session` looks at the login
@@ -97,6 +100,10 @@ POST /api/auth/providers/google/disconnect { password }
   device, and `name` in the request is ignored unless the account has none. Tokens from before
   a login stay a guest's. Logging out, or a new password, ends the account's tokens (401, or
   close 4001): get a new session, as after a restart. A game that is open goes on.
+- **Profile:** everyone sees only their own, with the login cookie (401 otherwise). Only finished games
+  count, a few moments after they end. `tz` is the browser's time zone, which says when a day ends; UTC
+  if it is missing or unknown. `sort` is `games` or `win_rate`, and a page has 20 rivals. Games against
+  bots count only for the time and the days played. Rivals are players with an account.
 - The links in emails open `/verify-email?token=…` and `/reset-password?token=…` on the site.
 - Playing doesn't need a verified email. Changing the username or the password does (403,
   `email_not_verified`); `next_step` of the user says so beforehand.
