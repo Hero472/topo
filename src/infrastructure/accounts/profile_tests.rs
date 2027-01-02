@@ -172,3 +172,42 @@ async fn a_profile_is_only_for_whoever_is_logged_in() {
     assert_eq!(status, 200);
     assert_eq!(ana.send(&app, get, "/api/profile/rivals?sort=id;--", &[], Value::Null).await.0, 400);
 }
+
+#[actix_web::test]
+#[ignore = "needs Postgres"]
+async fn nobody_sees_the_profile_of_someone_else() {
+    let state = state().await;
+    let app = server!(state);
+    let (mut ana, mut eve) = (Browser::new(), Browser::new());
+    let mut ids = vec![];
+    for browser in [&mut ana, &mut eve] {
+        let name = unique("who");
+        let (_, body) = browser.send(&app, Method::POST, "/api/auth/register", &[], registration(&name[..16])).await;
+        ids.push(body["user"]["id"].as_str().unwrap().to_string());
+    }
+    let store = store().await;
+    let id = ids[0].parse().unwrap();
+    save(&store, account(id), account(user(&store).await), Some(0), SystemTime::now()).await;
+    let (_, session) = ana.send(&app, Method::POST, "/api/session", &[], json!({})).await;
+    let bearer = format!("Bearer {}", session["token"].as_str().unwrap());
+
+    // Whatever Eve adds to the request, she gets her own, which is empty.
+    let hers = &ids[0];
+    for extra in [String::new(), format!("?id={hers}"), format!("?player_id={hers}&user_id={hers}")] {
+        let headers = [("Authorization", bearer.as_str())];
+        let (status, stats) =
+            eve.send(&app, Method::GET, &format!("/api/profile/stats{extra}"), &headers, Value::Null).await;
+        assert_eq!((status, &stats["results"]["games"]), (200, &json!(0)));
+        let (status, rivals) =
+            eve.send(&app, Method::GET, &format!("/api/profile/rivals{extra}"), &headers, Value::Null).await;
+        assert_eq!((status, &rivals["rivals"]), (200, &json!([])));
+    }
+    for path in [format!("/api/profile/{hers}"), format!("/api/profile/{hers}/stats"), format!("/api/auth/{hers}")] {
+        assert_eq!(eve.send(&app, Method::GET, &path, &[], Value::Null).await.0, 404, "{path}");
+    }
+    // Ana's session to play with is not a login: only her cookie opens her profile.
+    let headers = [("Authorization", bearer.as_str())];
+    assert_eq!(Browser::new().send(&app, Method::GET, "/api/profile/stats", &headers, Value::Null).await.0, 401);
+    let (_, stats) = ana.send(&app, Method::GET, "/api/profile/stats", &[], Value::Null).await;
+    assert_eq!(stats["results"]["games"], 1);
+}
