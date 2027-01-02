@@ -45,6 +45,7 @@ pub fn game(one: Contestant, two: Contestant) -> FinishedGame {
     FinishedGame {
         id: Uuid::new_v4(),
         players: [one, two],
+        rated: false,
         winner: Some(PlayerIdx(1)),
         reason: EndReason::Cleared,
         ended_at: SystemTime::now(),
@@ -87,6 +88,42 @@ async fn a_game_is_saved_once_with_both_players() {
     store.save_game(&drawn).await.unwrap();
     let row = find(&store, &drawn).await.unwrap();
     assert_eq!((row.winner, row.bot.as_deref(), row.end_reason.as_str()), (None, Some("rex"), "no_moves_left"));
+}
+
+#[tokio::test]
+#[ignore = "needs Postgres"]
+async fn rated_games_move_both_ratings_and_others_move_none() {
+    let store = store().await;
+    let (ana, bob) = (user(&store).await, user(&store).await);
+    let ratings = async || (store.rating(PlayerId(ana)).await.unwrap(), store.rating(PlayerId(bob)).await.unwrap());
+    let rated = |one, two, winner: Option<usize>| FinishedGame {
+        rated: true,
+        winner: winner.map(PlayerIdx),
+        reason: if winner.is_some() { EndReason::Cleared } else { EndReason::NoMovesLeft },
+        ..game(one, two)
+    };
+    store.save_game(&game(account(ana), account(bob))).await.unwrap();
+    assert_eq!(ratings().await, (1200, 1200), "not rated");
+
+    let first = rated(account(ana), account(bob), Some(1));
+    for _ in 0..2 {
+        store.save_game(&first).await.unwrap();
+        assert_eq!(ratings().await, (1188, 1212), "counted once");
+    }
+    // Ana is the weaker one now, so she wins more than 12. She sits in the other seat.
+    store.save_game(&rated(account(bob), account(ana), Some(1))).await.unwrap();
+    assert_eq!(ratings().await, (1201, 1199));
+    for _ in 0..3 {
+        store.save_game(&rated(account(ana), account(bob), Some(0))).await.unwrap();
+    }
+    assert_eq!(ratings().await, (1234, 1166));
+    store.save_game(&rated(account(ana), account(bob), None)).await.unwrap();
+    assert_eq!(ratings().await, (1232, 1168), "a draw favors the weaker one");
+
+    // What Ana won stays hers without Bob, but a game saved after he left has no one to take from.
+    assert!(UserStore::delete(&store, &bob.to_string()).await.unwrap());
+    store.save_game(&rated(account(ana), account(bob), Some(0))).await.unwrap();
+    assert_eq!(store.rating(PlayerId(ana)).await.unwrap(), 1232);
 }
 
 #[tokio::test]

@@ -7,6 +7,8 @@ use tokio::sync::{mpsc, watch};
 use tokio::task::JoinHandle;
 
 use super::AccountStore;
+use crate::core::player::PlayerId;
+use crate::core::rating;
 use crate::infrastructure::room::finished::{Contestant, FinishedGame};
 
 /// How long to wait before trying again to save a game.
@@ -16,7 +18,8 @@ const FINISH_WITHIN: Duration = Duration::from_secs(3);
 
 impl AccountStore {
     /// Saves a game. Saving it again changes nothing. An account deleted since the game started
-    /// is left out, and without any account left the game is not saved.
+    /// is left out, and without any account left the game is not saved. Games are saved one at a
+    /// time, so the ratings can't move between reading them and saving the change.
     pub async fn save_game(&self, game: &FinishedGame) -> Result<(), sqlx::Error> {
         let account = |seat: usize| match &game.players[seat] {
             Contestant::Account(player_id) => Some(player_id.0),
@@ -30,10 +33,19 @@ impl AccountStore {
             Contestant::Bot(choice) => Some(choice.name()),
             Contestant::Account(_) | Contestant::Guest(_) => None,
         });
+        let rating_change = match game.players {
+            [Contestant::Account(one), Contestant::Account(two)] if game.rated => {
+                let ratings = [self.rating(one).await?, self.rating(two).await?];
+                Some(rating::change(ratings, game.winner) as i16)
+            }
+            _ => None,
+        };
         sqlx::query(
             "INSERT INTO games
-                 (id, player1_id, player2_id, guest_name, bot, winner, end_reason, ended_at, duration_ms, moves)
-             SELECT $1, one.id, two.id, $4, $5, $6, $7, $8, $9, $10
+                 (id, player1_id, player2_id, guest_name, bot, winner, end_reason, ended_at, duration_ms, moves,
+                  rating_change)
+             SELECT $1, one.id, two.id, $4, $5, $6, $7, $8, $9, $10,
+                    CASE WHEN one.id IS NOT NULL AND two.id IS NOT NULL THEN $11::smallint END
              FROM (VALUES ($2::uuid, $3::uuid)) AS played (one, two)
              LEFT JOIN users one ON one.id = played.one
              LEFT JOIN users two ON two.id = played.two
@@ -50,9 +62,22 @@ impl AccountStore {
         .bind(DateTime::<Utc>::from(game.ended_at))
         .bind(i32::try_from(game.duration.as_millis()).unwrap_or(i32::MAX))
         .bind(&game.moves)
+        .bind(rating_change)
         .execute(&self.pool)
         .await?;
         Ok(())
+    }
+
+    /// The Elo rating of an account, from all its rated games.
+    pub async fn rating(&self, player: PlayerId) -> Result<i32, sqlx::Error> {
+        let gained: i64 = sqlx::query_scalar(
+            "SELECT coalesce(sum(CASE WHEN player1_id = $1 THEN rating_change ELSE -rating_change END), 0)
+             FROM games WHERE player1_id = $1 OR player2_id = $1",
+        )
+        .bind(player.0)
+        .fetch_one(&self.pool)
+        .await?;
+        Ok(rating::START + gained as i32)
     }
 }
 
