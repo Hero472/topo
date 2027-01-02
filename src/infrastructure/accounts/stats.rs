@@ -7,6 +7,7 @@ use sqlx::types::chrono::NaiveDate;
 use super::AccountStore;
 use super::queries::Timestamp;
 use crate::core::player::PlayerId;
+use crate::core::rating;
 use crate::infrastructure::clock::UnixMs;
 
 /// Days the calendar goes back, today included: a year, and enough to start it on any weekday.
@@ -23,6 +24,7 @@ pub struct ProfileStats {
     pub results: Results,
     /// Wins in a row. A loss or a draw ends it.
     pub win_streak: Streak,
+    pub rating: Rating,
     pub time_played_ms: u64,
     pub days: DaysPlayed,
 }
@@ -41,6 +43,17 @@ pub struct Results {
 pub struct Streak {
     pub current: u32,
     pub best: u32,
+}
+
+/// An Elo rating. Only games in public rooms between two accounts move it.
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct Rating {
+    pub current: i32,
+    /// The highest it has been, the start included.
+    pub best: i32,
+    /// Rated games. With none, the rating is only where everyone starts.
+    pub games: u32,
 }
 
 /// The days someone played, in their own time zone.
@@ -124,10 +137,12 @@ impl AccountStore {
             Err(error) if is_unknown_time_zone(&error) => self.days_played(player, "UTC").await?,
             days => days?,
         };
+        let rating = self.rating(player).await?;
         Ok(Some(ProfileStats {
             member_since: totals.created_at.timestamp_millis().max(0) as UnixMs,
             results: results(totals.games, totals.wins, totals.losses, totals.draws),
             win_streak: Streak { current: count(totals.current_streak), best: count(totals.best_streak) },
+            rating,
             time_played_ms: totals.time_played_ms.max(0) as u64,
             days,
         }))
@@ -160,6 +175,27 @@ impl AccountStore {
         .bind(player.0)
         .fetch_optional(&self.pool)
         .await
+    }
+
+    /// The rating of an account, from all its rated games.
+    pub async fn rating(&self, player: PlayerId) -> Result<Rating, sqlx::Error> {
+        let (gained, most_gained, games): (i64, i64, i64) = sqlx::query_as(
+            "WITH rated AS (
+                 SELECT ended_at, id, CASE WHEN player1_id = $1 THEN rating_change ELSE -rating_change END AS gained
+                 FROM games WHERE (player1_id = $1 OR player2_id = $1) AND rating_change IS NOT NULL
+             ), after_each AS (
+                 SELECT gained, sum(gained) OVER (ORDER BY ended_at, id) AS total FROM rated
+             )
+             SELECT coalesce(sum(gained), 0)::bigint, greatest(max(total), 0)::bigint, count(*) FROM after_each",
+        )
+        .bind(player.0)
+        .fetch_one(&self.pool)
+        .await?;
+        Ok(Rating {
+            current: rating::START + gained as i32,
+            best: rating::START + most_gained as i32,
+            games: count(games),
+        })
     }
 
     async fn days_played(&self, player: PlayerId, time_zone: &str) -> Result<DaysPlayed, sqlx::Error> {

@@ -95,7 +95,9 @@ async fn a_game_is_saved_once_with_both_players() {
 async fn rated_games_move_both_ratings_and_others_move_none() {
     let store = store().await;
     let (ana, bob) = (user(&store).await, user(&store).await);
-    let ratings = async || (store.rating(PlayerId(ana)).await.unwrap(), store.rating(PlayerId(bob)).await.unwrap());
+    let ratings = async || {
+        (store.rating(PlayerId(ana)).await.unwrap().current, store.rating(PlayerId(bob)).await.unwrap().current)
+    };
     let rated = |one, two, winner: Option<usize>| FinishedGame {
         rated: true,
         winner: winner.map(PlayerIdx),
@@ -123,7 +125,7 @@ async fn rated_games_move_both_ratings_and_others_move_none() {
     // What Ana won stays hers without Bob, but a game saved after he left has no one to take from.
     assert!(UserStore::delete(&store, &bob.to_string()).await.unwrap());
     store.save_game(&rated(account(ana), account(bob), Some(0))).await.unwrap();
-    assert_eq!(store.rating(PlayerId(ana)).await.unwrap(), 1232);
+    assert_eq!(store.rating(PlayerId(ana)).await.unwrap().current, 1232);
 }
 
 #[tokio::test]
