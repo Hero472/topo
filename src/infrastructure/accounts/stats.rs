@@ -45,7 +45,8 @@ pub struct Streak {
     pub best: u32,
 }
 
-/// An Elo rating. Only games in public rooms between two accounts move it.
+/// An Elo rating. Only games in public rooms between two accounts move it, and only the first few
+/// of a day between the same two.
 #[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub struct Rating {

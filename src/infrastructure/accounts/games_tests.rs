@@ -1,5 +1,6 @@
 //! Saving games on a real Postgres. How to run them is in `tests.rs`.
 
+use std::cell::Cell;
 use std::time::{Duration, Instant, SystemTime};
 
 use smith_auth::UserStore;
@@ -12,6 +13,8 @@ use crate::ai::ladder::BotChoice;
 use crate::core::player::{PlayerId, PlayerIdx};
 use crate::infrastructure::room::finished::{Contestant, FinishedGame, FinishedGames};
 use crate::infrastructure::room::result::EndReason;
+
+pub const DAY: Duration = Duration::from_secs(24 * 60 * 60);
 
 #[derive(Debug, PartialEq, sqlx::FromRow)]
 struct Row {
@@ -98,8 +101,11 @@ async fn rated_games_move_both_ratings_and_others_move_none() {
     let ratings = async || {
         (store.rating(PlayerId(ana)).await.unwrap().current, store.rating(PlayerId(bob)).await.unwrap().current)
     };
+    // One a day, so that the limit of each day never matters.
+    let day = Cell::new(0);
     let rated = |one, two, winner: Option<usize>| FinishedGame {
         rated: true,
+        ended_at: SystemTime::now() + day.replace(day.get() + 1) * DAY,
         winner: winner.map(PlayerIdx),
         reason: if winner.is_some() { EndReason::Cleared } else { EndReason::NoMovesLeft },
         ..game(one, two)
@@ -126,6 +132,34 @@ async fn rated_games_move_both_ratings_and_others_move_none() {
     assert!(UserStore::delete(&store, &bob.to_string()).await.unwrap());
     store.save_game(&rated(account(ana), account(bob), Some(0))).await.unwrap();
     assert_eq!(store.rating(PlayerId(ana)).await.unwrap().current, 1232);
+}
+
+#[tokio::test]
+#[ignore = "needs Postgres"]
+async fn two_players_have_three_rated_games_in_24_hours() {
+    let store = store().await;
+    let (ana, bob, eve) = (user(&store).await, user(&store).await, user(&store).await);
+    let start = SystemTime::now() - 2 * DAY;
+    let is_rated = async |one, two, after: Duration| {
+        let played = FinishedGame { rated: true, ended_at: start + after, ..game(account(one), account(two)) };
+        store.save_game(&played).await.unwrap();
+        let change: Option<i16> = sqlx::query_scalar("SELECT rating_change FROM games WHERE id = $1")
+            .bind(played.id)
+            .fetch_one(&store.pool)
+            .await
+            .unwrap();
+        change.is_some()
+    };
+    let minute = Duration::from_secs(60);
+    for n in 0..3 {
+        assert!(is_rated(ana, bob, n * minute).await);
+    }
+    assert!(!is_rated(ana, bob, 3 * minute).await);
+    assert!(!is_rated(bob, ana, 4 * minute).await, "in the other seats it is the same pair");
+    assert!(is_rated(ana, eve, 5 * minute).await, "each pair has its own limit");
+    assert!(!is_rated(ana, bob, DAY - minute).await);
+    assert!(is_rated(ana, bob, DAY).await, "the first one was 24 hours ago");
+    assert!(!is_rated(ana, bob, DAY).await);
 }
 
 #[tokio::test]
