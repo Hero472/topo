@@ -4,6 +4,7 @@ pub mod chat;
 pub mod command;
 pub mod connections;
 pub mod deadlines;
+pub mod finished;
 pub mod handle;
 pub mod listing;
 pub mod moves;

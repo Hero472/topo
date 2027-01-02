@@ -2,6 +2,9 @@
 //! Guests don't have any of it, and play the same when there is no database.
 
 mod email_tokens;
+mod games;
+#[cfg(test)]
+mod games_tests;
 pub mod http;
 #[cfg(test)]
 mod http_tests;
@@ -24,7 +27,8 @@ use sqlx::postgres::PgPoolOptions;
 /// The files in `migrations/`, built into the program.
 static MIGRATIONS: Migrator = sqlx::migrate!();
 
-/// Few on purpose: only logging in and starting to play need the database, never a move.
+/// Few on purpose: only logging in, starting to play and saving a finished game need the
+/// database, never a move.
 const MAX_CONNECTIONS: u32 = 5;
 /// Unused connections close after this, so that Neon can go to sleep.
 const IDLE_TIMEOUT: Duration = Duration::from_secs(60);

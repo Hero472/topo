@@ -18,6 +18,7 @@ use crate::infrastructure::protocol::server_event::{ServerEvent, TurnEnd};
 use crate::infrastructure::protocol::views::{CardView, PhaseView, RoomView, You, Zone};
 use crate::infrastructure::room::actor::room_actor;
 use crate::infrastructure::room::command::{LobbyAction, Request, RoomCommand};
+use crate::infrastructure::room::finished::{Contestant, FinishedGame, FinishedGames};
 use crate::infrastructure::room::listing::{Listed, SharedListing};
 use crate::infrastructure::room::result::{EndReason, GameResult, Score};
 use crate::infrastructure::room::room::Room;
@@ -35,6 +36,7 @@ mod lobby;
 mod playing;
 mod removal;
 mod replies;
+mod saving;
 mod seat_requests;
 mod settings;
 mod spectators;
@@ -59,6 +61,8 @@ struct TestRoom {
     shutdown_rx: mpsc::UnboundedReceiver<GameId>,
     listed: SharedListing,
     thinkers: Thinkers,
+    /// The games it left to be saved.
+    finished: mpsc::Receiver<FinishedGame>,
 }
 
 /// One WebSocket connection, seen from the client side.
@@ -119,11 +123,13 @@ impl TestRoom {
         let listed = SharedListing::default();
         let thinkers = Thinkers::default();
         let alice = Some(id(1));
-        let room = Room::new(GameId("test_room".into()), settings, alice, cmd_tx.clone(), thinkers.clone());
+        let (finished_tx, finished) = FinishedGames::queue();
+        let room =
+            Room::new(GameId("test_room".into()), settings, alice, cmd_tx.clone(), thinkers.clone(), finished_tx);
         tokio::spawn(room_actor(room, listed.clone(), cmd_rx, shutdown_tx));
         // Seed 42 is even, so seat 0 (the first player to join) has the first turn.
         cmd_tx.send(RoomCommand::SetSeed(Seed(42))).unwrap();
-        Self { cmd_tx, shutdown_rx, listed, thinkers }
+        Self { cmd_tx, shutdown_rx, listed, thinkers, finished }
     }
 
     fn send(&self, cmd: RoomCommand) {
@@ -137,8 +143,13 @@ impl TestRoom {
 
     /// Opens a socket from an invite link holding `key`.
     fn attach_with_key(&self, player_id: PlayerId, conn: u64, username: &str, key: Option<String>) -> Client {
+        self.open(player_id, conn, username, false, key)
+    }
+
+    fn open(&self, player_id: PlayerId, conn: u64, username: &str, account: bool, key: Option<String>) -> Client {
         let (sender, rx) = mpsc::channel(OUTBOX);
-        self.send(RoomCommand::Attach { player_id, username: username.into(), key, conn_id: ConnId(conn), sender });
+        let (username, conn_id) = (username.into(), ConnId(conn));
+        self.send(RoomCommand::Attach { player_id, username, account, key, conn_id, sender });
         Client { id: player_id, conn, rx, replies: vec![], closed: None }
     }
 

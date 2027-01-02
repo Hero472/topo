@@ -32,6 +32,8 @@ pub struct WsQuery {
 struct Visitor {
     player_id: PlayerId,
     username: String,
+    /// Whether they play as their account, and not as a guest.
+    account: bool,
     room: Arc<RoomHandle>,
     /// Their place among the open sockets of their IP, if we know it.
     place: Option<SocketGuard>,
@@ -52,7 +54,7 @@ pub async fn ws_handler(
         log::warn!("socket refused: origin {origin:?} is not allowed");
         return Err(actix_web::error::ErrorForbidden("Origin not allowed"));
     }
-    let Visitor { player_id, username, room, place } = match admit(&state, &req, &path, &query).await {
+    let Visitor { player_id, username, account, room, place } = match admit(&state, &req, &path, &query).await {
         Ok(visitor) => visitor,
         Err(refusal) => return refuse(&req, body, refusal),
     };
@@ -62,7 +64,7 @@ pub async fn ws_handler(
         actix_web::error::ErrorInternalServerError(e)
     })?;
     // The room seats, reconnects or lets the player watch.
-    let (conn_id, outbox) = room.attach(player_id, username, query.into_inner().key);
+    let (conn_id, outbox) = room.attach(player_id, username, account, query.into_inner().key);
 
     actix_rt::spawn(async move {
         let _place = place; // Counted as open until this task ends.
@@ -82,8 +84,12 @@ async fn admit(state: &AppState, req: &HttpRequest, code: &str, query: &WsQuery)
     if query.v != Some(PROTOCOL_VERSION) {
         return Err(Refusal(close_code::BAD_VERSION, "Unsupported protocol version"));
     }
-    let guest = query.token.as_deref().and_then(|token| state.sessions.lock().unwrap().guest(token, Instant::now()));
-    let (player_id, username) = guest.ok_or(Refusal(close_code::BAD_SESSION, "Unknown session"))?;
+    let session = query.token.as_deref().and_then(|token| {
+        let mut sessions = state.sessions.lock().unwrap();
+        let (player_id, name) = sessions.guest(token, Instant::now())?;
+        Some((player_id, name, sessions.is_account(token)))
+    });
+    let (player_id, username, account) = session.ok_or(Refusal(close_code::BAD_SESSION, "Unknown session"))?;
 
     if !state.connect_limiter.lock().unwrap().allow(player_id, Instant::now()) {
         return Err(too_many("Connecting too often, try again later"));
@@ -103,7 +109,7 @@ async fn admit(state: &AppState, req: &HttpRequest, code: &str, query: &WsQuery)
         JoinStatus::Full => Err(Refusal(close_code::ROOM_FULL, "Room is full")),
         JoinStatus::NoHost => Err(Refusal(close_code::NO_HOST, "Nobody is in the room to let you in")),
         JoinStatus::Returning | JoinStatus::New | JoinStatus::Knock | JoinStatus::Spectator => {
-            Ok(Visitor { player_id, username, room, place })
+            Ok(Visitor { player_id, username, account, room, place })
         }
     }
 }

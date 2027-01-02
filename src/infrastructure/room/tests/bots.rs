@@ -5,7 +5,7 @@ use crate::infrastructure::room::bot::{BotAnswer, PAUSE};
 // ── Rooms with a bot ──
 
 /// A room with `bot`, its creator Alice seated. Her inbox is emptied.
-async fn bot_room(bot: BotChoice) -> (TestRoom, Client) {
+pub async fn bot_room(bot: BotChoice) -> (TestRoom, Client) {
     let room = TestRoom::with(RoomSettings { turn_seconds: Seconds(TURN), bot: Some(bot), ..RoomSettings::default() });
     let mut alice = room.join(1, "Alice").await;
     alice.events();
@@ -13,7 +13,7 @@ async fn bot_room(bot: BotChoice) -> (TestRoom, Client) {
 }
 
 /// Alice gets ready, and after the countdown the game starts on her turn.
-async fn start(room: &TestRoom, alice: &mut Client) {
+pub async fn start(room: &TestRoom, alice: &mut Client) {
     room.ready_one(alice.id);
     sleep(Duration::from_secs(3)).await;
     settle().await;
@@ -45,7 +45,7 @@ fn pass(room: &TestRoom, alice: &Client) {
 }
 
 /// Plays a game to its end, Alice passing each turn, and returns what Alice saw.
-async fn play_out(room: &TestRoom, alice: &mut Client) -> Vec<ServerEvent> {
+pub async fn play_out(room: &TestRoom, alice: &mut Client) -> Vec<ServerEvent> {
     let mut seen = vec![];
     let mut passed_turn = 0;
     for _ in 0..20_000 {

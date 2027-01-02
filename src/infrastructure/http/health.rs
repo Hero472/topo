@@ -93,9 +93,10 @@ mod tests {
                 player,
                 None,
                 state.thinkers.clone(),
+                state.finished_games.clone(),
                 closed,
             );
-            sockets.push(room.attach(player, "Alice".into(), None));
+            sockets.push(room.attach(player, "Alice".into(), false, None));
             // The room answers after it has seated the player and updated its listing.
             room.preview(None, None).await.unwrap();
             state.rooms.lock().unwrap().insert(game_id, room);

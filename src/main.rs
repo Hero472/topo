@@ -9,6 +9,7 @@ use topo::infrastructure::accounts::http::account_routes;
 use topo::infrastructure::background;
 use topo::infrastructure::http::{health::VERSION, request_log::log_request, routes::routes};
 use topo::infrastructure::limits::allowed_origins::AllowedOrigins;
+use topo::infrastructure::room::finished::FinishedGames;
 
 #[tokio::main]
 async fn main() -> std::io::Result<()> {
@@ -21,7 +22,9 @@ async fn main() -> std::io::Result<()> {
     topo::ai::ladder::load_all();
 
     let (room_shutdown_tx, closed_rooms) = mpsc::unbounded_channel();
-    let state = web::Data::new(AppState::from_env(room_shutdown_tx));
+    let (finished_games, to_save) = FinishedGames::queue();
+    let state = web::Data::new(AppState::from_env(room_shutdown_tx, finished_games));
+    let saver = state.accounts.as_ref().map(|accounts| accounts.save_games(to_save));
     log::info!("allowed origins: {}", state.allowed_origins.iter().collect::<Vec<_>>().join(", "));
     background::spawn_all(&state, closed_rooms);
 
@@ -36,6 +39,8 @@ async fn main() -> std::io::Result<()> {
             .configure(routes)
     })
     .bind("0.0.0.0:8080")?
+    // Open sockets would hold it back for 30 seconds, and Fly only waits 5.
+    .shutdown_timeout(1)
     .run();
 
     let server_handle = server.handle();
@@ -45,7 +50,11 @@ async fn main() -> std::io::Result<()> {
         server_handle.stop(true).await;
     });
 
-    server.await
+    let stopped = server.await;
+    if let Some(saver) = saver {
+        saver.finish().await;
+    }
+    stopped
 }
 
 fn cors(allowed_origins: &AllowedOrigins) -> Cors {

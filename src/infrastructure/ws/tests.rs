@@ -18,6 +18,7 @@ use crate::core::player::PlayerId;
 use crate::infrastructure::http::routes::routes;
 use crate::infrastructure::limits::rate_limit::{CONNECT_BURST, KeyedLimiter, WRONG_CODE_BURST};
 use crate::infrastructure::room::command::RoomCommand;
+use crate::infrastructure::room::finished::FinishedGames;
 use crate::infrastructure::room::handle::RoomHandle;
 use crate::infrastructure::room::listing::InvitePreview;
 use crate::infrastructure::room::seat::JoinStatus;
@@ -65,7 +66,15 @@ impl Server {
         let settings = RoomSettings { visibility, ..Default::default() };
         let (shutdown_tx, _) = mpsc::unbounded_channel();
         let thinkers = self.state.thinkers.clone();
-        self.add(RoomHandle::new_arc(game_id, settings, creator.id, None, thinkers, shutdown_tx))
+        self.add(RoomHandle::new_arc(
+            game_id,
+            settings,
+            creator.id,
+            None,
+            thinkers,
+            FinishedGames::queue().0,
+            shutdown_tx,
+        ))
     }
 
     /// A room played by the test, which gets its commands.
@@ -321,7 +330,10 @@ async fn each_limit_refuses_the_socket_with_its_own_reason() {
 #[actix_web::test]
 async fn a_room_that_stops_answering_closes_its_sockets() {
     let server = Server::start();
-    let alice = server.player("Alice");
+    let id = PlayerId(uuid::Uuid::new_v4());
+    let sessions = &server.state.sessions;
+    let token = sessions.lock().unwrap().create_for_account(Instant::now(), id, "Alice".into(), "login".into());
+    let alice = Player { id, token };
     let (code, mut commands) = server.fake_room();
 
     let room = async {
@@ -334,7 +346,10 @@ async fn a_room_that_stops_answering_closes_its_sockets() {
             settings: RoomSettings::default(),
         };
         assert!(reply.send(preview).is_ok());
-        let Some(RoomCommand::Attach { sender, .. }) = commands.recv().await else { panic!("expected a socket") };
+        let Some(RoomCommand::Attach { sender, account, .. }) = commands.recv().await else {
+            panic!("expected a socket")
+        };
+        assert!(account, "the room knows who plays with an account");
         sender
     };
     let (mut socket, outbox) = tokio::join!(server.join(&alice, &code), room);

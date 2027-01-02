@@ -19,6 +19,7 @@ use super::{
     chat::Chat,
     command::RoomCommand,
     deadlines::EMPTY_TTL,
+    finished::{Contestant, FinishedGames},
     phase::Phase,
     result::{GameResult, Score},
     seat::{Seat, Watcher},
@@ -39,6 +40,8 @@ pub struct Room {
     pub creator: Option<PlayerId>,
     /// Seat `i` holds the player with `PlayerIdx(i)`.
     pub seats: [Option<Seat>; 2],
+    /// Who came here with an account. The id of an account is never a guest's, so they stay.
+    pub(super) accounts: HashSet<PlayerId>,
     /// Connections without a seat.
     pub spectators: HashMap<PlayerId, Watcher>,
     /// Visitors with only the code, waiting for the host to let them into a private lobby.
@@ -65,6 +68,8 @@ pub struct Room {
     pub(super) expires_at: Option<Instant>,
     /// Where the bot waits for its turn to think.
     pub thinkers: Thinkers,
+    /// Where its finished games go to be saved.
+    pub finished: FinishedGames,
     /// Numbers the bot's answers, so the room knows the one it waits for.
     bot_tickets: u64,
 }
@@ -76,6 +81,7 @@ impl Room {
         creator: Option<PlayerId>,
         cmd_tx: mpsc::UnboundedSender<RoomCommand>,
         thinkers: Thinkers,
+        finished: FinishedGames,
     ) -> Self {
         // A bot takes the second seat at once, and the creator gets the first.
         let seats = [None, settings.bot.map(BotChoice::seat)];
@@ -84,6 +90,7 @@ impl Room {
             settings,
             creator,
             seats,
+            accounts: HashSet::new(),
             spectators: HashMap::new(),
             knocking: HashMap::new(),
             seat_requests: Vec::new(),
@@ -98,6 +105,7 @@ impl Room {
             grace_deadlines: HashMap::new(),
             expires_at: Some(Instant::now() + EMPTY_TTL),
             thinkers,
+            finished,
             bot_tickets: 0,
         }
     }
@@ -116,6 +124,16 @@ impl Room {
 
     pub fn player_at(&self, idx: PlayerIdx) -> Option<PlayerId> {
         self.seats.get(idx.as_usize())?.as_ref().map(|s| s.player_id)
+    }
+
+    /// Who plays in a seat.
+    pub(super) fn contestant(&self, idx: PlayerIdx) -> Option<Contestant> {
+        let seat = self.seats.get(idx.as_usize())?.as_ref()?;
+        Some(match seat.bot {
+            Some(choice) => Contestant::Bot(choice),
+            None if self.accounts.contains(&seat.player_id) => Contestant::Account(seat.player_id),
+            None => Contestant::Guest(seat.username.clone()),
+        })
     }
 
     pub fn seated_count(&self) -> usize {

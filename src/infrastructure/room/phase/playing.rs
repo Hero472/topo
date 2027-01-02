@@ -1,10 +1,12 @@
 use log::{info, warn};
 use rand::RngExt;
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 use tokio::time::Instant;
+use uuid::Uuid;
 
 use crate::ai::ladder::BotChoice;
 use crate::core::game::actions::{Action, MoveError, MoveSuccess};
+use crate::core::game::record::GameRecord;
 use crate::core::game::state::{GameState, Passed, Seconds, state_types::Seed};
 use crate::core::player::{PlayerId, PlayerIdx};
 use crate::infrastructure::clock::unix_ms;
@@ -14,6 +16,7 @@ use crate::infrastructure::protocol::server_event::{ServerEvent, TurnEnd};
 use crate::infrastructure::protocol::views::{GameView, TurnView, final_view, game_view};
 use crate::infrastructure::room::bot::BotTurn;
 use crate::infrastructure::room::connections::LeaveReason;
+use crate::infrastructure::room::finished::{Contestant, FinishedGame};
 use crate::infrastructure::room::moves;
 use crate::infrastructure::room::result::{EndReason, GameResult, PlayerStats};
 use crate::infrastructure::room::room::Room;
@@ -36,6 +39,12 @@ pub struct PlayingState {
     /// Cards each seat put on scales.
     played: [u32; 2],
     started_at: Instant,
+    turn_started_at: Instant,
+    /// Who plays, by seat: an account that logs out, or a guest who logs in, changes nothing.
+    /// `None` if the game can't be saved.
+    contestants: Option<[Contestant; 2]>,
+    /// Everything played so far, to save it. `None` if the deal is not one it knows.
+    record: Option<GameRecord>,
     /// Where a bot is in its turn, in a room with a bot.
     pub bot: BotTurn,
 }
@@ -71,6 +80,20 @@ impl PlayingState {
         }
     }
 
+    /// Hands the game over to be saved.
+    fn save(&self, room: &Room, result: &GameResult) {
+        let (Some(players), Some(record)) = (&self.contestants, &self.record) else { return };
+        room.finished.add(FinishedGame {
+            id: Uuid::new_v4(),
+            players: players.clone(),
+            winner: result.winner,
+            reason: result.reason,
+            ended_at: SystemTime::now(),
+            duration: Duration::from_millis(result.duration_ms),
+            moves: record.to_bytes(),
+        });
+    }
+
     /// Ends the game: counts it in the score, announces the result, and the room goes
     /// back to the lobby, where both players get ready again for a rematch.
     fn end(&self, room: &mut Room, winner: Option<PlayerIdx>, reason: EndReason) -> Phase {
@@ -84,6 +107,7 @@ impl PlayingState {
             result.duration_ms / 1000,
             self.game.seed().as_u64(),
         );
+        self.save(room, &result);
         let thought = self.bot.thought;
         if thought.moves > 0 {
             info!(
@@ -111,7 +135,8 @@ impl PlayingState {
     }
 
     fn start_turn(&mut self, turn_seconds: Seconds) {
-        self.turn_deadline = Instant::now() + Duration::from_secs(turn_seconds.0);
+        self.turn_started_at = Instant::now();
+        self.turn_deadline = self.turn_started_at + Duration::from_secs(turn_seconds.0);
         self.turn_number += 1;
         self.bot.new_turn();
     }
@@ -145,12 +170,15 @@ pub fn start(room: &mut Room) -> PlayingState {
     }
 
     let mut playing = PlayingState {
+        record: GameRecord::start(&game),
+        contestants: room.contestant(PlayerIdx(0)).zip(room.contestant(PlayerIdx(1))).map(|(one, two)| [one, two]),
         game,
         turn_deadline: Instant::now(),
         turn_number: 0,
         missed: [0, 0],
         played: [0, 0],
         started_at: Instant::now(),
+        turn_started_at: Instant::now(),
         bot: BotTurn::default(),
     };
     playing.start_turn(room.settings.turn_seconds);
@@ -201,6 +229,10 @@ pub fn action(
         }
     };
 
+    if let Some(record) = &mut playing.record {
+        record.played(&action, &result, playing.turn_started_at.elapsed());
+    }
+
     // Drawing is automatic, so only moving a card shows the player is there.
     if action != Action::Draw {
         playing.missed[player_idx.as_usize()] = 0;
@@ -232,6 +264,9 @@ pub fn timeout(room: &mut Room, playing: &mut PlayingState) -> Option<Phase> {
     *missed += 1;
     if *missed >= MAX_MISSED_TURNS {
         return Some(playing.end(room, Some(PlayerIdx(1 - idle.as_usize())), EndReason::MissedTurns));
+    }
+    if let Some(record) = &mut playing.record {
+        record.timed_out(&playing.game, playing.turn_started_at.elapsed());
     }
     playing.game.advance_turn();
     playing.next_turn(room, TurnEnd::Timeout);
@@ -288,7 +323,7 @@ mod tests {
         deck::DeckColor,
     };
     use crate::core::game_id::GameId;
-    use crate::infrastructure::room::{settings::RoomSettings, thinkers::Thinkers};
+    use crate::infrastructure::room::{finished::FinishedGames, settings::RoomSettings, thinkers::Thinkers};
 
     fn card(value: u8) -> Card {
         Card { suit: Suit::Hearts, value, deck: DeckColor::Red }
@@ -298,7 +333,14 @@ mod tests {
     /// personal pile, so it can do nothing; seat 1 holds `seat_1_hand`.
     fn stuck(seat_1_hand: Vec<Card>) -> (Room, PlayingState) {
         let (cmd_tx, _) = mpsc::unbounded_channel();
-        let room = Room::new(GameId("test".into()), RoomSettings::default(), None, cmd_tx, Thinkers::default());
+        let room = Room::new(
+            GameId("test".into()),
+            RoomSettings::default(),
+            None,
+            cmd_tx,
+            Thinkers::default(),
+            FinishedGames::queue().0,
+        );
         let mut seat_0 = PlayerBoard::new(PlayerIdx(0), "Alice".into());
         seat_0.set_personal(vec![card(5)]);
         let mut seat_1 = PlayerBoard::new(PlayerIdx(1), "Bob".into());
@@ -313,6 +355,9 @@ mod tests {
             missed: [0, 0],
             played: [0, 0],
             started_at: Instant::now(),
+            turn_started_at: Instant::now(),
+            contestants: None,
+            record: None,
             bot: BotTurn::default(),
         };
         (room, playing)
