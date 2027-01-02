@@ -93,6 +93,10 @@ POST /api/auth/providers/google/disconnect { password }
 
 GET  /api/profile/stats?tz=America/Santiago                      → ProfileStats
 GET  /api/profile/rivals?sort=games&page=0                       → RivalsPage
+GET  /api/profile/leaderboard                                    → LeaderboardSetting
+PUT  /api/profile/leaderboard      { hidden }                    → 204
+
+GET  /api/leaderboard                                            → Leaderboard, for guests too
 ```
 
 - **Get a new session after every login and logout.** `POST /api/session` looks at the login
@@ -107,6 +111,8 @@ GET  /api/profile/rivals?sort=games&page=0                       → RivalsPage
 - **Rating:** `rating` in `ProfileStats` is an Elo rating that starts at 1200. Only games that started in
   a public room between two accounts move it, and of those the first 3 in 24 hours between the same
   two players. With `games` at 0 the player has no real rating yet.
+- **Leaderboard:** the 100 best ratings of accounts with `min_games` rated games, counted again at most
+  once a minute. Only names, ratings and games. Who sets `hidden` is gone from it at once.
 - The links in emails open `/verify-email?token=…` and `/reset-password?token=…` on the site.
 - Playing doesn't need a verified email. Changing the username or the password does (403,
   `email_not_verified`); `next_step` of the user says so beforehand.

@@ -36,6 +36,17 @@ pub async fn user(store: &AccountStore) -> Uuid {
     UserStore::create(store, new_user(&unique("player"))).await.unwrap().id.parse().unwrap()
 }
 
+/// An empty database, for a test that breaks it or counts everyone in it.
+pub async fn database_of_its_own() -> AccountStore {
+    let name = unique("own").replace('-', "_");
+    sqlx::query(&format!("CREATE DATABASE {name} TEMPLATE template0")).execute(&store().await.pool).await.unwrap();
+    let url = std::env::var("TEST_DATABASE_URL").unwrap();
+    let (server, _) = url.rsplit_once('/').unwrap();
+    let store = AccountStore::open(&format!("{server}/{name}")).unwrap();
+    store.migrate().await.unwrap();
+    store
+}
+
 pub fn account(id: Uuid) -> Contestant {
     Contestant::Account(PlayerId(id))
 }
@@ -208,13 +219,7 @@ async fn two_players_who_leave_at_once_leave_no_game_behind() {
 #[tokio::test]
 #[ignore = "needs Postgres"]
 async fn games_wait_until_the_database_can_save_them() {
-    // A database of its own, to break it without breaking the other tests.
-    let name = unique("broken").replace('-', "_");
-    sqlx::query(&format!("CREATE DATABASE {name} TEMPLATE template0")).execute(&store().await.pool).await.unwrap();
-    let url = std::env::var("TEST_DATABASE_URL").unwrap();
-    let (server, _) = url.rsplit_once('/').unwrap();
-    let store = AccountStore::open(&format!("{server}/{name}")).unwrap();
-    store.migrate().await.unwrap();
+    let store = database_of_its_own().await;
     let ana = user(&store).await;
     sqlx::query("ALTER TABLE games RENAME TO broken").execute(&store.pool).await.unwrap();
 

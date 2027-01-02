@@ -1,5 +1,6 @@
 //! `/api/auth`: registering, logging in and out, and more. All but `/delete` are the ready-made
-//! routes of `smith-auth`. The routes of `/api/profile` are in `profile`, behind the same guard.
+//! routes of `smith-auth`. The routes of `/api/profile` are in `profile` and that of
+//! `/api/leaderboard` in `leaderboard`, behind the same guard.
 
 use actix_web::body::MessageBody;
 use actix_web::dev::{Payload, ServiceRequest, ServiceResponse};
@@ -12,6 +13,7 @@ use futures_util::stream;
 use serde::Deserialize;
 use smith_auth::{AuthError, CurrentUser};
 
+use super::leaderboard::leaderboard;
 use super::profile;
 use super::service::AccountService;
 use crate::app_state::AppState;
@@ -25,6 +27,7 @@ pub fn account_routes(accounts: Option<&AccountService>) -> impl FnOnce(&mut web
     move |cfg| {
         let scope = web::scope("/api/auth");
         let profile = web::scope("/api/profile");
+        let everyone = web::resource("/api/leaderboard");
         match accounts {
             Some(accounts) => {
                 let delete = web::resource("/delete")
@@ -34,11 +37,14 @@ pub fn account_routes(accounts: Option<&AccountService>) -> impl FnOnce(&mut web
                     .route(web::post().to(delete_account));
                 cfg.service(scope.wrap(from_fn(guard)).service(delete).configure(accounts.routes.routes()));
                 let login = accounts.routes.login_required().allow_unverified();
+                let data = web::Data::new(accounts.clone());
+                cfg.service(everyone.app_data(data).wrap(from_fn(guard)).route(web::get().to(leaderboard)));
                 cfg.service(profile.wrap(login).wrap(from_fn(guard)).configure(profile::routes(accounts)));
             }
             None => {
                 cfg.service(scope.default_service(web::to(async || unavailable())));
                 cfg.service(profile.default_service(web::to(async || unavailable())));
+                cfg.service(everyone.default_service(web::to(async || unavailable())));
             }
         }
     }
@@ -67,7 +73,7 @@ async fn delete_account(
 }
 
 /// A body that can't be read, answered like `smith-auth` does on its own routes.
-fn unreadable(error: JsonPayloadError) -> Error {
+pub(super) fn unreadable(error: JsonPayloadError) -> Error {
     let answer = serde_json::json!({ "message": error.to_string(), "code": "invalid" });
     let response = HttpResponse::build(error.status_code()).json(answer);
     InternalError::from_response(error, response).into()
@@ -138,7 +144,8 @@ mod tests {
             let login = test::TestRequest::post().uri("/api/auth/login").set_json(serde_json::json!({}));
             let me = test::TestRequest::get().uri("/api/auth/me");
             let stats = test::TestRequest::get().uri("/api/profile/stats");
-            for req in [login, me, stats] {
+            let leaderboard = test::TestRequest::get().uri("/api/leaderboard");
+            for req in [login, me, stats, leaderboard] {
                 let response = test::call_service(&app, req.to_request()).await;
                 assert_eq!(response.status(), 503);
                 let body: serde_json::Value = test::read_body_json(response).await;

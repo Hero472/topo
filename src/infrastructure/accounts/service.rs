@@ -10,6 +10,7 @@ use uuid::Uuid;
 
 use super::AccountStore;
 use super::games::GameSaver;
+use super::leaderboard::LastLeaderboard;
 use super::logins::Logins;
 use super::settings::Extras;
 use crate::ai::ladder::BotChoice;
@@ -49,6 +50,7 @@ pub struct AccountService {
     pub(super) cookie: SessionConfig,
     pub(super) passwords: Arc<Semaphore>,
     pub(super) store: AccountStore,
+    pub(super) leaderboard: LastLeaderboard,
     /// Whether the tables are there and up to date.
     ready: Arc<AtomicBool>,
 }
@@ -108,6 +110,7 @@ impl AccountService {
             cookie,
             passwords: Arc::new(Semaphore::new(PASSWORDS_AT_ONCE)),
             store,
+            leaderboard: LastLeaderboard::default(),
             ready: Arc::default(),
         }
     }
