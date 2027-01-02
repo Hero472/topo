@@ -7,7 +7,6 @@ use tokio::sync::{mpsc, watch};
 use tokio::task::JoinHandle;
 
 use super::AccountStore;
-use crate::core::player::PlayerId;
 use crate::core::rating;
 use crate::infrastructure::room::finished::{Contestant, FinishedGame};
 
@@ -35,7 +34,7 @@ impl AccountStore {
         });
         let rating_change = match game.players {
             [Contestant::Account(one), Contestant::Account(two)] if game.rated => {
-                let ratings = [self.rating(one).await?, self.rating(two).await?];
+                let ratings = [self.rating(one).await?.current, self.rating(two).await?.current];
                 Some(rating::change(ratings, game.winner) as i16)
             }
             _ => None,
@@ -66,18 +65,6 @@ impl AccountStore {
         .execute(&self.pool)
         .await?;
         Ok(())
-    }
-
-    /// The Elo rating of an account, from all its rated games.
-    pub async fn rating(&self, player: PlayerId) -> Result<i32, sqlx::Error> {
-        let gained: i64 = sqlx::query_scalar(
-            "SELECT coalesce(sum(CASE WHEN player1_id = $1 THEN rating_change ELSE -rating_change END), 0)
-             FROM games WHERE player1_id = $1 OR player2_id = $1",
-        )
-        .bind(player.0)
-        .fetch_one(&self.pool)
-        .await?;
-        Ok(rating::START + gained as i32)
     }
 }
 

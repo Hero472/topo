@@ -12,7 +12,7 @@ use super::AccountStore;
 use super::games_tests::{account, game, guest, user};
 use super::http::account_routes;
 use super::http_tests::{Browser, registration, server, state};
-use super::stats::{RIVALS_PER_PAGE, Results, RivalOrder, Streak};
+use super::stats::{RIVALS_PER_PAGE, Rating, Results, RivalOrder, Streak};
 use super::tests::{store, unique};
 use crate::ai::ladder::BotChoice;
 use crate::core::player::{PlayerId, PlayerIdx};
@@ -68,6 +68,29 @@ async fn results_and_streaks_count_people_and_time_counts_bots_too() {
     assert_eq!(his.results, Results { games: 4, wins: 0, losses: 3, draws: 1 });
     assert_eq!(his.win_streak, Streak::default());
     assert!(store.stats(PlayerId(Uuid::new_v4()), "UTC").await.unwrap().is_none());
+}
+
+#[tokio::test]
+#[ignore = "needs Postgres"]
+async fn the_rating_counts_rated_games_and_remembers_the_best() {
+    let store = store().await;
+    let (ana, bob) = (user(&store).await, user(&store).await);
+    let rating = async |id| store.stats(PlayerId(id), "UTC").await.unwrap().unwrap().rating;
+    assert_eq!(rating(ana).await, Rating { current: 1200, best: 1200, games: 0 });
+
+    let start = SystemTime::now() - 60 * MINUTE;
+    let play = async |n: u32, winner: usize, rated| {
+        let winner = Some(PlayerIdx(winner));
+        let played = FinishedGame { winner, rated, ended_at: start + n * MINUTE, ..game(account(ana), account(bob)) };
+        store.save_game(&played).await.unwrap();
+    };
+    for (n, winner) in [0, 0, 1, 1, 1].into_iter().enumerate() {
+        play(n as u32, winner, true).await;
+    }
+    play(5, 0, false).await;
+    // 1212, 1223, 1209, 1196, 1184: what Ana gains, Bob loses.
+    assert_eq!(rating(ana).await, Rating { current: 1184, best: 1223, games: 5 });
+    assert_eq!(rating(bob).await, Rating { current: 1216, best: 1216, games: 5 });
 }
 
 #[tokio::test]
@@ -165,6 +188,7 @@ async fn a_profile_is_only_for_whoever_is_logged_in() {
 
     let (status, body) = ana.send(&app, get.clone(), stats, &[], Value::Null).await;
     assert_eq!((status, &body["results"]["wins"], &body["days"]["streak"]["current"]), (200, &json!(1), &json!(1)));
+    assert_eq!(body["rating"], json!({ "current": 1200, "best": 1200, "games": 0 }));
     assert_eq!(body["days"]["calendar"][0]["day"], body["days"]["today"]);
     let (status, body) = ana.send(&app, get.clone(), rivals, &[], Value::Null).await;
     assert_eq!((status, body["rivals"].as_array().unwrap().len(), &body["more"]), (200, 1, &json!(false)));
