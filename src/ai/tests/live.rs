@@ -3,10 +3,14 @@
 
 use rand::{RngExt, SeedableRng, rngs::StdRng};
 
-use crate::ai::{Bot, bots::{RulesBot, SearchBot}, live, sim::{Game, Passed, Rules, Step}};
+use crate::ai::{
+    Bot,
+    bots::{RulesBot, SearchBot},
+    live,
+    sim::{Game, Passed, Rules, Step},
+};
 use crate::core::game::actions::{Action, MoveSuccess};
-use crate::core::game::state::{GameState, Seconds, state_types::Seed};
-use crate::core::game_id::GameId;
+use crate::core::game::state::{GameState, state_types::Seed};
 use crate::core::player::PlayerIdx;
 
 const MAX_ACTIONS: usize = 3_000;
@@ -25,24 +29,23 @@ fn assert_same_view(copy: &Game, game: &Game, context: &str) {
 /// copy: by `bots` if given, at random otherwise. Returns how many actions were played.
 fn compare(seed: u64, mut bots: Option<[&mut dyn Bot; 2]>) -> usize {
     let mut rng = StdRng::seed_from_u64(seed);
-    let mut engine = GameState::new(GameId("test".into()), Seed(seed), 13, 5, Seconds(60));
-    engine.start_game();
+    let mut engine = GameState::new(Seed(seed), 13, 5);
     let mut game = Game::new(seed, Rules::default());
     let mut action = Action::Draw;
     for played in 0..MAX_ACTIONS {
         let context = format!("seed {seed}, action {played}, {action:?}");
         let seat = game.turn();
         let step = game.apply(&action).unwrap_or_else(|_| panic!("the simulator refuses, {context}"));
-        let real = engine.apply_move(PlayerIdx(seat), action.clone()).unwrap_or_else(|e| panic!("the engine refuses: {e:?}, {context}"));
+        let real = engine
+            .apply_move(PlayerIdx(seat), action.clone())
+            .unwrap_or_else(|e| panic!("the engine refuses: {e:?}, {context}"));
         if matches!(real.success, MoveSuccess::GameWon { .. }) {
             assert_eq!(step, Step::Won, "{context}");
             return played;
         }
         // What a room does after every action
         let passed = game.pass_if_stuck();
-        if engine.is_stuck(engine.current_turn()) {
-            engine.advance_turn();
-        }
+        assert_eq!(passed, engine.pass_if_stuck(), "{context}");
         if passed == Passed::NoMovesLeft {
             return played;
         }
@@ -83,8 +86,7 @@ fn the_engine_accepts_every_bot_choice_from_the_copy() {
 
 #[test]
 fn the_copy_knows_whether_the_player_has_drawn() {
-    let mut engine = GameState::new(GameId("test".into()), Seed(4), 13, 5, Seconds(60));
-    engine.start_game();
+    let mut engine = GameState::new(Seed(4), 13, 5);
     assert!(live::game(&engine).clone().apply(&Action::Draw).is_ok());
     engine.apply_move(engine.current_turn(), Action::Draw).unwrap();
     assert!(live::game(&engine).clone().apply(&Action::Draw).is_err(), "drawn already");

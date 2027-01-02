@@ -1,10 +1,11 @@
 use super::*;
-use crate::infrastructure::room::bot::{BotChoice, PAUSE};
+use crate::ai::ladder::BotChoice;
+use crate::infrastructure::room::bot::{BotAnswer, PAUSE};
 
 // ── Rooms with a bot ──
 
 /// A room with `bot`, its creator Alice seated. Her inbox is emptied.
-async fn bot_room(bot: BotChoice) -> (TestRoom, Client) {
+pub async fn bot_room(bot: BotChoice) -> (TestRoom, Client) {
     let room = TestRoom::with(RoomSettings { turn_seconds: Seconds(TURN), bot: Some(bot), ..RoomSettings::default() });
     let mut alice = room.join(1, "Alice").await;
     alice.events();
@@ -12,16 +13,21 @@ async fn bot_room(bot: BotChoice) -> (TestRoom, Client) {
 }
 
 /// Alice gets ready, and after the countdown the game starts on her turn.
-async fn start(room: &TestRoom, alice: &mut Client) {
+pub async fn start(room: &TestRoom, alice: &mut Client) {
     room.ready_one(alice.id);
     sleep(Duration::from_secs(3)).await;
     settle().await;
-    assert!(alice.events().iter().any(|e| matches!(e, ServerEvent::GameStarted { game } if game.turn.seat == PlayerIdx(0))));
+    assert!(
+        alice.events().iter().any(|e| matches!(e, ServerEvent::GameStarted { game } if game.turn.seat == PlayerIdx(0)))
+    );
 }
 
 /// Cards the bot moved, among `events`.
 fn bot_moves(events: &[ServerEvent]) -> usize {
-    events.iter().filter(|e| matches!(e, ServerEvent::CardMoved { from, .. } if from_seat(from) == Some(PlayerIdx(1)))).count()
+    events
+        .iter()
+        .filter(|e| matches!(e, ServerEvent::CardMoved { from, .. } if from_seat(from) == Some(PlayerIdx(1))))
+        .count()
 }
 
 fn from_seat(zone: &Zone) -> Option<PlayerIdx> {
@@ -39,7 +45,7 @@ fn pass(room: &TestRoom, alice: &Client) {
 }
 
 /// Plays a game to its end, Alice passing each turn, and returns what Alice saw.
-async fn play_out(room: &TestRoom, alice: &mut Client) -> Vec<ServerEvent> {
+pub async fn play_out(room: &TestRoom, alice: &mut Client) -> Vec<ServerEvent> {
     let mut seen = vec![];
     let mut passed_turn = 0;
     for _ in 0..20_000 {
@@ -89,7 +95,13 @@ async fn the_bot_draws_at_once_then_moves_after_a_pause() {
     settle().await;
     let events = alice.events();
     assert_eq!(turn_started(&events), Some(PlayerIdx(1)));
-    assert!(has(&events, |e| matches!(e, ServerEvent::CardMoved { from: Zone::Dealer, to: Zone::Hand { seat: PlayerIdx(1), .. }, .. })), "the bot drew");
+    assert!(
+        has(&events, |e| matches!(
+            e,
+            ServerEvent::CardMoved { from: Zone::Dealer, to: Zone::Hand { seat: PlayerIdx(1), .. }, .. }
+        )),
+        "the bot drew"
+    );
     assert_eq!(bot_moves(&events), 0, "nothing before the pause");
 
     sleep(PAUSE).await;
@@ -105,9 +117,16 @@ async fn a_whole_game_against_each_bot_ends_and_a_rematch_starts() {
         let events = play_out(&room, &mut alice).await;
         let result = result(&events).expect("a result");
         // Alice only ever moves her first card aside, so once her hand is empty she misses turns.
-        assert!(matches!(result.reason, EndReason::Cleared | EndReason::NoMovesLeft | EndReason::MissedTurns), "{bot:?}: {:?}", result.reason);
+        assert!(
+            matches!(result.reason, EndReason::Cleared | EndReason::NoMovesLeft | EndReason::MissedTurns),
+            "{bot:?}: {:?}",
+            result.reason
+        );
         assert!(result.players[1].cards_played > 0, "{bot:?} played");
-        assert!(has(&events, |e| matches!(e, ServerEvent::PlayerReady { seat: PlayerIdx(1), ready: true })), "the bot wants a rematch");
+        assert!(
+            has(&events, |e| matches!(e, ServerEvent::PlayerReady { seat: PlayerIdx(1), ready: true })),
+            "the bot wants a rematch"
+        );
 
         room.request(alice.id, None, Request::Lobby(LobbyAction::PlayAgain));
         sleep(Duration::from_secs(3)).await;
@@ -119,16 +138,56 @@ async fn a_whole_game_against_each_bot_ends_and_a_rematch_starts() {
 #[tokio::test(start_paused = true)]
 async fn an_answer_the_room_is_not_waiting_for_is_ignored() {
     let (room, mut alice) = bot_room(BotChoice::Rex).await;
-    room.send(RoomCommand::BotAction { ticket: 99, action: Action::Draw, micros: 0 });
+    room.send(RoomCommand::BotAction { ticket: 99, answer: Some(BotAnswer { action: Action::Draw, micros: 0 }) });
     settle().await;
     start(&room, &mut alice).await;
-    room.send(RoomCommand::BotAction { ticket: 99, action: Action::Draw, micros: 0 });
+    room.send(RoomCommand::BotAction { ticket: 99, answer: Some(BotAnswer { action: Action::Draw, micros: 0 }) });
     settle().await;
     assert!(alice.events().is_empty(), "nothing happened");
     // Alice can still play her turn.
     room.act(&alice, Action::Draw);
     settle().await;
     assert_eq!(alice.rejection(), None);
+}
+
+/// The room hears that the bot crashed while thinking about `ticket`.
+async fn crash(room: &TestRoom, ticket: u64) {
+    room.send(RoomCommand::BotAction { ticket, answer: None });
+    settle().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn when_the_bot_crashes_a_legal_action_is_played_for_it() {
+    let (room, mut alice) = bot_room(BotChoice::Rex).await;
+    start(&room, &mut alice).await;
+    let _nobody_thinks = room.thinkers.hold_all();
+    pass(&room, &alice);
+    sleep(PAUSE).await;
+    settle().await;
+    assert_eq!(bot_moves(&alice.events()), 0, "it waits for a place to think");
+
+    crash(&room, 1).await;
+    assert_eq!(bot_moves(&alice.events()), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_bot_that_never_answered_plays_again_on_its_next_turn() {
+    let (room, mut alice) = bot_room(BotChoice::Rex).await;
+    start(&room, &mut alice).await;
+    let _nobody_thinks = room.thinkers.hold_all();
+    pass(&room, &alice);
+    sleep(Duration::from_secs(TURN)).await;
+    settle().await;
+    assert_eq!(timed_out(&alice.events()), Some(PlayerIdx(1)));
+
+    pass(&room, &alice);
+    sleep(PAUSE).await;
+    settle().await;
+    alice.events();
+    crash(&room, 1).await;
+    assert_eq!(bot_moves(&alice.events()), 0, "the answer to its last turn is too late");
+    crash(&room, 2).await;
+    assert_eq!(bot_moves(&alice.events()), 1, "the room asked again");
 }
 
 #[tokio::test(start_paused = true)]
@@ -202,6 +261,7 @@ async fn a_room_with_a_bot_is_never_listed() {
 
 #[test]
 fn a_room_with_a_bot_must_be_private() {
-    let settings = RoomSettings { bot: Some(BotChoice::Lenora), visibility: Visibility::Public, ..RoomSettings::default() };
+    let settings =
+        RoomSettings { bot: Some(BotChoice::Lenora), visibility: Visibility::Public, ..RoomSettings::default() };
     assert_eq!(settings.validate(), Err("a room with a bot must be private"));
 }

@@ -1,16 +1,18 @@
 //! `/api/auth`: registering, logging in and out, and more. All but `/delete` are the ready-made
-//! routes of `smith-auth`.
+//! routes of `smith-auth`. The routes of `/api/profile` are in `profile`, behind the same guard.
 
 use actix_web::body::MessageBody;
 use actix_web::dev::{Payload, ServiceRequest, ServiceResponse};
+use actix_web::error::{InternalError, JsonPayloadError};
 use actix_web::http::Method;
 use actix_web::http::header::{HeaderName, HeaderValue};
 use actix_web::middleware::{Next, from_fn};
-use actix_web::{Error, HttpResponse, web};
+use actix_web::{Error, HttpResponse, ResponseError, web};
 use futures_util::stream;
 use serde::Deserialize;
 use smith_auth::{AuthError, CurrentUser};
 
+use super::profile;
 use super::service::AccountService;
 use crate::app_state::AppState;
 
@@ -22,16 +24,21 @@ pub fn account_routes(accounts: Option<&AccountService>) -> impl FnOnce(&mut web
     let accounts = accounts.cloned();
     move |cfg| {
         let scope = web::scope("/api/auth");
+        let profile = web::scope("/api/profile");
         match accounts {
             Some(accounts) => {
                 let delete = web::resource("/delete")
+                    .app_data(web::JsonConfig::default().error_handler(|error, _| unreadable(error)))
                     // Whoever registered with a wrong email can leave too.
                     .wrap(accounts.routes.login_required().allow_unverified())
                     .route(web::post().to(delete_account));
                 cfg.service(scope.wrap(from_fn(guard)).service(delete).configure(accounts.routes.routes()));
+                let login = accounts.routes.login_required().allow_unverified();
+                cfg.service(profile.wrap(login).wrap(from_fn(guard)).configure(profile::routes(accounts)));
             }
             None => {
                 cfg.service(scope.default_service(web::to(async || unavailable())));
+                cfg.service(profile.default_service(web::to(async || unavailable())));
             }
         }
     }
@@ -57,6 +64,13 @@ async fn delete_account(
         return Err(error);
     }
     Ok(HttpResponse::NoContent().cookie(cookie.removal_cookie()).finish())
+}
+
+/// A body that can't be read, answered like `smith-auth` does on its own routes.
+fn unreadable(error: JsonPayloadError) -> Error {
+    let answer = serde_json::json!({ "message": error.to_string(), "code": "invalid" });
+    let response = HttpResponse::build(error.status_code()).json(answer);
+    InternalError::from_response(error, response).into()
 }
 
 /// Like the errors of `smith-auth`.
@@ -104,10 +118,10 @@ mod tests {
     use actix_web::{App, test};
 
     use super::*;
+    use crate::infrastructure::accounts::AccountStore;
     use crate::infrastructure::http::routes::routes;
     use crate::infrastructure::limits::allowed_origins::AllowedOrigins;
     use crate::infrastructure::limits::rate_limit::KeyedLimiter;
-    use crate::infrastructure::accounts::AccountStore;
 
     #[actix_web::test]
     async fn without_a_database_guests_still_play() {
@@ -117,12 +131,14 @@ mod tests {
         for accounts in [None, Some(down)] {
             let state = AppState { accounts, ..AppState::for_tests(KeyedLimiter::new(1.0, 10.0)) };
             let state = web::Data::new(state);
-            let app = App::new().app_data(state.clone()).configure(account_routes(state.accounts.as_ref())).configure(routes);
+            let app =
+                App::new().app_data(state.clone()).configure(account_routes(state.accounts.as_ref())).configure(routes);
             let app = test::init_service(app).await;
 
             let login = test::TestRequest::post().uri("/api/auth/login").set_json(serde_json::json!({}));
             let me = test::TestRequest::get().uri("/api/auth/me");
-            for req in [login, me] {
+            let stats = test::TestRequest::get().uri("/api/profile/stats");
+            for req in [login, me, stats] {
                 let response = test::call_service(&app, req.to_request()).await;
                 assert_eq!(response.status(), 503);
                 let body: serde_json::Value = test::read_body_json(response).await;

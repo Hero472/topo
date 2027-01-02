@@ -12,7 +12,10 @@ use actix_web::{
 };
 use log::Level;
 
-pub async fn log_request(req: ServiceRequest, next: Next<impl MessageBody>) -> Result<ServiceResponse<impl MessageBody>, Error> {
+pub async fn log_request(
+    req: ServiceRequest,
+    next: Next<impl MessageBody>,
+) -> Result<ServiceResponse<impl MessageBody>, Error> {
     let started = Instant::now();
     let method = req.method().clone();
     let result = next.call(req).await;
@@ -41,6 +44,9 @@ mod tests {
 
     #[test]
     fn only_problems_show_at_the_usual_level() {
-        assert_eq!([200, 404, 429, 500, 503].map(level), [Level::Debug, Level::Debug, Level::Warn, Level::Error, Level::Error]);
+        assert_eq!(
+            [200, 404, 429, 500, 503].map(level),
+            [Level::Debug, Level::Debug, Level::Warn, Level::Error, Level::Error]
+        );
     }
 }

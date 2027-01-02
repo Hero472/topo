@@ -1,6 +1,6 @@
 use std::fmt;
 
-use serde::{Serialize, Deserialize};
+use serde::{Deserialize, Serialize};
 
 use crate::core::{game::card::Card, game_index::ScaleIdx, player::PlayerIdx};
 
@@ -8,17 +8,13 @@ use crate::core::{game::card::Card, game_index::ScaleIdx, player::PlayerIdx};
 pub struct MoveResult {
     pub success: MoveSuccess,
     pub drawn_cards: Option<Vec<Card>>,
-    pub discarded_cards: Option<Vec<Card>>, 
+    pub discarded_cards: Option<Vec<Card>>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum MoveSuccess {
-    ScalePlaced { 
-        scale_id: ScaleIdx,
-        completed: bool,
-        placed_card: Card,
-    },
+    ScalePlaced { scale_id: ScaleIdx, completed: bool, placed_card: Card },
     ScaleOpened { scale_id: ScaleIdx, placed_card: Card },
     Success,
     TurnEnded,
@@ -37,10 +33,23 @@ pub enum MoveError {
     NotYourTurn,
     NotAllowed,
     DoesNotFit { card_id: Option<String> },
-    InvalidIndex {
-        kind: IndexKind,
-        card_id: Option<String>,
-    },
+    InvalidIndex { kind: IndexKind, card_id: Option<String> },
+}
+
+impl MoveError {
+    pub fn does_not_fit(card: &Card) -> Self {
+        Self::DoesNotFit { card_id: Some(card.key()) }
+    }
+
+    /// There is no card where the action says.
+    pub fn no_card(kind: IndexKind) -> Self {
+        Self::InvalidIndex { kind, card_id: None }
+    }
+
+    /// There is no side stack where the action wants to put `card`.
+    pub fn no_stack(card: &Card) -> Self {
+        Self::InvalidIndex { kind: IndexKind::Stack, card_id: Some(card.key()) }
+    }
 }
 
 /// Which index of an action was invalid. Serialized as "hand_idx", "stack" or "personal".
@@ -68,11 +77,7 @@ mod tests {
     use serde_json;
 
     fn card() -> Card {
-        Card {
-            suit: crate::core::game::card::Suit::Clubs,
-            value: 1,
-            deck: crate::core::game::deck::DeckColor::Black
-        }
+        Card { suit: crate::core::game::card::Suit::Clubs, value: 1, deck: crate::core::game::deck::DeckColor::Black }
     }
 
     #[test]
@@ -111,7 +116,7 @@ mod tests {
 
     #[test]
     fn move_success_scale_placed_roundtrip() {
-        let original = MoveSuccess::ScalePlaced { scale_id: ScaleIdx(3), completed: true, placed_card: card()};
+        let original = MoveSuccess::ScalePlaced { scale_id: ScaleIdx(3), completed: true, placed_card: card() };
         let json = serde_json::to_string(&original).unwrap();
         let deserialized: MoveSuccess = serde_json::from_str(&json).unwrap();
         assert_eq!(original, deserialized);

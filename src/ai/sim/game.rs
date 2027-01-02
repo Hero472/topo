@@ -1,5 +1,5 @@
 use crate::ai::view::{BotView, SideView};
-use crate::core::game::actions::Action;
+use crate::core::game::{actions::Action, state::Passed};
 
 use super::{ACE, KING, SCALES, SIDE_STACKS, Scale, UNKNOWN, Value, dealer::Dealer};
 
@@ -50,17 +50,6 @@ pub enum Step {
     Won,
 }
 
-/// What [`Game::pass_if_stuck`] did.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Passed {
-    /// The player can play.
-    No,
-    /// They could do nothing, so it is the other player's turn.
-    Skipped,
-    /// Neither player can do anything: a draw.
-    NoMovesLeft,
-}
-
 /// The action is against the rules. The game is unchanged.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct IllegalAction;
@@ -89,11 +78,11 @@ impl Game {
 
     /// The game as the player of `view` knows it, for a bot to try out what it could do this
     /// turn. Every card it can't see is [`UNKNOWN`]. The player is in seat 0 and has drawn, and
-    /// a hand they empty is refilled up to `hand_size`.
+    /// a hand they empty is refilled as in the real game.
     ///
     /// The game can go on until a hidden card would show up: the next card of a personal pile,
     /// or the cards drawn when a hand is emptied. What shows up then is made up.
-    pub fn from_view(view: &BotView, hand_size: usize) -> Self {
+    pub fn from_view(view: &BotView) -> Self {
         let board = |side: &SideView, hand: Vec<Value>| {
             let mut personal = vec![UNKNOWN; side.personal_left];
             if let (Some(top), Some(last)) = (side.personal_top, personal.last_mut()) {
@@ -108,14 +97,22 @@ impl Game {
             turn: 0,
             drawn: true,
             over: false,
-            hand_size,
+            hand_size: view.hand_size,
         }
     }
 
     /// A game from what a room holds, for [`crate::ai::live`]. The draw pile is only counted:
     /// its cards are [`UNKNOWN`], as no player sees them. `drawn` says whether the player whose
     /// turn it is has drawn.
-    pub(in crate::ai) fn from_parts(boards: [Board; 2], scales: [Scale; SCALES], pile: usize, discard: &[Value], turn: usize, drawn: bool, hand_size: usize) -> Self {
+    pub(in crate::ai) fn from_parts(
+        boards: [Board; 2],
+        scales: [Scale; SCALES],
+        pile: usize,
+        discard: &[Value],
+        turn: usize,
+        drawn: bool,
+        hand_size: usize,
+    ) -> Self {
         Self { boards, scales, dealer: Dealer::unknown(pile, discard), turn, drawn, over: false, hand_size }
     }
 
@@ -132,6 +129,7 @@ impl Game {
             me: SideView::of(me),
             opponent: SideView::of(opponent),
             opponent_hand: opponent.hand.len(),
+            hand_size: self.hand_size,
             scales: &self.scales,
             draw_pile: self.dealer.pile.len(),
             discard: &self.dealer.discard,
@@ -165,7 +163,11 @@ impl Game {
             Action::PlayPersonal { scale_idx } => {
                 let card = *board.personal.last().ok_or(IllegalAction)?;
                 // An Ace opens the first free scale, whichever one was named
-                if card == ACE { self.open_scale(card)? } else { self.play(card, scale_idx.0)? }
+                if card == ACE {
+                    self.open_scale(card)?
+                } else {
+                    self.play(card, scale_idx.0)?
+                }
                 self.boards[self.turn].personal.pop();
             }
             Action::PlaySide { stack_idx, scale_idx } => {
@@ -205,7 +207,10 @@ impl Game {
         board.hand.is_empty()
             && self.dealer.is_out()
             && board.personal.last() != Some(&KING)
-            && !board.personal.last().into_iter()
+            && !board
+                .personal
+                .last()
+                .into_iter()
                 .chain(board.side.iter().filter_map(|stack| stack.last()))
                 .any(|card| self.scales.iter().any(|scale| scale.accepts(*card)))
     }

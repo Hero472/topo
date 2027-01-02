@@ -22,8 +22,9 @@ WS   /ws/{invite_code}?token=…&v=1&key=…
   Any field left out (or the whole `settings`) keeps the default shown. `turn_seconds` is 30–300;
   a bad value gets a 400 that says which field is wrong. `name` (at most 40 characters,
   cleaned like a player's name) shows in the room list and the preview; empty means
-  none, so show something like "Alice's room". `bot` (`"rules"` or `"search"`) puts a bot
-  in the second seat to play alone; a room with a bot must be `private`.
+  none, so show something like "Alice's room". `bot` (weakest first:
+  `"rex"`, `"lenora"`, `"joule"` or `"winston"`) puts a bot in the second seat to play
+  alone; a room with a bot must be `private`.
 - `GET /api/games/{invite_code}` previews an invite before joining (`InvitePreview`).
   `join` is how you would join right now: `new` (a free seat), `knock` (a private room
   without a valid link: the host must let you in), `no_host` (the same, but nobody is in
@@ -89,6 +90,9 @@ GET  /api/auth/providers                                         → ["google"],
 GET  /api/auth/providers/google/login                            a normal link, not a fetch
 POST /api/auth/providers/google/connect    { password }          → { url } to open
 POST /api/auth/providers/google/disconnect { password }
+
+GET  /api/profile/stats?tz=America/Santiago                      → ProfileStats
+GET  /api/profile/rivals?sort=games&page=0                       → RivalsPage
 ```
 
 - **Get a new session after every login and logout.** `POST /api/session` looks at the login
@@ -96,6 +100,10 @@ POST /api/auth/providers/google/disconnect { password }
   device, and `name` in the request is ignored unless the account has none. Tokens from before
   a login stay a guest's. Logging out, or a new password, ends the account's tokens (401, or
   close 4001): get a new session, as after a restart. A game that is open goes on.
+- **Profile:** everyone sees only their own, with the login cookie (401 otherwise). Only finished games
+  count, a few moments after they end. `tz` is the browser's time zone, which says when a day ends; UTC
+  if it is missing or unknown. `sort` is `games` or `win_rate`, and a page has 20 rivals. Games against
+  bots count only for the time and the days played. Rivals are players with an account.
 - The links in emails open `/verify-email?token=…` and `/reset-password?token=…` on the site.
 - Playing doesn't need a verified email. Changing the username or the password does (403,
   `email_not_verified`); `next_step` of the user says so beforehand.

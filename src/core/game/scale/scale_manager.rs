@@ -1,128 +1,76 @@
+use crate::core::game::actions::{MoveError, MoveSuccess};
 use crate::core::game::card::Card;
 use crate::core::game::scale::scale::Scale;
-use crate::core::game::actions::{MoveSuccess, MoveError};
 use crate::core::game_index::ScaleIdx;
 
 const MAX_SCALES: usize = 8;
 
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub struct ScaleManager {
     pub scales: [Option<Scale>; MAX_SCALES],
 }
 
 impl ScaleManager {
     pub fn new() -> Self {
-        Self {
-            scales: Default::default(),
-        }
+        Self::default()
     }
 
     pub fn can_place_on_scale(&self, scale_id: ScaleIdx, card: &Card) -> bool {
-        let idx = scale_id.as_usize();
-
-        if idx >= MAX_SCALES {
-            return false;
-        }
-
-        match self.scales.get(idx) {
+        match self.scales.get(scale_id.as_usize()) {
             Some(Some(scale)) => scale.accepts(card),
-            Some(None) => card.value == 1,
+            Some(None) => card.is_ace(),
             None => false,
         }
     }
+
     /// Whether `card` can go on any scale, or open one if it is an Ace.
     pub fn fits_anywhere(&self, card: &Card) -> bool {
         (0..MAX_SCALES).any(|idx| self.can_place_on_scale(ScaleIdx(idx), card))
     }
 
-    /// Player wants to place a card on an existing scale.
+    /// Places a card on a scale, or opens it if it is free and the card is an Ace. A scale
+    /// this completes is free again, and its cards are returned.
     pub fn place_on_scale(
         &mut self,
         scale_id: ScaleIdx,
         card: Card,
     ) -> Result<(MoveSuccess, Option<Vec<Card>>), MoveError> {
-        let idx = scale_id.as_usize();
-
-        if idx >= MAX_SCALES {
-            return Err(MoveError::DoesNotFit { card_id: Some(card.key()) });
-        }
-
-        if self.scales[idx].is_none() {
-            if card.value != 1 {
-                return Err(MoveError::DoesNotFit { card_id: Some(card.key()) });
-            }
-
-            let mut scale = Scale::new(ScaleIdx(idx));
-            scale.push(card)?;
-
-            self.scales[idx] = Some(scale);
-
-            return Ok((
-                MoveSuccess::ScaleOpened {
-                    scale_id,
-                    placed_card: card,
-                },
-                None,
-            ));
-        }
-
-        let scale = self.scales[idx].as_mut().unwrap();
-        scale.push(card)?;
-
-        let completed = scale.is_complete();
-
-        let discarded_cards = if completed {
-            let scale = self.scales[idx].take().unwrap();
-            Some(scale.cards)
-        } else {
-            None
+        let slot = self.scales.get_mut(scale_id.as_usize()).ok_or(MoveError::does_not_fit(&card))?;
+        let Some(scale) = slot else {
+            return Ok((open(slot, scale_id, card)?, None));
         };
-
-        let success = MoveSuccess::ScalePlaced {
-            scale_id,
-            completed,
-            placed_card: card,
-        };
-
-        Ok((success, discarded_cards))
+        let success = scale.push(card)?;
+        let discarded = slot.take_if(|scale| scale.is_complete()).map(|scale| scale.cards);
+        Ok((success, discarded))
     }
 
-    /// Player wants to open a new scale (usually with an Ace).
-    /// Only succeeds if the card is an Ace.
+    /// Opens the first free scale with an Ace.
     pub fn open_scale(&mut self, card: Card) -> Result<MoveSuccess, MoveError> {
-        if card.value != 1 {
-            return Err(MoveError::DoesNotFit { card_id: Some(card.key()) });
-        }
-        let slot = self.scales.iter_mut().enumerate().find(|(_, s)| s.is_none());
-        let (free_idx, slot) = match slot {
-            Some(x) => x,
-            None => return Err(MoveError::DoesNotFit { card_id: Some(card.key()) }),
-        };
-        let scale_id = ScaleIdx(free_idx);
-        let mut scale = Scale::new(scale_id);
-        scale.push(card)?;
-        *slot = Some(scale);
-        Ok(MoveSuccess::ScaleOpened { scale_id, placed_card: card })
+        let free = self.scales.iter_mut().enumerate().find(|(_, slot)| slot.is_none());
+        let (idx, slot) = free.ok_or(MoveError::does_not_fit(&card))?;
+        open(slot, ScaleIdx(idx), card)
     }
+}
 
-    pub fn reset(&mut self) {
-        self.scales = Default::default();
-    }
-
+/// Opens a scale in a free `slot`. Only an Ace can.
+fn open(slot: &mut Option<Scale>, scale_id: ScaleIdx, card: Card) -> Result<MoveSuccess, MoveError> {
+    let mut scale = Scale::new(scale_id);
+    scale.push(card)?;
+    *slot = Some(scale);
+    Ok(MoveSuccess::ScaleOpened { scale_id, placed_card: card })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::core::game::{card::{Card, Suit}, deck::DeckColor};
+    use crate::core::game::{
+        card::{Card, Suit},
+        deck::DeckColor,
+    };
 
     // Helper to quickly create a card with a given value
     fn card(value: u8) -> Card {
-        Card {
-            suit: Suit::Hearts,
-            value,
-            deck: DeckColor::Red,
-        }
+        Card { suit: Suit::Hearts, value, deck: DeckColor::Red }
     }
 
     // ---------- open_scale ----------
@@ -146,13 +94,22 @@ mod tests {
     #[test]
     fn open_multiple_scales_increments_ids() {
         let mut mgr = ScaleManager::new();
-        assert_eq!(mgr.open_scale(card(1)), Ok(MoveSuccess::ScaleOpened { scale_id: ScaleIdx(0), placed_card: card(1) }));
-        assert_eq!(mgr.open_scale(card(1)), Ok(MoveSuccess::ScaleOpened { scale_id: ScaleIdx(1), placed_card: card(1) }));
-        assert_eq!(mgr.open_scale(card(1)), Ok(MoveSuccess::ScaleOpened { scale_id: ScaleIdx(2), placed_card: card(1) }));
+        assert_eq!(
+            mgr.open_scale(card(1)),
+            Ok(MoveSuccess::ScaleOpened { scale_id: ScaleIdx(0), placed_card: card(1) })
+        );
+        assert_eq!(
+            mgr.open_scale(card(1)),
+            Ok(MoveSuccess::ScaleOpened { scale_id: ScaleIdx(1), placed_card: card(1) })
+        );
+        assert_eq!(
+            mgr.open_scale(card(1)),
+            Ok(MoveSuccess::ScaleOpened { scale_id: ScaleIdx(2), placed_card: card(1) })
+        );
         assert_eq!(mgr.scales.len(), 8);
     }
 
-  // ------ completion -----
+    // ------ completion -----
 
     #[test]
     fn scale_completion_frees_slot() {
@@ -170,7 +127,6 @@ mod tests {
         assert!(mgr.scales[0].is_some());
     }
 
-
     // ---------- place_on_scale ----------
 
     #[test]
@@ -178,7 +134,10 @@ mod tests {
         let mut mgr = ScaleManager::new();
         let _ = mgr.open_scale(card(1)); // scale 0 has Ace
         let result = mgr.place_on_scale(ScaleIdx(0), card(2));
-        assert_eq!(result, Ok((MoveSuccess::ScalePlaced { scale_id: ScaleIdx(0), completed: false, placed_card: card(2) }, None)));
+        assert_eq!(
+            result,
+            Ok((MoveSuccess::ScalePlaced { scale_id: ScaleIdx(0), completed: false, placed_card: card(2) }, None))
+        );
         assert_eq!(mgr.scales[0].clone().unwrap().cards.len(), 2);
         assert_eq!(mgr.scales[0].clone().unwrap().cards[1].value, 2);
     }
@@ -186,14 +145,20 @@ mod tests {
     #[test]
     fn place_on_nonexistent_scale_fails() {
         let mut mgr = ScaleManager::new();
-        assert_eq!(mgr.place_on_scale(ScaleIdx(0), card(2)), Err(MoveError::DoesNotFit { card_id: Some(card(2).key()) }));
+        assert_eq!(
+            mgr.place_on_scale(ScaleIdx(0), card(2)),
+            Err(MoveError::DoesNotFit { card_id: Some(card(2).key()) })
+        );
     }
 
     #[test]
     fn place_invalid_card_fails() {
         let mut mgr = ScaleManager::new();
         let _ = mgr.open_scale(card(1));
-        assert_eq!(mgr.place_on_scale(ScaleIdx(0), card(5)), Err(MoveError::DoesNotFit { card_id: Some(card(5).key()) }));
+        assert_eq!(
+            mgr.place_on_scale(ScaleIdx(0), card(5)),
+            Err(MoveError::DoesNotFit { card_id: Some(card(5).key()) })
+        );
         assert_eq!(mgr.scales[0].clone().unwrap().cards.len(), 1);
     }
 
@@ -204,7 +169,10 @@ mod tests {
         let _ = mgr.open_scale(card(1)); // scale 1: Ace
         // Place a 2 on scale 1, not scale 0
         let result: Result<(MoveSuccess, Option<Vec<Card>>), MoveError> = mgr.place_on_scale(ScaleIdx(1), card(2));
-        assert_eq!(result, Ok((MoveSuccess::ScalePlaced { scale_id: ScaleIdx(1), completed: false, placed_card: card(2) }, None)));
+        assert_eq!(
+            result,
+            Ok((MoveSuccess::ScalePlaced { scale_id: ScaleIdx(1), completed: false, placed_card: card(2) }, None))
+        );
         assert_eq!(mgr.scales[0].clone().unwrap().cards.len(), 1); // still only Ace
         assert_eq!(mgr.scales[1].clone().unwrap().cards.len(), 2); // Ace + 2
     }
@@ -217,12 +185,18 @@ mod tests {
         for v in 2..=11 {
             assert_eq!(
                 mgr.place_on_scale(ScaleIdx(0), card(v)),
-                Ok((MoveSuccess::ScalePlaced { scale_id: ScaleIdx(0), completed: false, placed_card: card(v)}, None))
+                Ok((MoveSuccess::ScalePlaced { scale_id: ScaleIdx(0), completed: false, placed_card: card(v) }, None))
             );
         }
         // Queen (12) should complete the scale
         let result = mgr.place_on_scale(ScaleIdx(0), card(12));
-        assert_eq!(result, Ok((MoveSuccess::ScalePlaced { scale_id: ScaleIdx(0), completed: true, placed_card: card(12) }, result.clone().unwrap().1)));
+        assert_eq!(
+            result,
+            Ok((
+                MoveSuccess::ScalePlaced { scale_id: ScaleIdx(0), completed: true, placed_card: card(12) },
+                result.clone().unwrap().1
+            ))
+        );
         assert!(mgr.scales[0].clone().is_none());
     }
 
@@ -239,7 +213,10 @@ mod tests {
 
         assert!(matches!(mgr.place_on_scale(ScaleIdx(0), card(1)), Ok((MoveSuccess::ScaleOpened { .. }, None))));
 
-        assert_eq!(mgr.place_on_scale(ScaleIdx(0), card(5)), Err(MoveError::DoesNotFit { card_id: Some(card(5).key()) }));
+        assert_eq!(
+            mgr.place_on_scale(ScaleIdx(0), card(5)),
+            Err(MoveError::DoesNotFit { card_id: Some(card(5).key()) })
+        );
     }
 
     // ---------- King (13) special behavior ----------
@@ -251,10 +228,16 @@ mod tests {
         // Place a 2, then a King as wildcard 3
         let _ = mgr.place_on_scale(ScaleIdx(0), card(2));
         let result = mgr.place_on_scale(ScaleIdx(0), card(13)); // should be allowed
-        assert_eq!(result, Ok((MoveSuccess::ScalePlaced { scale_id: ScaleIdx(0), completed: false, placed_card: card(13)}, None)));
+        assert_eq!(
+            result,
+            Ok((MoveSuccess::ScalePlaced { scale_id: ScaleIdx(0), completed: false, placed_card: card(13) }, None))
+        );
         // Now the scale expects 4 (since length is 3: Ace,2,King)
         // Verify that placing 4 works
-        assert_eq!(mgr.place_on_scale(ScaleIdx(0), card(4)), Ok((MoveSuccess::ScalePlaced { scale_id: ScaleIdx(0), completed: false, placed_card: card(4) }, None)));
+        assert_eq!(
+            mgr.place_on_scale(ScaleIdx(0), card(4)),
+            Ok((MoveSuccess::ScalePlaced { scale_id: ScaleIdx(0), completed: false, placed_card: card(4) }, None))
+        );
     }
 
     #[test]
@@ -262,7 +245,10 @@ mod tests {
         let mut mgr = ScaleManager::new();
         let _ = mgr.open_scale(card(1));
         let result = mgr.place_on_scale(ScaleIdx(0), card(13));
-        assert_eq!(result, Ok((MoveSuccess::ScalePlaced { scale_id: ScaleIdx(0), completed: false, placed_card: card(13)}, None)));
+        assert_eq!(
+            result,
+            Ok((MoveSuccess::ScalePlaced { scale_id: ScaleIdx(0), completed: false, placed_card: card(13) }, None))
+        );
     }
 
     #[test]
@@ -284,17 +270,14 @@ mod tests {
         }
         // place King as 12th card -> completes
         let result = mgr.place_on_scale(ScaleIdx(0), card(13));
-        assert_eq!(result, Ok((MoveSuccess::ScalePlaced { scale_id: ScaleIdx(0), completed: true, placed_card: card(13) }, result.clone().unwrap().1)));
+        assert_eq!(
+            result,
+            Ok((
+                MoveSuccess::ScalePlaced { scale_id: ScaleIdx(0), completed: true, placed_card: card(13) },
+                result.clone().unwrap().1
+            ))
+        );
     }
 
     // ---------- reset ----------
-
-    #[test]
-    fn reset_clears_all_scales() {
-        let mut mgr = ScaleManager::new();
-        let _ = mgr.open_scale(card(1));
-        let _ = mgr.open_scale(card(1));
-        assert_eq!(mgr.scales.len(), 8);
-        mgr.reset();
-    }
 }

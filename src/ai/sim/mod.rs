@@ -9,7 +9,8 @@ mod game;
 mod legal;
 mod scale;
 
-pub use game::{Board, Game, IllegalAction, Passed, Rules, Step};
+pub use crate::core::game::state::Passed;
+pub use game::{Board, Game, IllegalAction, Rules, Step};
 pub use scale::Scale;
 
 /// A card's value, 1 (Ace) to 13 (King).

@@ -1,18 +1,21 @@
 //! `smith-auth`, set up for Topo.
 
-use std::sync::{Arc, Mutex};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use smith_auth::{Accounts, AccountsConfig, AuthRoutes, SessionConfig};
-use tokio::sync::Semaphore;
+use tokio::sync::{Semaphore, mpsc};
 use uuid::Uuid;
 
 use super::AccountStore;
+use super::games::GameSaver;
 use super::logins::Logins;
 use super::settings::Extras;
+use crate::ai::ladder::BotChoice;
 use crate::core::player::PlayerId;
 use crate::infrastructure::limits::allowed_origins::AllowedOrigins;
+use crate::infrastructure::room::finished::FinishedGame;
 use crate::infrastructure::stores::session_store::SessionStore;
 
 /// Requests that may check or store a password at once. Each keeps the CPU busy for a good part
@@ -26,9 +29,8 @@ const RETRY_AFTER: Duration = Duration::from_secs(30);
 const AFTER_GOOGLE: &str = "/profile";
 /// As long as a name in the game may be.
 const MAX_USERNAME: usize = 20;
-/// Names that would pass for the site itself, or for a bot of the ladder.
-const RESERVED: &[&str] =
-    &["admin", "administrator", "moderator", "support", "topo", "playtopo", "rex", "lenora", "joule", "winston"];
+/// Names that would pass for the site itself. Those of the bots are reserved too.
+const RESERVED: [&str; 6] = ["admin", "administrator", "moderator", "support", "topo", "playtopo"];
 
 /// Someone who is logged in, as they play.
 pub struct AccountPlayer {
@@ -46,7 +48,7 @@ pub struct AccountService {
     pub(super) routes: AuthRoutes,
     pub(super) cookie: SessionConfig,
     pub(super) passwords: Arc<Semaphore>,
-    store: AccountStore,
+    pub(super) store: AccountStore,
     /// Whether the tables are there and up to date.
     ready: Arc<AtomicBool>,
 }
@@ -76,7 +78,7 @@ impl AccountService {
     ) -> Self {
         let config = AccountsConfig {
             max_username_length: MAX_USERNAME,
-            reserved_usernames: RESERVED.to_vec(),
+            reserved_usernames: RESERVED.into_iter().chain(BotChoice::ALL.map(BotChoice::name)).collect(),
             // This is a card game, not a bank.
             login_emails: false,
             ..Default::default()
@@ -93,11 +95,8 @@ impl AccountService {
             }
         }
         // Browsers only send a secure cookie over HTTPS, which `cargo run` doesn't have.
-        let cookie = SessionConfig {
-            cookie_name: LOGIN_COOKIE.into(),
-            secure: !cfg!(debug_assertions),
-            ..Default::default()
-        };
+        let cookie =
+            SessionConfig { cookie_name: LOGIN_COOKIE.into(), secure: !cfg!(debug_assertions), ..Default::default() };
         let routes = AuthRoutes::cookies(accounts.clone(), cookie.clone())
             .allowed_origins(allowed_origins.iter())
             .after_provider(AFTER_GOOGLE)
@@ -142,6 +141,11 @@ impl AccountService {
             None
         });
         Some(AccountPlayer { player_id, name: chosen.or(user.username), login: user.session_id? })
+    }
+
+    /// Starts saving the games that come out of `finished`.
+    pub fn save_games(&self, finished: mpsc::Receiver<FinishedGame>) -> GameSaver {
+        GameSaver::start(self.store.clone(), finished)
     }
 
     /// Remembers the name an account plays under.

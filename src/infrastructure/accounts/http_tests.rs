@@ -14,6 +14,7 @@ use super::service::AccountService;
 use super::settings::Extras;
 use super::tests::{store, unique};
 use crate::app_state::AppState;
+use crate::core::player::PlayerId;
 use crate::infrastructure::http::routes::routes;
 use crate::infrastructure::limits::allowed_origins::AllowedOrigins;
 use crate::infrastructure::limits::rate_limit::KeyedLimiter;
@@ -24,16 +25,14 @@ const PASSWORD: &str = "correct horse";
 macro_rules! server {
     ($state:expr) => {
         test::init_service(
-            App::new()
-                .app_data($state.clone())
-                .configure(account_routes($state.accounts.as_ref()))
-                .configure(routes),
+            App::new().app_data($state.clone()).configure(account_routes($state.accounts.as_ref())).configure(routes),
         )
         .await
     };
 }
+pub(super) use server;
 
-async fn state() -> web::Data<AppState> {
+pub async fn state() -> web::Data<AppState> {
     state_with(Extras::default()).await
 }
 
@@ -45,7 +44,7 @@ async fn state_with(extras: Extras) -> web::Data<AppState> {
 }
 
 /// One person's browser, with an address of its own and the cookies of its login.
-struct Browser {
+pub struct Browser {
     ip: [u8; 4],
     cookie: Option<Cookie<'static>>,
     /// Kept while they are at Google.
@@ -55,13 +54,20 @@ struct Browser {
 }
 
 impl Browser {
-    fn new() -> Self {
+    pub fn new() -> Self {
         let [a, b, c, ..] = *uuid::Uuid::new_v4().as_bytes();
         Self { ip: [10, a, b, c], cookie: None, at_google: None, location: String::new() }
     }
 
     /// Sends a request, keeps the cookie it gets, and returns the status and the answer.
-    async fn send<S, B>(&mut self, app: &S, method: Method, path: &str, headers: &[(&'static str, &str)], body: Value) -> (u16, Value)
+    pub async fn send<S, B>(
+        &mut self,
+        app: &S,
+        method: Method,
+        path: &str,
+        headers: &[(&'static str, &str)],
+        body: Value,
+    ) -> (u16, Value)
     where
         S: Service<actix_http::Request, Response = ServiceResponse<B>, Error = Error>,
         B: actix_web::body::MessageBody,
@@ -93,8 +99,7 @@ impl Browser {
     }
 }
 
-
-fn registration(name: &str) -> Value {
+pub fn registration(name: &str) -> Value {
     json!({ "username": name, "email": format!("{name}@example.com"), "password": PASSWORD })
 }
 
@@ -110,7 +115,11 @@ async fn register_log_out_log_in_and_delete() {
 
     assert_eq!(ana.send(&app, get.clone(), "/api/auth/me", &[], Value::Null).await.0, 401);
     let (status, body) = ana.send(&app, post.clone(), "/api/auth/register", &[], registration(name)).await;
-    assert_eq!((status, &body["status"], &body["user"]["username"]), (201, &json!("logged_in"), &json!(name)), "{body}");
+    assert_eq!(
+        (status, &body["status"], &body["user"]["username"]),
+        (201, &json!("logged_in"), &json!(name)),
+        "{body}"
+    );
     let cookie = ana.cookie.clone().unwrap();
     assert!(cookie.http_only().unwrap(), "JavaScript can't read it");
     let (status, me) = ana.send(&app, get.clone(), "/api/auth/me", &[], Value::Null).await;
@@ -120,7 +129,11 @@ async fn register_log_out_log_in_and_delete() {
     assert_eq!(ana.send(&app, post.clone(), "/api/auth/logout", &[], Value::Null).await.0, 204);
     assert!(ana.cookie.is_none());
     ana.cookie = Some(cookie);
-    assert_eq!(ana.send(&app, get.clone(), "/api/auth/me", &[], Value::Null).await.0, 401, "the old cookie is worthless");
+    assert_eq!(
+        ana.send(&app, get.clone(), "/api/auth/me", &[], Value::Null).await.0,
+        401,
+        "the old cookie is worthless"
+    );
 
     ana.cookie = None;
     let login = |password: &str| json!({ "login": name.to_uppercase(), "password": password });
@@ -131,6 +144,8 @@ async fn register_log_out_log_in_and_delete() {
     assert_eq!(Browser::new().send(&app, post.clone(), delete, &[], json!({ "password": PASSWORD })).await.0, 401);
     assert_eq!(ana.send(&app, post.clone(), delete, &[], json!({})).await.0, 403);
     assert_eq!(ana.send(&app, post.clone(), delete, &[], json!({ "password": "wrong password" })).await.0, 403);
+    let (status, body) = ana.send(&app, post.clone(), delete, &[], json!({ "password": 1 })).await;
+    assert_eq!((status, &body["code"]), (400, &json!("invalid")), "like the errors of smith-auth");
     assert_eq!(ana.send(&app, post.clone(), delete, &[], json!({ "password": PASSWORD })).await.0, 204);
     assert!(ana.cookie.is_none());
     assert_eq!(ana.send(&app, post, "/api/auth/login", &[], login(PASSWORD)).await.0, 401);
@@ -182,11 +197,15 @@ async fn whoever_is_logged_in_plays_as_their_account_until_they_log_out() {
     for player in [&on_phone, &on_laptop] {
         assert_eq!((&player["player_id"], &player["name"], &player["account"]), (&id, &json!(name), &json!(true)));
     }
-    let works = |player: &Value| state.sessions.lock().unwrap().resolve(player["token"].as_str().unwrap(), std::time::Instant::now()).is_some();
+    let works = |player: &Value| {
+        state.sessions.lock().unwrap().resolve(player["token"].as_str().unwrap(), std::time::Instant::now()).is_some()
+    };
 
     // A new name is remembered by the account.
     let bearer = format!("Bearer {}", on_phone["token"].as_str().unwrap());
-    let rename = phone.send(&app, Method::PUT, "/api/session/name", &[("Authorization", &bearer)], json!({ "name": "Ana María" })).await;
+    let rename = phone
+        .send(&app, Method::PUT, "/api/session/name", &[("Authorization", &bearer)], json!({ "name": "Ana María" }))
+        .await;
     assert_eq!(rename.0, 200);
     let (_, again) = laptop.send(&app, post.clone(), session, &[], json!({})).await;
     assert_eq!(again["name"], "Ana María");
@@ -253,7 +272,8 @@ async fn emails_are_verified_and_a_forgotten_password_is_reset_once() {
     }
     let token = in_last_email(&inbox, 2, "https://playtopo.cl/reset-password?token=", 64).await;
     let reset = json!({ "token": token, "new_password": "battery staple" });
-    let reset = async || Browser::new().send(&app, Method::POST, "/api/auth/password/reset", &[], reset.clone()).await.0;
+    let reset =
+        async || Browser::new().send(&app, Method::POST, "/api/auth/password/reset", &[], reset.clone()).await.0;
     let (first, second) = futures_util::join!(reset(), reset());
     assert_eq!([first, second].iter().filter(|status| **status == 204).count(), 1, "twice at once: {first} {second}");
     assert_eq!(reset().await, 400, "and never again");
@@ -318,7 +338,10 @@ async fn google_registers_logs_in_and_never_takes_over_an_account() {
     ana.send(&app, get.clone(), &back, &[], Value::Null).await;
     assert_eq!(ana.location, "/profile#status=registered");
     let (_, me) = ana.send(&app, get.clone(), "/api/auth/me", &[], Value::Null).await;
-    assert_eq!((&me["username"], &me["email_verified"], &me["has_password"]), (&Value::Null, &json!(true), &json!(false)));
+    assert_eq!(
+        (&me["username"], &me["email_verified"], &me["has_password"]),
+        (&Value::Null, &json!(true), &json!(false))
+    );
     let (_, player) = ana.send(&app, post.clone(), "/api/session", &[], json!({ "name": "Pedro" })).await;
     assert_eq!((&player["name"], &player["player_id"]), (&json!("Pedro"), &me["id"]), "no username yet");
     let username = json!({ "username": name });
@@ -381,4 +404,34 @@ async fn each_address_has_its_own_limits() {
     }
     assert_eq!(last, 429, "after 30");
     assert_eq!(ana.send(&app, Method::POST, register, &[], registration(name)).await.0, 409, "taken, not limited");
+}
+
+#[actix_web::test]
+#[ignore = "needs Postgres"]
+async fn logging_out_while_a_session_starts_leaves_no_session_of_the_account() {
+    let state = state().await;
+    let app = server!(state);
+    let mut ana = Browser::new();
+    let name = unique("ana");
+    let (_, body) = ana.send(&app, Method::POST, "/api/auth/register", &[], registration(&name[..16])).await;
+    let id: uuid::Uuid = serde_json::from_value(body["user"]["id"].clone()).unwrap();
+
+    // While `users` is locked, the server has found her login and waits to read who she is.
+    let pool = store().await.pool;
+    let mut lock = pool.begin().await.unwrap();
+    sqlx::query("LOCK TABLE users IN ACCESS EXCLUSIVE MODE").execute(&mut *lock).await.unwrap();
+    let logs_out = async {
+        let waiting = "SELECT count(*) FROM pg_locks WHERE relation = 'users'::regclass AND NOT granted";
+        while sqlx::query_scalar::<_, i64>(waiting).fetch_one(&pool).await.unwrap() == 0 {
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+        sqlx::query("DELETE FROM sessions WHERE user_id = $1").bind(id).execute(&pool).await.unwrap();
+        state.sessions.lock().unwrap().forget_account(PlayerId(id));
+        lock.commit().await.unwrap();
+    };
+    let starts = ana.send(&app, Method::POST, "/api/session", &[], json!({}));
+    let ((status, started), ()) = tokio::join!(starts, logs_out);
+
+    assert_eq!((status, &started["account"]), (200, &json!(false)), "she plays as a guest");
+    assert_ne!(started["player_id"], json!(id));
 }

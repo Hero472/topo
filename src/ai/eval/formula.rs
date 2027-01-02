@@ -74,7 +74,10 @@ pub fn features(view: &BotView, still_mine: bool) -> [f32; FEATURES] {
     };
     let known: Vec<f32> = view.hand.iter().filter(|card| **card != UNKNOWN).map(|card| steps(*card)).collect();
     let hand = if known.is_empty() { 0.0 } else { known.iter().sum::<f32>() / known.len() as f32 };
-    let opponent_tops = view.opponent.personal_top.iter()
+    let opponent_tops = view
+        .opponent
+        .personal_top
+        .iter()
         .chain(view.opponent.side.iter().filter_map(|stack| stack.last()))
         .filter(fits)
         .count();

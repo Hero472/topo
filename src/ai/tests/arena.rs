@@ -128,7 +128,11 @@ impl Bot for Cheater {
 
 #[test]
 fn a_broken_contract_names_the_bot_and_the_deal() {
-    let arena = Arena { bots: [by_name("random").unwrap(), Box::new(|_| Box::new(Cheater))], rules: Rules::default(), max_turns: 2000 };
+    let arena = Arena {
+        bots: [by_name("random").unwrap(), Box::new(|_| Box::new(Cheater))],
+        rules: Rules::default(),
+        max_turns: 2000,
+    };
     let mut tally = Tally::default();
     let error = arena.play_deal(7, &mut tally).unwrap_err();
     assert!(matches!(&error, DealError { seed: 7, error: BadAnswer { bot, .. } } if bot == "cheater"), "{error:?}");
@@ -138,8 +142,8 @@ fn a_broken_contract_names_the_bot_and_the_deal() {
 
 #[test]
 fn every_named_bot_can_be_made() {
-    for name in crate::ai::bots::NAMES {
-        assert_eq!(by_name(name).unwrap()(0).name(), *name);
+    for name in crate::ai::bots::built_in() {
+        assert_eq!(by_name(name).unwrap()(0).name(), name);
     }
     assert!(by_name("nobody").is_err());
 }

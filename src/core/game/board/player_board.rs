@@ -1,6 +1,10 @@
 use serde::{Deserialize, Serialize};
 
-use crate::core::{game::card::Card, game_index::StackIdx, player::{PlayerId, PlayerIdx}};
+use crate::core::{
+    game::card::Card,
+    game_index::{HandIdx, StackIdx},
+    player::{PlayerId, PlayerIdx},
+};
 
 const SIDE_STACKS: usize = 4;
 pub const NORMAL_HAND_SIZE: usize = 5;
@@ -10,21 +14,14 @@ pub struct PlayerBoard {
     pub username: String,
     pub player_id: Option<PlayerId>,
     pub player_idx: PlayerIdx,
-    pub personal:  Vec<Card>,
-    pub side:      [Vec<Card>; SIDE_STACKS],
-    pub hand:      Vec<Card>,
+    pub personal: Vec<Card>,
+    pub side: [Vec<Card>; SIDE_STACKS],
+    pub hand: Vec<Card>,
 }
 
 impl PlayerBoard {
     pub fn new(player_idx: PlayerIdx, username: String) -> Self {
-        Self {
-            username,
-            player_id: None,
-            player_idx,
-            personal: vec![],
-            side: Default::default(),
-            hand: vec![],
-        }
+        Self { username, player_id: None, player_idx, personal: vec![], side: Default::default(), hand: vec![] }
     }
 
     /// Sets the personal pile once (normally during the initial deal).
@@ -58,10 +55,22 @@ impl PlayerBoard {
         self.hand.len()
     }
 
+    /// The card at this index of the hand.
+    pub fn hand_card(&self, hand_idx: HandIdx) -> Option<Card> {
+        self.hand.get(hand_idx.as_usize()).copied()
+    }
+
+    /// The top card of a side stack.
+    pub fn side_top(&self, stack_idx: StackIdx) -> Option<Card> {
+        self.side.get(stack_idx.as_usize())?.last().copied()
+    }
+
     /// Removes the card at the given index from the hand.
     /// Returns `None` if the index is out of bounds.
     pub fn take_from_hand(&mut self, index: usize) -> Option<Card> {
-        if index >= self.hand.len() { return None; }
+        if index >= self.hand.len() {
+            return None;
+        }
         Some(self.hand.remove(index))
     }
 
@@ -69,7 +78,9 @@ impl PlayerBoard {
     /// The stack index must be in `0..SIDE_STACKS`.
     /// Returns `true` on success.
     pub fn place_on_side(&mut self, stack_idx: StackIdx, card: Card) -> bool {
-        if stack_idx.as_usize() >= SIDE_STACKS { return false; }
+        if stack_idx.as_usize() >= SIDE_STACKS {
+            return false;
+        }
         self.side[stack_idx.as_usize()].push(card);
         true
     }
@@ -77,7 +88,9 @@ impl PlayerBoard {
     /// Removes and returns the top card of the specified side stack.
     /// Returns `None` if the stack is empty or index invalid.
     pub fn take_from_side(&mut self, stack_idx: StackIdx) -> Option<Card> {
-        if stack_idx.as_usize() >= SIDE_STACKS { return None; }
+        if stack_idx.as_usize() >= SIDE_STACKS {
+            return None;
+        }
         self.side[stack_idx.as_usize()].pop()
     }
 
@@ -89,17 +102,15 @@ impl PlayerBoard {
 }
 
 #[cfg(test)]
-
 mod tests {
     use super::*;
-    use crate::core::game::{card::{Card, Suit}, deck::DeckColor};
+    use crate::core::game::{
+        card::{Card, Suit},
+        deck::DeckColor,
+    };
 
     fn card(value: u8) -> Card {
-        Card {
-            suit: Suit::Hearts,
-            value,
-            deck: DeckColor::Red,
-        }
+        Card { suit: Suit::Hearts, value, deck: DeckColor::Red }
     }
 
     fn cards(range: std::ops::RangeInclusive<u8>) -> Vec<Card> {

@@ -56,7 +56,8 @@ fn pile(side: &SideView) -> String {
 }
 
 fn side_stacks(text: &mut String, side: &SideView) {
-    let stacks: Vec<String> = side.side.iter().enumerate().map(|(i, stack)| format!("{}: {}", i + 1, cards(stack))).collect();
+    let stacks: Vec<String> =
+        side.side.iter().enumerate().map(|(i, stack)| format!("{}: {}", i + 1, cards(stack))).collect();
     let _ = writeln!(text, "  side stacks (top last): {}", stacks.join(" | "));
 }
 
@@ -93,7 +94,12 @@ pub fn action(view: &BotView, action: &Action) -> String {
         },
         Action::PlaySide { stack_idx, scale_idx } => {
             let top = view.me.side.get(stack_idx.0).and_then(|s| s.last()).copied();
-            format!("play {} from side stack {} on {}", top.map_or("?", card), stack_idx.0 + 1, on_scale(top, scale_idx.0))
+            format!(
+                "play {} from side stack {} on {}",
+                top.map_or("?", card),
+                stack_idx.0 + 1,
+                on_scale(top, scale_idx.0)
+            )
         }
         Action::MovePersonalToSide { stack_idx } => format!("move K from your pile to {}", to_stack(stack_idx.0)),
         Action::MoveToSide { hand_idx, stack_idx } => {

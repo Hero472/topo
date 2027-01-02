@@ -11,17 +11,20 @@ use crate::core::game::state::{Seconds, state_types::Seed};
 use crate::core::game_id::GameId;
 use crate::core::game_index::{HandIdx, StackIdx};
 use crate::core::player::{PlayerId, PlayerIdx};
+use crate::infrastructure::clock::now_ms;
 use crate::infrastructure::protocol::error::ErrorCode;
-use crate::infrastructure::protocol::message::{ReqId, Reply, ServerMsg, close_code};
+use crate::infrastructure::protocol::message::{Reply, ReqId, ServerMsg, close_code};
+use crate::infrastructure::protocol::server_event::{ServerEvent, TurnEnd};
+use crate::infrastructure::protocol::views::{CardView, PhaseView, RoomView, You, Zone};
 use crate::infrastructure::room::actor::room_actor;
 use crate::infrastructure::room::command::{LobbyAction, Request, RoomCommand};
-use crate::infrastructure::room::seat::{ConnId, JoinStatus, OUTBOX};
+use crate::infrastructure::room::finished::{Contestant, FinishedGame, FinishedGames};
 use crate::infrastructure::room::listing::{Listed, SharedListing};
 use crate::infrastructure::room::result::{EndReason, GameResult, Score};
+use crate::infrastructure::room::room::Room;
+use crate::infrastructure::room::seat::{ConnId, JoinStatus, OUTBOX};
 use crate::infrastructure::room::settings::{RoomSettings, Visibility};
-use crate::infrastructure::protocol::server_event::{ServerEvent, TurnEnd};
-use crate::infrastructure::clock::now_ms;
-use crate::infrastructure::protocol::views::{CardView, PhaseView, RoomView, You, Zone};
+use crate::infrastructure::room::thinkers::Thinkers;
 
 mod bots;
 mod chat;
@@ -33,6 +36,7 @@ mod lobby;
 mod playing;
 mod removal;
 mod replies;
+mod saving;
 mod seat_requests;
 mod settings;
 mod spectators;
@@ -56,6 +60,9 @@ struct TestRoom {
     cmd_tx: mpsc::UnboundedSender<RoomCommand>,
     shutdown_rx: mpsc::UnboundedReceiver<GameId>,
     listed: SharedListing,
+    thinkers: Thinkers,
+    /// The games it left to be saved.
+    finished: mpsc::Receiver<FinishedGame>,
 }
 
 /// One WebSocket connection, seen from the client side.
@@ -102,25 +109,27 @@ impl Client {
 impl TestRoom {
     /// A public room, so anyone with the code sits down. Private rooms are tested in `invites`.
     fn new(allow_spectators: bool) -> Self {
-        Self::with(RoomSettings { turn_seconds: Seconds(TURN), allow_spectators, visibility: Visibility::Public, ..RoomSettings::default() })
+        Self::with(RoomSettings {
+            turn_seconds: Seconds(TURN),
+            allow_spectators,
+            visibility: Visibility::Public,
+            ..RoomSettings::default()
+        })
     }
 
     fn with(settings: RoomSettings) -> Self {
         let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
         let (shutdown_tx, shutdown_rx) = mpsc::unbounded_channel();
         let listed = SharedListing::default();
-        tokio::spawn(room_actor(
-            GameId("test_room".into()),
-            settings,
-            Some(id(1)), // Alice
-            listed.clone(),
-            cmd_rx,
-            cmd_tx.clone(),
-            shutdown_tx,
-        ));
+        let thinkers = Thinkers::default();
+        let alice = Some(id(1));
+        let (finished_tx, finished) = FinishedGames::queue();
+        let room =
+            Room::new(GameId("test_room".into()), settings, alice, cmd_tx.clone(), thinkers.clone(), finished_tx);
+        tokio::spawn(room_actor(room, listed.clone(), cmd_rx, shutdown_tx));
         // Seed 42 is even, so seat 0 (the first player to join) has the first turn.
         cmd_tx.send(RoomCommand::SetSeed(Seed(42))).unwrap();
-        Self { cmd_tx, shutdown_rx, listed }
+        Self { cmd_tx, shutdown_rx, listed, thinkers, finished }
     }
 
     fn send(&self, cmd: RoomCommand) {
@@ -134,8 +143,13 @@ impl TestRoom {
 
     /// Opens a socket from an invite link holding `key`.
     fn attach_with_key(&self, player_id: PlayerId, conn: u64, username: &str, key: Option<String>) -> Client {
+        self.open(player_id, conn, username, false, key)
+    }
+
+    fn open(&self, player_id: PlayerId, conn: u64, username: &str, account: bool, key: Option<String>) -> Client {
         let (sender, rx) = mpsc::channel(OUTBOX);
-        self.send(RoomCommand::Attach { player_id, username: username.into(), key, conn_id: ConnId(conn), sender });
+        let (username, conn_id) = (username.into(), ConnId(conn));
+        self.send(RoomCommand::Attach { player_id, username, account, key, conn_id, sender });
         Client { id: player_id, conn, rx, replies: vec![], closed: None }
     }
 
@@ -210,7 +224,9 @@ async fn playing(allow_spectators: bool) -> (TestRoom, Client, Client) {
     room.ready(&alice, &bob).await;
     sleep(Duration::from_secs(3)).await; // the start countdown
     settle().await;
-    assert!(alice.events().iter().any(|e| matches!(e, ServerEvent::GameStarted { game } if game.turn.seat == PlayerIdx(0))));
+    assert!(
+        alice.events().iter().any(|e| matches!(e, ServerEvent::GameStarted { game } if game.turn.seat == PlayerIdx(0)))
+    );
     bob.events();
     (room, alice, bob)
 }
@@ -237,10 +253,13 @@ fn turn_started(events: &[ServerEvent]) -> Option<PlayerIdx> {
 
 /// The cards dealt into a hand, as this client saw them.
 fn dealt(events: &[ServerEvent]) -> Vec<CardView> {
-    events.iter().filter_map(|e| match e {
-        ServerEvent::CardMoved { from: Zone::Dealer, card, .. } => Some(*card),
-        _ => None,
-    }).collect()
+    events
+        .iter()
+        .filter_map(|e| match e {
+            ServerEvent::CardMoved { from: Zone::Dealer, card, .. } => Some(*card),
+            _ => None,
+        })
+        .collect()
 }
 
 /// The winner and why, from a `game_over` among `events`.
@@ -296,8 +315,10 @@ fn is_back(card: &CardView) -> bool {
 }
 
 fn replies(msgs: &[ServerMsg]) -> Vec<&Reply> {
-    msgs.iter().filter_map(|m| match m {
-        ServerMsg::Reply(reply) => Some(reply),
-        ServerMsg::Event { .. } | ServerMsg::Close { .. } => None,
-    }).collect()
+    msgs.iter()
+        .filter_map(|m| match m {
+            ServerMsg::Reply(reply) => Some(reply),
+            ServerMsg::Event { .. } | ServerMsg::Close { .. } => None,
+        })
+        .collect()
 }

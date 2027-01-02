@@ -1,6 +1,9 @@
 use rand::seq::SliceRandom;
 
-use crate::core::game::{card::{Card, Suit}, deck::DeckColor};
+use crate::core::game::{
+    card::{ACE, Card, KING, Suit},
+    deck::DeckColor,
+};
 
 #[derive(Debug, Clone)]
 pub struct Deck {
@@ -8,19 +11,15 @@ pub struct Deck {
 }
 
 impl Deck {
-
     pub fn iter(&self) -> impl DoubleEndedIterator<Item = &Card> {
         self.cards.iter()
     }
 
     pub fn new_with_colors(colors: &[DeckColor]) -> Self {
-        let suit_count = 4;
-        let values_per_suit = 13;
-        let capacity = suit_count * values_per_suit * colors.len();
-        let mut cards = Vec::with_capacity(capacity);
+        let mut cards = vec![];
         for &color in colors {
             for suit in [Suit::Hearts, Suit::Diamonds, Suit::Clubs, Suit::Spades] {
-                for value in 1..=13 {
+                for value in ACE..=KING {
                     cards.push(Card { suit, value, deck: color });
                 }
             }
@@ -76,8 +75,8 @@ mod tests {
             counts[card.value as usize] += 1;
         }
 
-        for value in 1..=13 {
-            assert_eq!(counts[value], 8, "Value {} should appear 8 times", value);
+        for (value, count) in counts.iter().enumerate().skip(1) {
+            assert_eq!(*count, 8, "Value {} should appear 8 times", value);
         }
     }
 

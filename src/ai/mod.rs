@@ -10,6 +10,8 @@ pub mod arena;
 pub mod bot;
 pub mod bots;
 pub mod eval;
+#[cfg(feature = "lab")]
+pub mod lab;
 pub mod ladder;
 pub mod live;
 pub mod model;

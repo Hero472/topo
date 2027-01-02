@@ -1,6 +1,7 @@
-use std::collections::HashMap;
 use crate::{core::game_id::GameId, utils::invite_code::InviteCode};
+use std::collections::HashMap;
 
+#[derive(Default)]
 pub struct InviteCodeStore {
     code_to_game: HashMap<InviteCode, GameId>,
     game_to_code: HashMap<GameId, InviteCode>,
@@ -8,10 +9,7 @@ pub struct InviteCodeStore {
 
 impl InviteCodeStore {
     pub fn new() -> Self {
-        Self {
-            code_to_game: HashMap::new(),
-            game_to_code: HashMap::new(),
-        }
+        Self::default()
     }
 
     /// Generate a unique code for a game. Retries on collision.

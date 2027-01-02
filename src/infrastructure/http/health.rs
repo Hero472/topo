@@ -25,7 +25,9 @@ pub struct Health {
 impl Health {
     /// `None` if a crash left shared state unusable: every request would fail from then on.
     pub fn of(state: &AppState) -> Option<Self> {
-        let usable = !state.invite_codes.is_poisoned() && !state.sessions.is_poisoned();
+        if state.invite_codes.is_poisoned() || state.sessions.is_poisoned() {
+            return None;
+        }
         Some(Self {
             status: "ok",
             version: VERSION,
@@ -33,7 +35,6 @@ impl Health {
             rooms: state.rooms.lock().ok()?.values().filter(|room| room.listed.is_public()).count(),
             connections: state.open_sockets.count(),
         })
-        .filter(|_| usable)
     }
 }
 
@@ -54,7 +55,10 @@ mod tests {
     use super::*;
     use crate::core::{game_id::GameId, player::PlayerId};
     use crate::infrastructure::limits::rate_limit::KeyedLimiter;
-    use crate::infrastructure::room::{handle::RoomHandle, settings::{RoomSettings, Visibility}};
+    use crate::infrastructure::room::{
+        handle::RoomHandle,
+        settings::{RoomSettings, Visibility},
+    };
 
     #[actix_web::test]
     async fn says_ok_with_counts_until_a_crash_breaks_the_room_list() {
@@ -62,7 +66,8 @@ mod tests {
         let app = test::init_service(App::new().app_data(state.clone()).route("/health", web::get().to(health))).await;
         let _socket = state.open_sockets.open("203.0.113.1".parse().unwrap());
 
-        let body: serde_json::Value = test::call_and_read_body_json(&app, test::TestRequest::get().uri("/health").to_request()).await;
+        let body: serde_json::Value =
+            test::call_and_read_body_json(&app, test::TestRequest::get().uri("/health").to_request()).await;
         assert_eq!((&body["status"], &body["rooms"], &body["connections"]), (&"ok".into(), &0.into(), &1.into()));
 
         let rooms = state.rooms.clone();
@@ -82,8 +87,16 @@ mod tests {
         for (n, visibility) in [Visibility::Public, Visibility::Private, Visibility::Public].into_iter().enumerate() {
             let (closed, _) = tokio::sync::mpsc::unbounded_channel();
             let (game_id, player) = (GameId(format!("game{n}")), PlayerId(uuid::Uuid::from_u128(n as u128)));
-            let room = RoomHandle::new_arc(game_id.clone(), RoomSettings { visibility, ..RoomSettings::default() }, player, None, closed);
-            sockets.push(room.attach(player, "Alice".into(), None));
+            let room = RoomHandle::new_arc(
+                game_id.clone(),
+                RoomSettings { visibility, ..RoomSettings::default() },
+                player,
+                None,
+                state.thinkers.clone(),
+                state.finished_games.clone(),
+                closed,
+            );
+            sockets.push(room.attach(player, "Alice".into(), false, None));
             // The room answers after it has seated the player and updated its listing.
             room.preview(None, None).await.unwrap();
             state.rooms.lock().unwrap().insert(game_id, room);

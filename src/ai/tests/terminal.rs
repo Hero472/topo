@@ -4,12 +4,12 @@ use std::io::Write;
 use std::rc::Rc;
 
 use super::{board, game_in_progress, game_with};
+use crate::ai::Bot;
 use crate::ai::bots::{RandomBot, ScalesFirstBot};
 use crate::ai::play::{Outcome, play};
 use crate::ai::show;
 use crate::ai::sim::{Game, Rules};
 use crate::ai::terminal::{Human, Pause, ReadLine, Shown, Table};
-use crate::ai::Bot;
 use crate::core::game::actions::Action;
 
 /// What was printed, readable after the game.
@@ -48,7 +48,15 @@ fn human(table: &Table, out: &Out, read_line: ReadLine) -> Human {
 }
 
 fn shown(bot: Box<dyn Bot>, seat: usize, table: &Table, out: &Out, show_table: bool, pause: Pause) -> Shown {
-    Shown { bot, seat, table: table.clone(), out: Box::new(out.clone()), show_table, pause, opponent: "the other".into() }
+    Shown {
+        bot,
+        seat,
+        table: table.clone(),
+        out: Box::new(out.clone()),
+        show_table,
+        pause,
+        opponent: "the other".into(),
+    }
 }
 
 /// Positions in the middle of games, many of them.
@@ -118,7 +126,10 @@ fn a_person_can_play_whole_games() {
         let finished = play(&mut Game::new(seed, Rules::default()), [&mut you, &mut bot], 2000).unwrap();
         assert_ne!(finished.outcome, Outcome::Unfinished);
         let text = out.text();
-        assert!(text.contains("── your turn ──") && text.contains("Your moves:") && text.contains("random: "), "{text}");
+        assert!(
+            text.contains("── your turn ──") && text.contains("Your moves:") && text.contains("random: "),
+            "{text}"
+        );
     }
 }
 
@@ -129,7 +140,8 @@ fn moves_onto_the_scales_are_listed_first() {
         let legal = view.legal_actions();
         let mut you = human(&Table::default(), &Out::default(), always("1"));
         let first = you.choose(&view, &legal);
-        let ends_turn = |action: &Action| matches!(action, Action::MoveToSide { .. } | Action::MovePersonalToSide { .. });
+        let ends_turn =
+            |action: &Action| matches!(action, Action::MoveToSide { .. } | Action::MovePersonalToSide { .. });
         assert_eq!(ends_turn(&first), legal.iter().all(ends_turn), "picked {first:?} out of {legal:?}");
     }
 }

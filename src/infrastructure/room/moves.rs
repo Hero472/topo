@@ -10,11 +10,11 @@ use crate::core::{
     player::PlayerIdx,
 };
 use crate::infrastructure::{
-    room::room::Room,
     protocol::{
         server_event::ServerEvent,
         views::{CardView, Zone, dealer_view, personal_pile_view},
     },
+    room::room::Room,
 };
 
 /// One card going from one place to another.
@@ -97,7 +97,9 @@ pub fn moves(game: &GameState, seat: PlayerIdx, action: &Action, result: &MoveRe
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::core::game::{board::PlayerBoard, card::Suit, dealer::CardDealer, deck::DeckColor, state::{Seconds, state_types::Seed}};
+    use crate::core::game::{
+        board::PlayerBoard, card::Suit, dealer::CardDealer, deck::DeckColor, state::state_types::Seed,
+    };
     use crate::core::game_index::{HandIdx, ScaleIdx, StackIdx};
 
     fn card() -> Card {
@@ -113,7 +115,7 @@ mod tests {
         let mut board = PlayerBoard::new(PlayerIdx(0), "A".into());
         board.hand = hand;
         board.side[1].extend(side_top);
-        GameState::test_new(vec![board], PlayerIdx(0), CardDealer::new(Seed(0)), Seconds(30))
+        GameState::test_new(vec![board], PlayerIdx(0), CardDealer::new(Seed(0)))
     }
 
     fn result(success: MoveSuccess, drawn: Option<Vec<Card>>) -> MoveResult {
@@ -131,11 +133,13 @@ mod tests {
 
         let moves = moves(&after(refill.clone(), None), SEAT, &action, &result(success, Some(refill.clone())));
 
-        assert_eq!(moves[0], Move { from: Zone::Hand { seat: SEAT, index: 0 }, to: Zone::Scale { scale: placed }, card: card() });
+        assert_eq!(
+            moves[0],
+            Move { from: Zone::Hand { seat: SEAT, index: 0 }, to: Zone::Scale { scale: placed }, card: card() }
+        );
         let dealt: Vec<_> = moves[1..].iter().map(|m| (m.from, m.to, m.card)).collect();
-        let expected: Vec<_> = refill.iter().enumerate()
-            .map(|(i, c)| (Zone::Dealer, Zone::Hand { seat: SEAT, index: i }, *c))
-            .collect();
+        let expected: Vec<_> =
+            refill.iter().enumerate().map(|(i, c)| (Zone::Dealer, Zone::Hand { seat: SEAT, index: i }, *c)).collect();
         assert_eq!(dealt, expected);
     }
 
@@ -161,11 +165,14 @@ mod tests {
     fn moving_to_a_side_stack_shows_the_card_on_top_of_it() {
         let action = Action::MoveToSide { hand_idx: HandIdx(3), stack_idx: StackIdx(1) };
         let moves = moves(&after(vec![], Some(card())), SEAT, &action, &result(MoveSuccess::TurnEnded, None));
-        assert_eq!(moves, vec![Move {
-            from: Zone::Hand { seat: SEAT, index: 3 },
-            to: Zone::Side { seat: SEAT, stack: StackIdx(1) },
-            card: card(),
-        }]);
+        assert_eq!(
+            moves,
+            vec![Move {
+                from: Zone::Hand { seat: SEAT, index: 3 },
+                to: Zone::Side { seat: SEAT, stack: StackIdx(1) },
+                card: card(),
+            }]
+        );
     }
 
     #[test]
@@ -173,7 +180,10 @@ mod tests {
         let success = MoveSuccess::ScaleOpened { scale_id: ScaleIdx(0), placed_card: card() };
         let action = Action::PlayPersonal { scale_idx: ScaleIdx(5) };
         let moves = moves(&after(vec![nth(2)], None), SEAT, &action, &result(success, Some(vec![])));
-        assert_eq!(moves, vec![Move { from: Zone::Personal { seat: SEAT }, to: Zone::Scale { scale: ScaleIdx(0) }, card: card() }]);
+        assert_eq!(
+            moves,
+            vec![Move { from: Zone::Personal { seat: SEAT }, to: Zone::Scale { scale: ScaleIdx(0) }, card: card() }]
+        );
     }
 
     #[test]

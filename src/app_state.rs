@@ -9,16 +9,18 @@ use crate::core::game_id::GameId;
 use crate::core::player::PlayerId;
 use crate::infrastructure::accounts::service::AccountService;
 use crate::infrastructure::limits::allowed_origins::AllowedOrigins;
-use crate::infrastructure::stores::invite_code_store::InviteCodeStore;
-use crate::infrastructure::ws::open_sockets::OpenSockets;
 use crate::infrastructure::limits::rate_limit::{
     CONNECT_BURST, CONNECTS_PER_SECOND, KeyedLimiter, ProxySecret, SESSION_BURST, SESSIONS_PER_SECOND,
     WRONG_CODE_BURST, WRONG_CODES_PER_SECOND, client_ip,
 };
+use crate::infrastructure::room::finished::FinishedGames;
 use crate::infrastructure::room::handle::RoomHandle;
 use crate::infrastructure::room::registry::RoomRegistry;
-use crate::utils::invite_code::InviteCode;
+use crate::infrastructure::room::thinkers::Thinkers;
+use crate::infrastructure::stores::invite_code_store::InviteCodeStore;
 use crate::infrastructure::stores::session_store::SessionStore;
+use crate::infrastructure::ws::open_sockets::OpenSockets;
+use crate::utils::invite_code::InviteCode;
 
 pub struct AppState {
     pub started_at: Instant,
@@ -35,6 +37,10 @@ pub struct AppState {
     pub connect_limiter: Arc<Mutex<KeyedLimiter<PlayerId>>>,
     /// Limits how many WebSockets each IP has open.
     pub open_sockets: OpenSockets,
+    /// Limits how many bots think at once, in all rooms together.
+    pub thinkers: Thinkers,
+    /// Where rooms leave their finished games to be saved.
+    pub finished_games: FinishedGames,
     /// Proves that a request comes through the site's proxy, which then says who the player is.
     pub proxy_secret: Option<ProxySecret>,
     /// `None` without a database: then everyone is a guest.
@@ -47,8 +53,9 @@ pub struct TooManyWrongCodes;
 
 impl AppState {
     /// The state of a server that just started, set up from the environment variables.
-    /// Rooms send their id to `room_shutdown_tx` when they shut down.
-    pub fn from_env(room_shutdown_tx: mpsc::UnboundedSender<GameId>) -> Self {
+    /// Rooms send their id to `room_shutdown_tx` when they shut down, and their games to
+    /// `finished_games` when they end.
+    pub fn from_env(room_shutdown_tx: mpsc::UnboundedSender<GameId>, finished_games: FinishedGames) -> Self {
         let allowed_origins = AllowedOrigins::from_env();
         let sessions = Arc::new(Mutex::new(SessionStore::new()));
         Self {
@@ -63,6 +70,8 @@ impl AppState {
             code_limiter: Arc::new(Mutex::new(KeyedLimiter::new(WRONG_CODES_PER_SECOND, WRONG_CODE_BURST))),
             connect_limiter: Arc::new(Mutex::new(KeyedLimiter::new(CONNECTS_PER_SECOND, CONNECT_BURST))),
             open_sockets: OpenSockets::default(),
+            thinkers: Thinkers::default(),
+            finished_games,
             proxy_secret: ProxySecret::from_env(),
         }
     }
@@ -94,11 +103,6 @@ impl AppState {
         Ok(room)
     }
 
-    /// The player whose session token is in the `Authorization: Bearer` header.
-    pub fn session_player(&self, req: &HttpRequest) -> Option<PlayerId> {
-        self.sessions.lock().unwrap().resolve(bearer_token(req)?, Instant::now())
-    }
-
     #[cfg(test)]
     pub fn for_tests(session_limiter: KeyedLimiter<IpAddr>) -> Self {
         let (room_shutdown_tx, _) = mpsc::unbounded_channel();
@@ -113,13 +117,10 @@ impl AppState {
             code_limiter: Arc::new(Mutex::new(KeyedLimiter::new(WRONG_CODES_PER_SECOND, WRONG_CODE_BURST))),
             connect_limiter: Arc::new(Mutex::new(KeyedLimiter::new(CONNECTS_PER_SECOND, CONNECT_BURST))),
             open_sockets: OpenSockets::default(),
+            thinkers: Thinkers::default(),
+            finished_games: FinishedGames::queue().0,
             proxy_secret: None,
             accounts: None,
         }
     }
-}
-
-/// The session token in `Authorization: Bearer …`.
-pub fn bearer_token(req: &HttpRequest) -> Option<&str> {
-    req.headers().get(actix_web::http::header::AUTHORIZATION)?.to_str().ok()?.strip_prefix("Bearer ")
 }

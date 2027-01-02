@@ -1,11 +1,14 @@
-use serde::{Deserialize, Serialize};
 use crate::core::{
     game::{
         actions::{MoveError, MoveSuccess},
-        card::Card
+        card::Card,
     },
-    game_index::ScaleIdx
+    game_index::ScaleIdx,
 };
+use serde::{Deserialize, Serialize};
+
+/// Cards in a complete scale, from Ace to Queen.
+const FULL: usize = 12;
 
 #[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -24,60 +27,49 @@ impl Scale {
     }
 
     pub fn accepts(&self, card: &Card) -> bool {
-
         if self.is_complete() {
             return false;
         }
 
         if self.cards.is_empty() {
-            return card.value == 1;
+            return card.is_ace();
         }
 
         let expected = self.next_value();
 
-        if card.value == 13 {
+        if card.is_king() {
             // King is a wildcard, but cannot be placed directly on another King
-            if let Some(top) = self.cards.last() {
-                if top.value == 13 {
-                    return false;
-                }
-            }
-            return true;
+            return self.cards.last().is_none_or(|top| !top.is_king());
         }
 
         card.value == expected
     }
 
     pub fn is_complete(&self) -> bool {
-        self.cards.len() == 12
+        self.cards.len() == FULL
     }
 
     pub fn push(&mut self, card: Card) -> Result<MoveSuccess, MoveError> {
         if !self.accepts(&card) {
-            return Err(MoveError::DoesNotFit { card_id: Some(card.key()) })
+            return Err(MoveError::does_not_fit(&card));
         }
 
         self.cards.push(card);
 
-        Ok(MoveSuccess::ScalePlaced {
-            scale_id: self.scale_idx,
-            completed: self.is_complete(),
-            placed_card: card,
-        })
+        Ok(MoveSuccess::ScalePlaced { scale_id: self.scale_idx, completed: self.is_complete(), placed_card: card })
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::core::game::{card::{Card, Suit}, deck::DeckColor};
+    use crate::core::game::{
+        card::{Card, Suit},
+        deck::DeckColor,
+    };
 
     fn card(value: u8) -> Card {
-        Card {
-            suit: Suit::Hearts,
-            value,
-            deck: DeckColor::Red,
-        }
+        Card { suit: Suit::Hearts, value, deck: DeckColor::Red }
     }
 
     #[test]
@@ -127,11 +119,7 @@ mod tests {
         let mut scale = Scale::new(ScaleIdx(0));
         let sequence = vec![1, 2, 13, 4, 5, 6, 7, 13, 9, 10, 11, 13];
         for v in sequence {
-            assert!(
-                matches!(scale.push(card(v)), Ok(MoveSuccess::ScalePlaced { .. })),
-                "Failed at value {}",
-                v
-            );
+            assert!(matches!(scale.push(card(v)), Ok(MoveSuccess::ScalePlaced { .. })), "Failed at value {}", v);
         }
         assert!(scale.is_complete());
     }
@@ -141,11 +129,7 @@ mod tests {
         let mut scale = Scale::new(ScaleIdx(0));
         let sequence = vec![1, 2, 3, 4, 13, 6, 13, 8, 9, 13, 11, 12];
         for v in sequence {
-            assert!(
-                matches!(scale.push(card(v)), Ok(MoveSuccess::ScalePlaced { .. })),
-                "Failed at value {}",
-                v
-            );
+            assert!(matches!(scale.push(card(v)), Ok(MoveSuccess::ScalePlaced { .. })), "Failed at value {}", v);
         }
         assert!(scale.is_complete());
     }

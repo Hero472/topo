@@ -36,14 +36,24 @@ pub fn path(dir: &Path, name: &str) -> PathBuf {
     dir.join(format!("{name}_bot.bin"))
 }
 
+/// Whether a network may have these hidden layers.
+pub fn are_valid_layers(hidden: &[usize]) -> bool {
+    hidden.len() <= MOST_LAYERS && hidden.iter().all(|size| (1..=BIGGEST_LAYER).contains(size))
+}
+
 /// Whether `name` can name a trained bot: lowercase letters, digits, `-` and `_`.
 pub fn is_valid_name(name: &str) -> bool {
-    !name.is_empty() && name.len() <= 40 && name.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-' || b == b'_')
+    !name.is_empty()
+        && name.len() <= 40
+        && name.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-' || b == b'_')
 }
 
 /// The trained bots in `dir`, by name, sorted.
 pub fn saved(dir: &Path) -> Vec<String> {
-    let mut names: Vec<String> = fs::read_dir(dir).into_iter().flatten().flatten()
+    let mut names: Vec<String> = fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
         .filter_map(|entry| entry.file_name().to_str()?.strip_suffix("_bot.bin").map(String::from))
         .filter(|name| is_valid_name(name))
         .collect();
@@ -91,8 +101,8 @@ const ADAM: u8 = 1;
 const FORMULA: u8 = 1;
 const NETWORK: u8 = 2;
 /// Hidden layers a network may have, and their largest size: more is surely a damaged file.
-const MOST_LAYERS: usize = 16;
-const BIGGEST_LAYER: usize = 4096;
+pub const MOST_LAYERS: usize = 16;
+pub const BIGGEST_LAYER: usize = 4096;
 
 impl Model {
     pub fn load(path: &Path) -> Result<Self, LoadError> {
@@ -205,7 +215,7 @@ impl Model {
         let hidden = if kind == NETWORK {
             let layers = usize::from(r.take(1)?[0]);
             let hidden = (0..layers).map(|_| r.u16().map(usize::from)).collect::<Result<Vec<_>, _>>()?;
-            if layers > MOST_LAYERS || hidden.iter().any(|size| !(1..=BIGGEST_LAYER).contains(size)) {
+            if !are_valid_layers(&hidden) {
                 return Err(LoadError::Damaged);
             }
             Some(hidden)
@@ -254,7 +264,13 @@ impl Model {
         if !r.0.is_empty() {
             return Err(LoadError::Damaged);
         }
-        Ok(Self { brain, settings: Settings { seed, rate, explore, limit, max_turns, batch, lambda }, games, target, adam })
+        Ok(Self {
+            brain,
+            settings: Settings { seed, rate, explore, limit, max_turns, batch, lambda },
+            games,
+            target,
+            adam,
+        })
     }
 }
 

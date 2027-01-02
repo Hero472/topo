@@ -1,13 +1,14 @@
 use std::time::Instant;
 
-use actix_web::{web, HttpRequest, HttpResponse};
+use actix_web::{HttpRequest, web};
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    app_state::{AppState, bearer_token},
+    app_state::AppState,
     core::player::PlayerId,
     infrastructure::accounts::service::{AccountPlayer, LOGIN_COOKIE},
-    infrastructure::stores::session_store::{RenameRefused, clean_player_name, guest_name},
+    infrastructure::http::{caller::Caller, error::ApiError},
+    infrastructure::stores::session_store::{clean_player_name, guest_name},
 };
 
 /// Most sessions the server keeps, whatever their IPs: the last guard for memory.
@@ -24,6 +25,12 @@ pub struct CreateSessionResponse {
     pub account: bool,
 }
 
+#[derive(Serialize)]
+pub struct RenameResponse {
+    /// The new name, cleaned.
+    pub name: String,
+}
+
 #[derive(Deserialize)]
 pub struct NameRequest {
     pub name: Option<String>,
@@ -32,26 +39,35 @@ pub struct NameRequest {
 /// `POST /api/session`: starts a session to play with. Whoever is logged in plays as their
 /// account. Everyone else is a guest, with the name the client remembered, or a guest name
 /// like `guest-k3m9p`.
-pub async fn create_session(req: HttpRequest, state: web::Data<AppState>, body: Option<web::Json<NameRequest>>) -> HttpResponse {
+pub async fn create_session(
+    req: HttpRequest,
+    state: web::Data<AppState>,
+    body: Option<web::Json<NameRequest>>,
+) -> Result<web::Json<CreateSessionResponse>, ApiError> {
     let name = match body.and_then(|body| body.into_inner().name) {
-        Some(name) => match clean_player_name(&name) {
-            Ok(name) => name,
-            Err(error) => return HttpResponse::BadRequest().json(serde_json::json!({ "error": error })),
-        },
+        Some(name) => clean_player_name(&name).map_err(ApiError::Invalid)?,
         None => guest_name(),
     };
     if !state.may_create_session(&req) {
-        return HttpResponse::TooManyRequests().json(serde_json::json!({ "error": "Too many sessions, try again later" }));
+        return Err(ApiError::TooManySessions);
     }
-    // Guests have no cookie, so they never wait for the database.
-    let account = match (&state.accounts, req.cookie(LOGIN_COOKIE)) {
-        (Some(accounts), Some(cookie)) => accounts.player(cookie.value()).await,
-        _ => None,
+    let (account, mut sessions) = loop {
+        let logouts = state.sessions.lock().unwrap().logouts();
+        // Guests have no cookie, so they never wait for the database.
+        let account = match (&state.accounts, req.cookie(LOGIN_COOKIE)) {
+            (Some(accounts), Some(cookie)) => accounts.player(cookie.value()).await,
+            _ => None,
+        };
+        let sessions = state.sessions.lock().unwrap();
+        // If someone logged out meanwhile, it may be them: a session started now would outlive
+        // the login. So look again.
+        if account.is_none() || sessions.logouts() == logouts {
+            break (account, sessions);
+        }
     };
-    let mut sessions = state.sessions.lock().unwrap();
-    if sessions.len() >= MAX_SESSIONS {
+    if sessions.count() >= MAX_SESSIONS {
         log::error!("the server is full: {MAX_SESSIONS} sessions");
-        return HttpResponse::ServiceUnavailable().json(serde_json::json!({ "error": "Server busy, try again later" }));
+        return Err(ApiError::ServerFull);
     }
     let response = match account {
         Some(AccountPlayer { player_id, name: own_name, login }) => {
@@ -64,46 +80,37 @@ pub async fn create_session(req: HttpRequest, state: web::Data<AppState>, body: 
             CreateSessionResponse { token, player_id, name, account: false }
         }
     };
-    HttpResponse::Ok().json(response)
+    Ok(web::Json(response))
 }
 
 /// `PUT /api/session/name`: renames the player, at once in every room they are in.
-pub async fn rename_session(req: HttpRequest, state: web::Data<AppState>, body: web::Json<NameRequest>) -> HttpResponse {
-    let Some(token) = bearer_token(&req) else {
-        return HttpResponse::Unauthorized().json(serde_json::json!({ "error": "Missing or unknown session token" }));
-    };
-    let name = match clean_player_name(body.into_inner().name.as_deref().unwrap_or_default()) {
-        Ok(name) => name,
-        Err(error) => return HttpResponse::BadRequest().json(serde_json::json!({ "error": error })),
-    };
-    let (renamed, is_account) = {
+pub async fn rename_session(
+    caller: Caller,
+    state: web::Data<AppState>,
+    body: web::Json<NameRequest>,
+) -> Result<web::Json<RenameResponse>, ApiError> {
+    let name = clean_player_name(body.into_inner().name.as_deref().unwrap_or_default()).map_err(ApiError::Invalid)?;
+    let (player_id, is_account) = {
         let mut sessions = state.sessions.lock().unwrap();
-        (sessions.rename(token, name.clone(), Instant::now()), sessions.is_account(token))
+        (sessions.rename(&caller.token, name.clone(), Instant::now())?, sessions.is_account(&caller.token))
     };
-    match renamed {
-        Ok(player_id) => {
-            // Rooms don't say who is in them, so every room is told; the others ignore it.
-            let rooms: Vec<_> = state.rooms.lock().unwrap().values().cloned().collect();
-            for room in rooms {
-                room.rename(player_id, name.clone());
-            }
-            if let (true, Some(accounts)) = (is_account, &state.accounts)
-                && let Err(error) = accounts.save_name(player_id, &name).await
-            {
-                log::error!("account={player_id} could not save a new name: {error}");
-                return HttpResponse::ServiceUnavailable()
-                    .json(serde_json::json!({ "error": "Your new name only lasts until you leave, try again later" }));
-            }
-            HttpResponse::Ok().json(serde_json::json!({ "name": name }))
-        }
-        Err(RenameRefused::UnknownSession) => HttpResponse::Unauthorized().json(serde_json::json!({ "error": "Missing or unknown session token" })),
-        Err(RenameRefused::TooFast) => HttpResponse::TooManyRequests().json(serde_json::json!({ "error": "Too many renames, try again in a few minutes" })),
+    // Rooms don't say who is in them, so every room is told; the others ignore it.
+    let rooms: Vec<_> = state.rooms.lock().unwrap().values().cloned().collect();
+    for room in rooms {
+        room.rename(player_id, name.clone());
     }
+    if let (true, Some(accounts)) = (is_account, &state.accounts)
+        && let Err(error) = accounts.save_name(player_id, &name).await
+    {
+        log::error!("account={player_id} could not save a new name: {error}");
+        return Err(ApiError::NameNotSaved);
+    }
+    Ok(web::Json(RenameResponse { name }))
 }
 
 #[cfg(test)]
 mod tests {
-    use actix_web::{test, App};
+    use actix_web::{App, test};
 
     use super::*;
     use crate::infrastructure::limits::rate_limit::KeyedLimiter;
@@ -113,7 +120,8 @@ mod tests {
         let state = web::Data::new(AppState::for_tests(KeyedLimiter::new(0.0, 2.0)));
         let app = test::init_service(
             App::new().app_data(state.clone()).route("/api/session", web::post().to(create_session)),
-        ).await;
+        )
+        .await;
 
         let req = test::TestRequest::post().uri("/api/session").peer_addr(PEER).to_request();
         let body: serde_json::Value = test::call_and_read_body_json(&app, req).await;
@@ -137,24 +145,32 @@ mod tests {
                 .app_data(state.clone())
                 .route("/api/session", web::post().to(create_session))
                 .route("/api/session/name", web::put().to(rename_session)),
-        ).await;
+        )
+        .await;
         let create = |body: Option<serde_json::Value>| {
             let req = test::TestRequest::post().uri("/api/session").peer_addr(PEER);
-            match body { Some(body) => req.set_json(body), None => req }.to_request()
+            match body {
+                Some(body) => req.set_json(body),
+                None => req,
+            }
+            .to_request()
         };
 
         let guest: serde_json::Value = test::call_and_read_body_json(&app, create(None)).await;
         assert!(guest["name"].as_str().unwrap().starts_with("guest-"));
-        let named: serde_json::Value = test::call_and_read_body_json(&app, create(Some(serde_json::json!({ "name": " Pedro " })))).await;
+        let named: serde_json::Value =
+            test::call_and_read_body_json(&app, create(Some(serde_json::json!({ "name": " Pedro " })))).await;
         assert_eq!(named["name"], "Pedro", "the name the client remembered, cleaned");
         assert_eq!(test::call_service(&app, create(Some(serde_json::json!({ "name": "P" })))).await.status(), 400);
 
         let token = guest["token"].as_str().unwrap().to_string();
-        let rename = |name: &str| test::TestRequest::put()
-            .uri("/api/session/name")
-            .insert_header(("Authorization", format!("Bearer {token}")))
-            .set_json(serde_json::json!({ "name": name }))
-            .to_request();
+        let rename = |name: &str| {
+            test::TestRequest::put()
+                .uri("/api/session/name")
+                .insert_header(("Authorization", format!("Bearer {token}")))
+                .set_json(serde_json::json!({ "name": name }))
+                .to_request()
+        };
         for name in ["Ana", "Ana B", "Ana C"] {
             assert_eq!(test::call_service(&app, rename(name)).await.status(), 200);
         }
@@ -163,7 +179,6 @@ mod tests {
         assert_eq!(name, "Ana C");
     }
 
-    const PEER: std::net::SocketAddr = std::net::SocketAddr::new(
-        std::net::IpAddr::V4(std::net::Ipv4Addr::new(203, 0, 113, 7)), 40000,
-    );
+    const PEER: std::net::SocketAddr =
+        std::net::SocketAddr::new(std::net::IpAddr::V4(std::net::Ipv4Addr::new(203, 0, 113, 7)), 40000);
 }

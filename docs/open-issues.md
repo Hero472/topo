@@ -31,8 +31,3 @@ update on the next `welcome`. A `resync` refreshes them; two small events would 
 
 Each session may have 3 open rooms. A room the creator left still counts while others
 play in it.
-
-## Clippy warnings
-
-`cargo clippy --all-targets` shows 19 warnings, mostly in the core game, and CI doesn't
-fail on warnings.

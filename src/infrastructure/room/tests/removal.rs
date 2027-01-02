@@ -13,7 +13,11 @@ async fn the_host_removes_a_spectator_for_good() {
     room.request(alice.id, None, Request::Lobby(LobbyAction::Resync));
     settle().await;
     let (_, view) = welcome(&alice.events()).unwrap();
-    assert_eq!(view.watchers.iter().map(|w| w.player_id).collect::<Vec<_>>(), vec![charlie.id], "the host sees who watches");
+    assert_eq!(
+        view.watchers.iter().map(|w| w.player_id).collect::<Vec<_>>(),
+        vec![charlie.id],
+        "the host sees who watches"
+    );
 
     remove(&room, &alice, charlie.id);
     settle().await;

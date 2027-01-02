@@ -59,12 +59,20 @@ async fn turns_alternate_with_move_to_side() {
     room.act(&alice, Action::MoveToSide { hand_idx: HandIdx(0), stack_idx: StackIdx(3) });
     settle().await;
     for events in [alice.events(), bob.events()] {
-        assert!(has(&events, |e| matches!(e, ServerEvent::Turn { seat: PlayerIdx(1), number: 2, ended_by: TurnEnd::Move, .. })));
-        let to_side = |e: &ServerEvent| matches!(e, ServerEvent::CardMoved {
-            from: Zone::Hand { seat: PlayerIdx(0), index: 0 },
-            to: Zone::Side { seat: PlayerIdx(0), stack: StackIdx(3) },
-            card: CardView::Face(_),
-        });
+        assert!(has(&events, |e| matches!(
+            e,
+            ServerEvent::Turn { seat: PlayerIdx(1), number: 2, ended_by: TurnEnd::Move, .. }
+        )));
+        let to_side = |e: &ServerEvent| {
+            matches!(
+                e,
+                ServerEvent::CardMoved {
+                    from: Zone::Hand { seat: PlayerIdx(0), index: 0 },
+                    to: Zone::Side { seat: PlayerIdx(0), stack: StackIdx(3) },
+                    card: CardView::Face(_),
+                }
+            )
+        };
         assert!(has(&events, to_side));
     }
 

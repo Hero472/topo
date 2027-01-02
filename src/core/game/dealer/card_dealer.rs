@@ -5,19 +5,14 @@ pub struct CardDealer {
     pub draw_pile: Deck,
     pub discard_pile: Vec<Card>,
     seed: Seed,
-    recycle_count: usize
+    recycle_count: usize,
 }
 
 impl CardDealer {
     pub fn new(seed: Seed) -> Self {
         let mut draw_pile = Deck::double();
         draw_pile.shuffle_with_seed(seed.as_u64());
-        Self {
-            draw_pile,
-            discard_pile: vec![],
-            seed,
-            recycle_count: 0
-        }
+        Self { draw_pile, discard_pile: vec![], seed, recycle_count: 0 }
     }
 
     pub fn deal_initial(
@@ -65,9 +60,7 @@ impl CardDealer {
             let shuffle_seed = self.seed.as_u64() ^ self.recycle_count as u64;
             self.recycle_count += 1;
 
-            let mut recycled = Deck {
-                cards: self.discard_pile.drain(..).collect(),
-            };
+            let mut recycled = Deck { cards: std::mem::take(&mut self.discard_pile) };
             recycled.shuffle_with_seed(shuffle_seed);
             self.draw_pile.add_bottom(recycled.cards);
         }
@@ -77,14 +70,13 @@ impl CardDealer {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{core::game::{card::{Card, Suit}, deck::DeckColor}};
+    use crate::core::game::{
+        card::{Card, Suit},
+        deck::DeckColor,
+    };
 
     fn test_card(value: u8) -> Card {
-        Card {
-            suit: Suit::Hearts,
-            value,
-            deck: DeckColor::Red,
-        }
+        Card { suit: Suit::Hearts, value, deck: DeckColor::Red }
     }
 
     #[test]
@@ -266,5 +258,4 @@ mod tests {
 
         assert_eq!(drawn_values, expected_values);
     }
-
 }

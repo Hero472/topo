@@ -42,6 +42,6 @@ impl InviteCode {
 
 impl fmt::Display for InviteCode {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        return write!(f, "{}", self.0)
+        write!(f, "{}", self.0)
     }
 }

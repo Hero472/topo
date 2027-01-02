@@ -47,7 +47,9 @@ fn pick<'a>(view: &BotView, legal: &'a [Action]) -> Option<&'a Action> {
         let king = view.hand.iter().position(|card| *card == KING);
         let bridge = view.scales.iter().position(|scale| scale.accepts(KING) && scale.next_value() + 1 == top);
         if let (Some(king), Some(scale)) = (king, bridge) {
-            return find(&|action| matches!(action, Action::PlayHand { hand_idx, scale_idx } if hand_idx.0 == king && scale_idx.0 == scale));
+            return find(
+                &|action| matches!(action, Action::PlayHand { hand_idx, scale_idx } if hand_idx.0 == king && scale_idx.0 == scale),
+            );
         }
     }
     let to_side = legal.iter().filter(|action| matches!(action, Action::MovePersonalToSide { .. }));
@@ -65,18 +67,24 @@ fn pick<'a>(view: &BotView, legal: &'a [Action]) -> Option<&'a Action> {
 
     // 4
     if !pile_empty || view.hand.len() > 1 {
-        let plays: Vec<&Action> = legal.iter().filter(|action| match action {
-            Action::OpenScale { .. } => true,
-            Action::PlayHand { hand_idx, .. } => pile_empty || view.hand[hand_idx.0] != KING,
-            _ => false,
-        }).collect();
+        let plays: Vec<&Action> = legal
+            .iter()
+            .filter(|action| match action {
+                Action::OpenScale { .. } => true,
+                Action::PlayHand { hand_idx, .. } => pile_empty || view.hand[hand_idx.0] != KING,
+                _ => false,
+            })
+            .collect();
         // Kings last, as they are worth more than any one card
-        let king_last = |action: &&&Action| matches!(action, Action::PlayHand { hand_idx, .. } if view.hand[hand_idx.0] == KING);
+        let king_last =
+            |action: &&&Action| matches!(action, Action::PlayHand { hand_idx, .. } if view.hand[hand_idx.0] == KING);
         let helps_opponent = |action: &&&Action| match action {
             Action::PlayHand { scale_idx, .. } => needs_their_top(view, scale_idx.0),
             _ => false,
         };
-        let best = plays.iter().find(|a| !king_last(a) && !helps_opponent(a))
+        let best = plays
+            .iter()
+            .find(|a| !king_last(a) && !helps_opponent(a))
             .or_else(|| plays.iter().find(|a| !king_last(a)))
             .or_else(|| plays.first());
         if let Some(action) = best {

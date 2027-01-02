@@ -10,18 +10,8 @@ pub struct PlayerId(pub Uuid); // external user id
 pub struct PlayerIdx(pub usize); // internal 0 or 1
 
 impl PlayerIdx {
-    pub fn as_usize(self) -> usize { self.0 }
-}
-
-impl From<PlayerIdx> for usize {
-    fn from(idx: PlayerIdx) -> usize {
-        idx.0
-    }
-}
-
-impl From<usize> for PlayerIdx {
-    fn from(n: usize) -> Self {
-        PlayerIdx(n)
+    pub fn as_usize(self) -> usize {
+        self.0
     }
 }
 

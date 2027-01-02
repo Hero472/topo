@@ -38,7 +38,10 @@ impl ProxySecret {
     pub fn from_env() -> Option<Self> {
         let secret = std::env::var("PROXY_SECRET").ok().and_then(|value| Self::new(&value));
         if secret.is_none() {
-            log::warn!("No PROXY_SECRET of {}+ characters: players behind the site's proxy share its IP limits", Self::MIN_CHARS);
+            log::warn!(
+                "No PROXY_SECRET of {}+ characters: players behind the site's proxy share its IP limits",
+                Self::MIN_CHARS
+            );
         }
         secret
     }
@@ -65,7 +68,9 @@ pub fn client_ip(req: &HttpRequest, proxy_secret: Option<&ProxySecret>) -> Optio
         .zip(req.headers().get(PROXY_SECRET))
         .is_some_and(|(secret, given)| secret.matches(given.as_bytes()));
 
-    from_proxy.then(|| ip_in(PLAYER_IP)).flatten()
+    from_proxy
+        .then(|| ip_in(PLAYER_IP))
+        .flatten()
         .or_else(|| ip_in("Fly-Client-IP"))
         .or_else(|| req.peer_addr().map(|addr| addr.ip()))
         .map(limit_key)
@@ -131,10 +136,7 @@ impl<K: Eq + Hash> KeyedLimiter<K> {
 
     pub fn allow(&mut self, key: K, now: Instant) -> bool {
         let (per_second, burst) = (self.per_second, self.burst);
-        self.buckets
-            .entry(key)
-            .or_insert_with(|| TokenBucket::new(per_second, burst, now))
-            .try_take(now)
+        self.buckets.entry(key).or_insert_with(|| TokenBucket::new(per_second, burst, now)).try_take(now)
     }
 
     /// Whether `key` has a request left, without taking it.

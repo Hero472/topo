@@ -1,10 +1,18 @@
 use std::net::IpAddr;
 
-use actix_web::{web, HttpRequest, HttpResponse};
+use actix_web::{HttpRequest, HttpResponse, web};
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    app_state::AppState, core::{game_id::GameId, player::PlayerId}, infrastructure::room::{listing::{Listed, PublicRoom}, handle::RoomHandle, seat::JoinStatus, settings::{RoomSettings, Visibility}},
+    app_state::AppState,
+    core::{game_id::GameId, player::PlayerId},
+    infrastructure::http::{caller::Caller, error::ApiError},
+    infrastructure::room::{
+        handle::RoomHandle,
+        listing::{InvitePreview, Listed, PublicRoom},
+        seat::JoinStatus,
+        settings::{RoomSettings, Visibility},
+    },
 };
 
 /// Open rooms one session may have created. A room counts until it closes
@@ -25,30 +33,21 @@ pub struct CreateGameRequest {
     pub settings: RoomSettings,
 }
 
-
 #[derive(Serialize)]
 pub struct CreateGameResponse {
     pub game_id: GameId,
-    pub invite_code: String
+    pub invite_code: String,
 }
 
 pub async fn create_game(
+    caller: Caller,
     req: HttpRequest,
     state: web::Data<AppState>,
     request: web::Json<CreateGameRequest>,
-) -> HttpResponse {
-    let Some(creator) = state.session_player(&req) else {
-        return HttpResponse::Unauthorized().json(serde_json::json!({ "error": "Missing or unknown session token" }));
-    };
+) -> Result<web::Json<CreateGameResponse>, ApiError> {
     let CreateGameRequest { settings } = request.into_inner();
-    let settings = match settings.validate() {
-        Ok(settings) => settings,
-        Err(error) => return HttpResponse::BadRequest().json(serde_json::json!({ "error": error })),
-    };
-    match open_room(&state, creator, state.client_ip(&req), settings) {
-        Ok(created) => HttpResponse::Ok().json(created),
-        Err(refused) => refused,
-    }
+    let settings = settings.validate().map_err(ApiError::Invalid)?;
+    open_room(&state, caller.player_id, state.client_ip(&req), settings).map(web::Json)
 }
 
 #[derive(Serialize)]
@@ -61,19 +60,16 @@ pub struct QuickMatchResponse {
 /// Finds an opponent: the longest-waiting public room with exactly these settings, or,
 /// if none, a new public room that others' quick match will find.
 pub async fn quick_match(
+    caller: Caller,
     req: HttpRequest,
     state: web::Data<AppState>,
     request: web::Json<CreateGameRequest>,
-) -> HttpResponse {
-    let Some(player) = state.session_player(&req) else {
-        return HttpResponse::Unauthorized().json(serde_json::json!({ "error": "Missing or unknown session token" }));
-    };
+) -> Result<web::Json<QuickMatchResponse>, ApiError> {
+    let player = caller.player_id;
     // Strangers are matched on how they play, not on a name.
-    let settings = RoomSettings { visibility: Visibility::Public, name: String::new(), ..request.into_inner().settings };
-    let settings = match settings.validate() {
-        Ok(settings) => settings,
-        Err(error) => return HttpResponse::BadRequest().json(serde_json::json!({ "error": error })),
-    };
+    let settings =
+        RoomSettings { visibility: Visibility::Public, name: String::new(), ..request.into_inner().settings };
+    let settings = settings.validate().map_err(ApiError::Invalid)?;
 
     // Listed rooms have someone seated and online, so a match is never an empty room.
     let waiting = open_rooms(&state)
@@ -81,28 +77,32 @@ pub async fn quick_match(
         .filter(|(creator, room)| *creator != Some(player) && room.settings == settings)
         .min_by_key(|(_, room)| room.created_at);
     if let Some((_, room)) = waiting {
-        return HttpResponse::Ok().json(QuickMatchResponse { invite_code: room.invite_code, created: false });
+        return Ok(web::Json(QuickMatchResponse { invite_code: room.invite_code, created: false }));
     }
     // Asking again, even before connecting or after dropping, goes back to the same room.
     if let Some(invite_code) = own_waiting_room(&state, player, &settings).await {
-        return HttpResponse::Ok().json(QuickMatchResponse { invite_code, created: true });
+        return Ok(web::Json(QuickMatchResponse { invite_code, created: true }));
     }
-    match open_room(&state, player, state.client_ip(&req), settings) {
-        Ok(created) => HttpResponse::Ok().json(QuickMatchResponse { invite_code: created.invite_code, created: true }),
-        Err(refused) => refused,
-    }
+    let CreateGameResponse { invite_code, .. } = open_room(&state, player, state.client_ip(&req), settings)?;
+    Ok(web::Json(QuickMatchResponse { invite_code, created: true }))
 }
 
 /// The invite code of a room `player` created with these settings that still has a seat for them.
 async fn own_waiting_room(state: &AppState, player: PlayerId, settings: &RoomSettings) -> Option<String> {
-    let own: Vec<_> = state.rooms.lock().unwrap()
+    let own: Vec<_> = state
+        .rooms
+        .lock()
+        .unwrap()
         .iter()
         .filter(|(_, room)| room.creator == Some(player))
         .map(|(game_id, room)| (game_id.clone(), room.clone()))
         .collect();
     for (game_id, room) in own {
         let Some(preview) = room.preview(Some(player), None).await else { continue };
-        if &preview.settings == settings && preview.seats_free > 0 && matches!(preview.join, JoinStatus::New | JoinStatus::Returning) {
+        if &preview.settings == settings
+            && preview.seats_free > 0
+            && matches!(preview.join, JoinStatus::New | JoinStatus::Returning)
+        {
             return state.invite_codes.lock().unwrap().code_of(&game_id).map(|code| code.to_string());
         }
     }
@@ -110,35 +110,41 @@ async fn own_waiting_room(state: &AppState, player: PlayerId, settings: &RoomSet
 }
 
 /// Starts a room for `creator`, calling from `ip`, within the server's room limits.
-fn open_room(state: &AppState, creator: PlayerId, ip: Option<IpAddr>, settings: RoomSettings) -> Result<CreateGameResponse, HttpResponse> {
-    let game_id = GameId::new();
+fn open_room(
+    state: &AppState,
+    creator: PlayerId,
+    ip: Option<IpAddr>,
+    settings: RoomSettings,
+) -> Result<CreateGameResponse, ApiError> {
+    let game_id = GameId::random();
 
     {
         // Checked and inserted under one lock, so two requests can't both take the last place.
         let mut rooms = state.rooms.lock().unwrap();
         if rooms.len() >= MAX_ROOMS {
             log::error!("the server is full: {MAX_ROOMS} rooms open");
-            return Err(HttpResponse::ServiceUnavailable().json(serde_json::json!({ "error": "Server busy, try again later" })));
+            return Err(ApiError::ServerFull);
         }
         if rooms.values().filter(|room| room.creator == Some(creator)).count() >= MAX_ROOMS_PER_CREATOR {
-            return Err(HttpResponse::TooManyRequests().json(serde_json::json!({
-                "error": "You already have too many open games"
-            })));
+            return Err(ApiError::TooManyOwnRooms);
         }
         if ip.is_some() && rooms.values().filter(|room| room.creator_ip == ip).count() >= MAX_ROOMS_PER_IP {
-            return Err(HttpResponse::TooManyRequests().json(serde_json::json!({
-                "error": "Too many open games from your network, try again later"
-            })));
+            return Err(ApiError::TooManyRoomsFromNetwork);
         }
         log::info!(
             "room={} created player={creator} visibility={:?} turn_seconds={} rooms={}",
-            game_id.short(), settings.visibility, settings.turn_seconds.0, rooms.len() + 1
+            game_id.short(),
+            settings.visibility,
+            settings.turn_seconds.0,
+            rooms.len() + 1
         );
         let room = RoomHandle::new_arc(
             game_id.clone(),
             settings,
             creator,
             ip,
+            state.thinkers.clone(),
+            state.finished_games.clone(),
             state.room_shutdown_tx.clone(),
         );
         rooms.insert(game_id.clone(), room);
@@ -147,7 +153,8 @@ fn open_room(state: &AppState, creator: PlayerId, ip: Option<IpAddr>, settings: 
     let invite_code = {
         let mut codes = state.invite_codes.lock().unwrap();
         codes.create_code(game_id.clone())
-    }.to_string();
+    }
+    .to_string();
 
     Ok(CreateGameResponse { game_id, invite_code })
 }
@@ -168,51 +175,46 @@ fn open_rooms(state: &AppState) -> Vec<(Option<PlayerId>, PublicRoom)> {
         .lock()
         .unwrap()
         .iter()
-        .filter_map(|(game_id, room)| Some((game_id.clone(), room.creator, room.created_at, room.listed.open.lock().unwrap().clone()?)))
+        .filter_map(|(game_id, room)| {
+            Some((game_id.clone(), room.creator, room.created_at, room.listed.open.lock().unwrap().clone()?))
+        })
         .collect();
     let codes = state.invite_codes.lock().unwrap();
     listed
         .into_iter()
         .filter_map(|(game_id, creator, created_at, Listed { host_name, settings })| {
-            Some((creator, PublicRoom { invite_code: codes.code_of(&game_id)?.to_string(), host_name, settings, created_at }))
+            Some((
+                creator,
+                PublicRoom { invite_code: codes.code_of(&game_id)?.to_string(), host_name, settings, created_at },
+            ))
         })
         .collect()
 }
 
-/// What an invite opens, shown before joining. A session token, if sent, tells the
-/// caller whether they would be back in their own seat.
 #[derive(Deserialize)]
 pub struct PreviewQuery {
     /// The invite link's key, if the caller has the link.
     key: Option<String>,
 }
 
+/// What an invite opens, shown before joining. A session token, if sent, tells the
+/// caller whether they would be back in their own seat.
 pub async fn get_game_status(
+    caller: Option<Caller>,
     req: HttpRequest,
     state: web::Data<AppState>,
     path: web::Path<String>,
     query: web::Query<PreviewQuery>,
-) -> HttpResponse {
-    let Ok(room) = state.room_by_code(&req, &path) else {
-        return HttpResponse::TooManyRequests().json(serde_json::json!({ "error": "Too many wrong invite codes, try again later" }));
-    };
-    match room {
-        Some(room) => match room.preview(state.session_player(&req), query.into_inner().key).await {
-            Some(preview) => HttpResponse::Ok().json(preview),
-            None => room_not_found(),
-        },
-        None => room_not_found(),
-    }
-}
-
-fn room_not_found() -> HttpResponse {
-    HttpResponse::NotFound().json(serde_json::json!({ "error": "No game with that code. It may have ended." }))
+) -> Result<web::Json<InvitePreview>, ApiError> {
+    let room = state.room_by_code(&req, &path)?.ok_or(ApiError::NoSuchGame)?;
+    let preview = room.preview(caller.map(|caller| caller.player_id), query.into_inner().key).await;
+    preview.map(web::Json).ok_or(ApiError::NoSuchGame)
 }
 #[cfg(test)]
 mod tests {
     use std::time::Instant;
 
-    use actix_web::{test, App};
+    use actix_web::{App, test};
 
     use super::*;
     use crate::core::game::state::Seconds;
@@ -232,11 +234,19 @@ mod tests {
     #[actix_web::test]
     async fn games_need_a_session_and_are_limited_per_session() {
         let state = web::Data::new(AppState::for_tests(KeyedLimiter::new(1.0, 10.0)));
-        let (alice, _) = state.sessions.lock().unwrap().create(Instant::now(), crate::infrastructure::stores::session_store::guest_name());
-        let (bob, _) = state.sessions.lock().unwrap().create(Instant::now(), crate::infrastructure::stores::session_store::guest_name());
-        let app = test::init_service(
-            App::new().app_data(state.clone()).route("/api/games", web::post().to(create_game)),
-        ).await;
+        let (alice, _) = state
+            .sessions
+            .lock()
+            .unwrap()
+            .create(Instant::now(), crate::infrastructure::stores::session_store::guest_name());
+        let (bob, _) = state
+            .sessions
+            .lock()
+            .unwrap()
+            .create(Instant::now(), crate::infrastructure::stores::session_store::guest_name());
+        let app =
+            test::init_service(App::new().app_data(state.clone()).route("/api/games", web::post().to(create_game)))
+                .await;
 
         assert_eq!(create!(app, None::<&str>), 401);
         assert_eq!(create!(app, Some("unknown")), 401);
@@ -253,11 +263,12 @@ mod tests {
     async fn new_sessions_do_not_get_one_ip_more_rooms() {
         let state = AppState::for_tests(KeyedLimiter::new(1.0, 10.0));
         let (ip, other) = ("203.0.113.1".parse().ok(), "203.0.113.2".parse().ok());
-        let open = |n: usize, ip| open_room(&state, PlayerId(uuid::Uuid::from_u128(n as u128)), ip, RoomSettings::default());
+        let open =
+            |n: usize, ip| open_room(&state, PlayerId(uuid::Uuid::from_u128(n as u128)), ip, RoomSettings::default());
 
         // A new player for every room, as someone filling the server would do.
         assert!((0..MAX_ROOMS_PER_IP).all(|n| open(n, ip).is_ok()));
-        assert_eq!(open(1000, ip).err().unwrap().status().as_u16(), 429);
+        assert_eq!(open(1000, ip).err(), Some(ApiError::TooManyRoomsFromNetwork));
         assert!(open(1000, other).is_ok(), "other IPs are not affected");
     }
 
@@ -266,13 +277,20 @@ mod tests {
         add_room_with(state, n, host, RoomSettings::default(), None)
     }
 
-    fn add_room_with(state: &AppState, n: u64, host: Option<&str>, settings: RoomSettings, creator: Option<PlayerId>) -> String {
+    fn add_room_with(
+        state: &AppState,
+        n: u64,
+        host: Option<&str>,
+        settings: RoomSettings,
+        creator: Option<PlayerId>,
+    ) -> String {
         let game_id = GameId(format!("game{n}"));
         let (cmd_tx, _) = tokio::sync::mpsc::unbounded_channel();
         let mut room = RoomHandle::new_with_tx(cmd_tx);
         room.created_at = n;
         room.creator = creator;
-        *room.listed.open.lock().unwrap() = host.map(|name| Listed { host_name: name.into(), settings: settings.clone() });
+        *room.listed.open.lock().unwrap() =
+            host.map(|name| Listed { host_name: name.into(), settings: settings.clone() });
         state.rooms.lock().unwrap().insert(game_id.clone(), std::sync::Arc::new(room));
         state.invite_codes.lock().unwrap().create_code(game_id).to_string()
     }
@@ -280,24 +298,45 @@ mod tests {
     #[actix_web::test]
     async fn an_invite_shows_its_room_and_wrong_codes_are_limited_per_ip() {
         let state = web::Data::new(AppState::for_tests(KeyedLimiter::new(1.0, 10.0)));
-        let (_, alice) = state.sessions.lock().unwrap().create(Instant::now(), crate::infrastructure::stores::session_store::guest_name());
+        let (_, alice) = state
+            .sessions
+            .lock()
+            .unwrap()
+            .create(Instant::now(), crate::infrastructure::stores::session_store::guest_name());
         let code = open_room(&state, alice, None, RoomSettings::default()).ok().unwrap().invite_code;
-        let app = test::init_service(App::new().app_data(state.clone()).route("/api/games/{code}", web::get().to(get_game_status))).await;
-        let get = |code: &str, ip: &str| test::TestRequest::get()
-            .uri(&format!("/api/games/{code}"))
-            .peer_addr(format!("{ip}:1000").parse().unwrap())
-            .to_request();
+        let app = test::init_service(
+            App::new().app_data(state.clone()).route("/api/games/{code}", web::get().to(get_game_status)),
+        )
+        .await;
+        let get = |code: &str, ip: &str| {
+            test::TestRequest::get()
+                .uri(&format!("/api/games/{code}"))
+                .peer_addr(format!("{ip}:1000").parse().unwrap())
+                .to_request()
+        };
 
         // Typed in capitals with a space, as phones do.
         let typed = format!("{} {}", code[..3].to_uppercase(), &code[3..]).replace(' ', "%20");
         let preview: serde_json::Value = test::call_and_read_body_json(&app, get(&typed, "10.0.0.1")).await;
-        assert_eq!((preview["seats_free"].as_u64(), preview["join"].as_str()), (Some(2), Some("no_host")), "private, empty, and the caller has no link");
+        assert_eq!(
+            (preview["seats_free"].as_u64(), preview["join"].as_str()),
+            (Some(2), Some("no_host")),
+            "private, empty, and the caller has no link"
+        );
 
         for _ in 0..WRONG_CODE_BURST as usize {
             assert_eq!(test::call_service(&app, get("zzzzzz", "10.0.0.1")).await.status().as_u16(), 404);
         }
-        assert_eq!(test::call_service(&app, get(&code, "10.0.0.1")).await.status().as_u16(), 429, "even the right code");
-        assert_eq!(test::call_service(&app, get(&code, "10.0.0.2")).await.status().as_u16(), 200, "other IPs are not affected");
+        assert_eq!(
+            test::call_service(&app, get(&code, "10.0.0.1")).await.status().as_u16(),
+            429,
+            "even the right code"
+        );
+        assert_eq!(
+            test::call_service(&app, get(&code, "10.0.0.2")).await.status().as_u16(),
+            200,
+            "other IPs are not affected"
+        );
     }
 
     #[actix_web::test]
@@ -306,10 +345,15 @@ mod tests {
         let old = add_room(&state, 1, Some("Alice"));
         add_room(&state, 2, None);
         let new = add_room(&state, 3, Some("Bob"));
-        let app = test::init_service(App::new().app_data(state.clone()).route("/api/rooms", web::get().to(list_rooms))).await;
+        let app =
+            test::init_service(App::new().app_data(state.clone()).route("/api/rooms", web::get().to(list_rooms))).await;
 
-        let rooms: serde_json::Value = test::call_and_read_body_json(&app, test::TestRequest::get().uri("/api/rooms").to_request()).await;
-        let rows: Vec<(&str, &str)> = rooms.as_array().unwrap().iter()
+        let rooms: serde_json::Value =
+            test::call_and_read_body_json(&app, test::TestRequest::get().uri("/api/rooms").to_request()).await;
+        let rows: Vec<(&str, &str)> = rooms
+            .as_array()
+            .unwrap()
+            .iter()
             .map(|r| (r["invite_code"].as_str().unwrap(), r["host_name"].as_str().unwrap()))
             .collect();
         assert_eq!(rows, [(new.as_str(), "Bob"), (old.as_str(), "Alice")]);
@@ -318,33 +362,60 @@ mod tests {
     #[actix_web::test]
     async fn quick_match_joins_the_longest_waiting_room_with_the_same_settings() {
         let state = web::Data::new(AppState::for_tests(KeyedLimiter::new(1.0, 10.0)));
-        let (carol, carol_id) = state.sessions.lock().unwrap().create(Instant::now(), crate::infrastructure::stores::session_store::guest_name());
-        let public = |turn| RoomSettings { turn_seconds: Seconds(turn), visibility: Visibility::Public, ..RoomSettings::default() };
+        let (carol, carol_id) = state
+            .sessions
+            .lock()
+            .unwrap()
+            .create(Instant::now(), crate::infrastructure::stores::session_store::guest_name());
+        let public = |turn| RoomSettings {
+            turn_seconds: Seconds(turn),
+            visibility: Visibility::Public,
+            ..RoomSettings::default()
+        };
         add_room_with(&state, 1, Some("Alice"), public(90), None);
         let _older_own = add_room_with(&state, 2, Some("Carol"), public(60), Some(carol_id));
         let oldest = add_room_with(&state, 3, Some("Bob"), public(60), None);
         add_room_with(&state, 4, Some("Dan"), public(60), None);
-        let app = test::init_service(App::new().app_data(state.clone()).route("/api/quick-match", web::post().to(quick_match))).await;
+        let app = test::init_service(
+            App::new().app_data(state.clone()).route("/api/quick-match", web::post().to(quick_match)),
+        )
+        .await;
 
         let quick_match = |settings: serde_json::Value, token: Option<String>| {
-            let mut req = test::TestRequest::post().uri("/api/quick-match").set_json(serde_json::json!({ "settings": settings }));
+            let mut req =
+                test::TestRequest::post().uri("/api/quick-match").set_json(serde_json::json!({ "settings": settings }));
             if let Some(token) = token {
                 req = req.insert_header(("Authorization", format!("Bearer {token}")));
             }
             req.to_request()
         };
 
-        let found: serde_json::Value = test::call_and_read_body_json(&app, quick_match(serde_json::json!({ "name": "ignored" }), Some(carol.clone()))).await;
-        assert_eq!(found, serde_json::json!({ "invite_code": oldest, "created": false }), "her own older room is skipped");
+        let found: serde_json::Value = test::call_and_read_body_json(
+            &app,
+            quick_match(serde_json::json!({ "name": "ignored" }), Some(carol.clone())),
+        )
+        .await;
+        assert_eq!(
+            found,
+            serde_json::json!({ "invite_code": oldest, "created": false }),
+            "her own older room is skipped"
+        );
 
-
-        let opened: serde_json::Value = test::call_and_read_body_json(&app, quick_match(serde_json::json!({ "turn_seconds": 120 }), Some(carol.clone()))).await;
+        let opened: serde_json::Value = test::call_and_read_body_json(
+            &app,
+            quick_match(serde_json::json!({ "turn_seconds": 120 }), Some(carol.clone())),
+        )
+        .await;
         assert_eq!(opened["created"], true);
         assert_eq!(state.rooms.lock().unwrap().len(), 5, "a new room is waiting for the next player");
 
         // Pressing it again and again, without ever connecting, opens nothing new.
         for _ in 0..5 {
-            let again: serde_json::Value = test::call_and_read_body_json(&app, quick_match(serde_json::json!({ "turn_seconds": 120 }), Some(carol.clone()))).await;
+            let again: serde_json::Value = test::call_and_read_body_json(
+                &app,
+                quick_match(serde_json::json!({ "turn_seconds": 120 }), Some(carol.clone())),
+            )
+            .await;
             assert_eq!(again, opened);
         }
         assert_eq!(state.rooms.lock().unwrap().len(), 5);

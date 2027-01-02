@@ -1,0 +1,3 @@
+# Close to how the code was already written: lines up to 120, and short things kept on one line.
+max_width = 120
+use_small_heuristics = "Max"

@@ -4,9 +4,17 @@
 use log::info;
 
 use crate::core::player::PlayerId;
-use crate::infrastructure::protocol::{error::ErrorCode, message::{ReplyError, ServerMsg, close_code}, server_event::ServerEvent};
+use crate::infrastructure::protocol::{
+    error::ErrorCode,
+    message::{ReplyError, ServerMsg, close_code},
+    server_event::ServerEvent,
+};
 
-use super::{phase::{Phase, lobby}, seat::{Conn, Watcher}, room::Room};
+use super::{
+    phase::{Phase, lobby},
+    room::Room,
+    seat::{Conn, Watcher},
+};
 
 /// Most visitors waiting at a room's door at once.
 const MAX_KNOCKING: usize = 20;
@@ -16,7 +24,8 @@ const MAX_KNOCKING: usize = 20;
 pub fn knock(room: &mut Room, player_id: PlayerId, name: String, conn: Conn) -> Option<Conn> {
     let old = room.remove_visitor(player_id).map(|watcher| watcher.conn);
     if room.knocking.len() >= MAX_KNOCKING {
-        let _ = conn.tx.try_send(ServerMsg::Close { code: close_code::ROOM_FULL, reason: "Too many people are waiting" });
+        let _ =
+            conn.tx.try_send(ServerMsg::Close { code: close_code::ROOM_FULL, reason: "Too many people are waiting" });
         return old;
     }
     room.knocking.insert(player_id, Watcher { name: name.clone(), conn });
@@ -74,7 +83,10 @@ pub fn answer(
     if !accept {
         room.send_to(requester, ServerEvent::SeatRequestDeclined);
         if let Some(knocker) = room.knocking.remove(&requester) {
-            let _ = knocker.conn.tx.try_send(ServerMsg::Close { code: close_code::TURNED_AWAY, reason: "The host did not let you in" });
+            let _ = knocker
+                .conn
+                .tx
+                .try_send(ServerMsg::Close { code: close_code::TURNED_AWAY, reason: "The host did not let you in" });
         }
         return Ok(None);
     }

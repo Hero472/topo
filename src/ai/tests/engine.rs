@@ -5,8 +5,7 @@ use rand::{RngExt, SeedableRng, rngs::StdRng};
 use crate::ai::sim::{Game, Passed, Rules, SCALES, SIDE_STACKS, Step};
 use crate::core::game::actions::{Action, MoveSuccess};
 use crate::core::game::card::Card;
-use crate::core::game::state::{GameState, Seconds, state_types::Seed};
-use crate::core::game_id::GameId;
+use crate::core::game::state::{GameState, state_types::Seed};
 use crate::core::game_index::{HandIdx, ScaleIdx, StackIdx};
 use crate::core::player::PlayerIdx;
 
@@ -27,7 +26,8 @@ struct Seen {
 
 impl Seen {
     fn assert_everything_happened(&self) {
-        let rare = [self.won, self.no_moves_left, self.skipped, self.recycled, self.scales_completed, self.kings_to_side];
+        let rare =
+            [self.won, self.no_moves_left, self.skipped, self.recycled, self.scales_completed, self.kings_to_side];
         assert!(rare.iter().all(|count| *count > 0), "some case never came up: {self:?}");
     }
 }
@@ -88,7 +88,8 @@ fn after(game: &Game, action: &Action) -> Option<Game> {
 fn check_every_action(game: &Game, engine: &mut GameState, context: &str) -> Vec<Action> {
     let seat = game.turn();
     let listed = game.view(seat).legal_actions();
-    let results: Vec<Game> = listed.iter()
+    let results: Vec<Game> = listed
+        .iter()
         .map(|action| after(game, action).unwrap_or_else(|| panic!("{action:?} is listed but refused, {context}")))
         .collect();
 
@@ -99,7 +100,10 @@ fn check_every_action(game: &Game, engine: &mut GameState, context: &str) -> Vec
                 assert!(results.contains(&result), "{action:?} is missing from the list, {context}");
                 accepted.push(action);
             }
-            None => assert!(engine.apply_move(PlayerIdx(seat), action.clone()).is_err(), "only the engine accepts {action:?}, {context}"),
+            None => assert!(
+                engine.apply_move(PlayerIdx(seat), action.clone()).is_err(),
+                "only the engine accepts {action:?}, {context}"
+            ),
         }
     }
     assert_same(game, engine, context);
@@ -114,8 +118,7 @@ fn compare(seed: u64, rules: Rules, every_action: bool, seen: &mut Seen) {
     let prefers_scales = rng.random_range(0..4) > 0;
 
     let mut game = Game::new(seed, rules);
-    let mut engine = GameState::new(GameId("test".into()), Seed(seed), rules.personal, rules.hand, Seconds(60));
-    engine.start_game();
+    let mut engine = GameState::new(Seed(seed), rules.personal, rules.hand);
     assert_same(&game, &engine, &format!("seed {seed}, dealt"));
 
     let mut turns = 1;
@@ -125,7 +128,9 @@ fn compare(seed: u64, rules: Rules, every_action: bool, seen: &mut Seen) {
         let seat = game.turn();
         let discard = game.dealer.discard.len();
         let step = game.apply(&action).unwrap_or_else(|_| panic!("only the simulator refuses, {context}"));
-        let real = engine.apply_move(PlayerIdx(seat), action.clone()).unwrap_or_else(|e| panic!("only the engine refuses: {e:?}, {context}"));
+        let real = engine
+            .apply_move(PlayerIdx(seat), action.clone())
+            .unwrap_or_else(|e| panic!("only the engine refuses: {e:?}, {context}"));
         seen.actions += 1;
         seen.scales_completed += u32::from(matches!(real.success, MoveSuccess::ScalePlaced { completed: true, .. }));
         seen.recycled += u32::from(game.dealer.discard.len() < discard);
@@ -148,12 +153,7 @@ fn compare(seed: u64, rules: Rules, every_action: bool, seen: &mut Seen) {
 
         // What a room does after every action, in `phase/playing.rs`
         let passed = game.pass_if_stuck();
-        let mut real_passed = Passed::No;
-        if engine.is_stuck(engine.current_turn()) {
-            engine.advance_turn();
-            real_passed = if engine.is_stuck(engine.current_turn()) { Passed::NoMovesLeft } else { Passed::Skipped };
-        }
-        assert_eq!(passed, real_passed, "{context}");
+        assert_eq!(passed, engine.pass_if_stuck(), "{context}");
         assert_same(&game, &engine, &context);
         if passed == Passed::NoMovesLeft {
             seen.no_moves_left += 1;
@@ -191,14 +191,16 @@ fn compare(seed: u64, rules: Rules, every_action: bool, seen: &mut Seen) {
 fn compare_all(seeds: std::ops::Range<u64>, rules: Rules, every_action: bool) -> Seen {
     let threads = std::thread::available_parallelism().map_or(2, |n| n.get()).min(4) as u64;
     let parts: Vec<Seen> = std::thread::scope(|scope| {
-        let running: Vec<_> = (0..threads).map(|thread| {
-            let seeds = seeds.clone().skip(thread as usize).step_by(threads as usize);
-            scope.spawn(move || {
-                let mut seen = Seen::default();
-                seeds.for_each(|seed| compare(seed, rules, every_action, &mut seen));
-                seen
+        let running: Vec<_> = (0..threads)
+            .map(|thread| {
+                let seeds = seeds.clone().skip(thread as usize).step_by(threads as usize);
+                scope.spawn(move || {
+                    let mut seen = Seen::default();
+                    seeds.for_each(|seed| compare(seed, rules, every_action, &mut seen));
+                    seen
+                })
             })
-        }).collect();
+            .collect();
         running.into_iter().map(|thread| thread.join().unwrap()).collect()
     });
     parts.into_iter().fold(Seen::default(), |a, b| Seen {

@@ -37,6 +37,19 @@ pub enum EndReason {
     NoMovesLeft,
 }
 
+impl EndReason {
+    /// Its code, as clients and the database know it.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Cleared => "cleared",
+            Self::OpponentLeft => "opponent_left",
+            Self::OpponentGone => "opponent_gone",
+            Self::MissedTurns => "missed_turns",
+            Self::NoMovesLeft => "no_moves_left",
+        }
+    }
+}
+
 #[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 #[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
 pub struct PlayerStats {

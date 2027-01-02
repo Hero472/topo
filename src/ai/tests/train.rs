@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 
 use crate::ai::arena::{Arena, Tally};
-use crate::ai::bots::{NAMES, RulesBot, SearchBot, all_names_in, by_name_in};
+use crate::ai::bots::{RulesBot, SearchBot, all_names_in, built_in, by_name_in};
 use crate::ai::eval::{Brain, FEATURES, Formula};
 use crate::ai::model::{self, LoadError, Model, checksum};
 use crate::ai::sim::Rules;
@@ -184,7 +184,13 @@ pub(super) fn sample() -> Model {
     let mut formula = Formula::default();
     formula.weights[14] = 0.25;
     formula.bias = -1.5;
-    Model { brain: formula.into(), settings: Settings { seed: 7, ..quick() }, games: 1234, target: 1_000_000, adam: None }
+    Model {
+        brain: formula.into(),
+        settings: Settings { seed: 7, ..quick() },
+        games: 1234,
+        target: 1_000_000,
+        adam: None,
+    }
 }
 
 #[test]
@@ -228,7 +234,7 @@ fn trained_bots_are_found_by_name() {
     sample().save(&model::path(&dir, "hopper")).unwrap();
     std::fs::write(model::path(&dir, "broken"), b"not a bot").unwrap();
 
-    assert_eq!(all_names_in(&dir)[NAMES.len()..], ["broken", "hopper"]);
+    assert_eq!(all_names_in(&dir)[built_in().count()..], ["broken", "hopper"]);
     assert_eq!(by_name_in(&dir, "hopper").unwrap()(0).name(), "hopper");
     assert!(by_name_in(&dir, "broken").err().unwrap().contains("not a bot file"));
     assert!(by_name_in(&dir, "nobody").err().unwrap().contains("hopper"), "it lists the bots there are");
@@ -247,6 +253,16 @@ fn names_are_checked() {
     }
 }
 
+#[test]
+fn a_network_has_a_few_layers_that_are_not_too_big() {
+    for good in [vec![1], vec![64, 32], vec![4096; 16]] {
+        assert!(model::are_valid_layers(&good), "{good:?}");
+    }
+    for bad in [vec![0], vec![64, 0], vec![4097], vec![1; 17]] {
+        assert!(!model::are_valid_layers(&bad), "{bad:?}");
+    }
+}
+
 /// `cargo test --release -- --ignored --nocapture training`: a short training run, then both
 /// formulas against `rules` on the test deals.
 #[test]
@@ -257,7 +273,10 @@ fn training_does_not_make_it_worse() {
     train(&mut trained, &settings, 0, 1_000);
     let share = |formula: Formula| {
         let arena = Arena {
-            bots: [Box::new(move |_| Box::new(SearchBot::new("trained", formula.clone()))), Box::new(|_| Box::new(RulesBot))],
+            bots: [
+                Box::new(move |_| Box::new(SearchBot::new("trained", formula.clone()))),
+                Box::new(|_| Box::new(RulesBot)),
+            ],
             rules: Rules::default(),
             max_turns: 2000,
         };

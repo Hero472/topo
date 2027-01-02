@@ -10,13 +10,8 @@ use tokio::time::Instant;
 use crate::core::player::{PlayerId, PlayerIdx};
 use crate::infrastructure::{
     clock::now_ms,
-    protocol::{
-        error::ErrorCode,
-        message::ReplyError,
-        server_event::ServerEvent,
-        views::ChatLine,
-    },
     limits::rate_limit::KeyedLimiter,
+    protocol::{error::ErrorCode, message::ReplyError, server_event::ServerEvent, views::ChatLine},
 };
 use crate::utils::clean_text::clean_line;
 
@@ -99,7 +94,10 @@ fn clean(text: &str) -> Result<String, ReplyError> {
         return Err(ReplyError::new(ErrorCode::BadMessage, "The message is empty"));
     }
     if text.chars().count() > MAX_CHAT_CHARS {
-        return Err(ReplyError::new(ErrorCode::BadMessage, format!("Messages are at most {MAX_CHAT_CHARS} characters")));
+        return Err(ReplyError::new(
+            ErrorCode::BadMessage,
+            format!("Messages are at most {MAX_CHAT_CHARS} characters"),
+        ));
     }
     Ok(text)
 }

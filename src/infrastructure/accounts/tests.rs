@@ -10,8 +10,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use futures_util::future::join_all;
 use smith_auth::{
-    Accounts, AuthError, NewUser, Purpose, Registration, Session, SessionStore, StoreError, UserChange, UserRecord, UserStore,
-    Verification, VerificationStore,
+    Accounts, AuthError, NewUser, Purpose, Registration, Session, SessionStore, StoreError, UserChange, UserRecord,
+    UserStore, Verification, VerificationStore,
 };
 use uuid::Uuid;
 
@@ -34,7 +34,7 @@ pub fn unique(prefix: &str) -> String {
     format!("{prefix}-{}", &Uuid::new_v4().simple().to_string()[..12])
 }
 
-fn new_user(name: &str) -> NewUser {
+pub fn new_user(name: &str) -> NewUser {
     NewUser {
         username: Some(name.into()),
         email: Some(format!("{name}@example.com")),
@@ -129,7 +129,10 @@ async fn a_change_touches_only_its_own_columns_and_user() {
     assert!(update(UserChange::Block { at: time, until: Some(time + HOUR), reason: Some(reason.clone()) }).await);
     let user = find().await;
     assert_eq!((user.password_hash.as_deref(), &user.role), (Some("new"), &role));
-    assert_eq!((user.blocked_at, user.blocked_until, &user.blocked_reason), (Some(time), Some(time + HOUR), &Some(reason)));
+    assert_eq!(
+        (user.blocked_at, user.blocked_until, &user.blocked_reason),
+        (Some(time), Some(time + HOUR), &Some(reason))
+    );
     assert!(user.is_blocked() && user.updated_at > ana.updated_at);
     assert_eq!((&user.username, &user.email), (&ana.username, &ana.email));
     let with_role = store.find_by_role(&role).await.unwrap();
@@ -155,7 +158,9 @@ async fn a_link_for_an_old_address_verifies_nothing() {
     let store = store().await;
     let ana = UserStore::create(&store, new_user(&unique("ana"))).await.unwrap();
     let verified_at = async || store.find_by_id(&ana.id).await.unwrap().unwrap().email_verified_at;
-    let verify = |address: &str| store.update(&ana.id, UserChange::VerifyEmail { address: address.into(), at: UNIX_EPOCH + HOUR });
+    let verify = |address: &str| {
+        store.update(&ana.id, UserChange::VerifyEmail { address: address.into(), at: UNIX_EPOCH + HOUR })
+    };
 
     assert!(!verify("old@example.com").await.unwrap());
     assert_eq!(verified_at().await, None);

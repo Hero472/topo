@@ -54,7 +54,9 @@ async fn log_status(state: web::Data<AppState>) {
         every.tick().await;
         if let Some(Health { uptime_seconds, rooms: public_rooms, connections, .. }) = Health::of(&state) {
             let rooms = state.rooms.lock().unwrap_or_else(PoisonError::into_inner).len();
-            log::info!("status rooms={rooms} public_rooms={public_rooms} connections={connections} uptime_seconds={uptime_seconds}");
+            log::info!(
+                "status rooms={rooms} public_rooms={public_rooms} connections={connections} uptime_seconds={uptime_seconds}"
+            );
         }
     }
 }
